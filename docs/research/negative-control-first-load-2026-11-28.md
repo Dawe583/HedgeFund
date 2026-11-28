@@ -282,3 +282,29 @@ signals 0, trades 2, equity_points 2, risk_events 0). The two leftover
 pre-run trades (`scalp`, `probe` — 2026-11-25/26 smoke rows, dev-db
 contamination the soak log already documents) are outside every count in
 this document.
+
+## Postscript 2026-11-28 — defect 1 repaired, re-keying decided
+
+The draw key is now epoch nanoseconds via `.as_unit("ns")` before reading
+`asi8` — the instant, not the storage integer, same normalization the kernel
+already applies to its own index reads. The uniform draws are unit-invariant
+by construction; `tests_trading/test_random_control_bot.py` pins this
+digit-for-digit across ns/µs/ms/s frames, across the desk's exact mixed
+ingestion shape, and across frame position.
+
+**Re-keying decision: no re-keying, by measurement rather than by default.**
+The load run's frame was the desk's mixed seed+stream shape, which pandas 3
+coerces to ns — and epoch-nanosecond normalization is *identity* on an ns
+domain. The repaired bot reproduces this run's emission schedule exactly
+(entries at stream positions 35, 106, 149, 220 inside the first 250 stream
+bars — digit for digit the ledger's `bar_time` rows, pinned in the
+regression test). The 95 signals / 27 trades in `data.db` therefore remain
+exactly what the repaired control would write on the same tape: honest
+evidence of the first run, valid calibration data, no re-keying needed or
+performed. What the defect broke was only the µs-domain ingestion paths
+(pure-REST restart seeding, any backtest whose frame never saw an ns
+scalar): those schedules were never written to the ledger, so nothing
+requires migration. Future runs are invariant across all ingestion paths.
+
+Defect 2 (kill-switch restart persistence) is untouched by this repair and
+remains open, as documented above.

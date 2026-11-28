@@ -139,7 +139,15 @@ class RandomControl(BaseStrategy):
         of (seed, bar-open timestamp), vectorized over the whole scan in one
         shot. Two independently keyed mixes per bar so hit and direction do
         not correlate by construction."""
-        ns = df.index[: upto + 1].asi8.astype(np.uint64)
+        # The key must be the INSTANT, not pandas's storage integer: asi8 is
+        # the raw datetime64 value in the index's own resolution unit, so the
+        # same instant reads 1000x larger in an ns-coerced frame (mixed
+        # ingestion — the desk's seed+stream shape) than in a µs frame (pure
+        # REST/python-datetime ingestion), producing entirely different
+        # uniforms for identical bars. as_unit("ns") normalizes to epoch
+        # nanoseconds — unit-invariant by construction, and identical to the
+        # asi8 multiplication the kernel already uses for the same reason.
+        ns = df.index[: upto + 1].as_unit("ns").asi8.astype(np.uint64)
         # python-int modular arithmetic for the key pre-mix: exact mod 2^64,
         # no scalar-overflow warnings; the vectorized mixing stays in numpy
         s = int(self.seed) % (1 << 64)

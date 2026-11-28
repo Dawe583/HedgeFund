@@ -673,3 +673,32 @@ def j_trend_candidates() -> list[Candidate]:
 
 GRIDS["J"] = j_trend_candidates
 FAMILY_BUDGETS["J-fasttrend"] = 24  # amendment 2026-11-28: 18 grid + 6 reserve
+
+
+# K compares the same J rules in a fixed basket; only aggregation changes.
+K_BASKET = J_SYMBOLS
+
+
+def k_basket_candidates() -> list[Candidate]:
+    """Four fixed BTC/ETH/SOL basket configurations, with J exits unchanged."""
+    from trading.bots.trend_bot import TrendMomentum
+
+    out: list[Candidate] = []
+    for lookback in (5, 10):
+        for entry_z in J_ENTRY_Z:
+            params = {"lookback_bars": lookback, "entry_z": entry_z, "exit_z": 0.5}
+            out.append(Candidate(
+                family="K-trendbasket",
+                name=f"k-basket-L{lookback}-e{entry_z}-x0.5",
+                bot_key="trendmom",
+                params=params,
+                make=lambda p: TrendMomentum(**p),
+                symbols=list(K_BASKET),
+                timeframe="1d",
+                venue="binance-usdm",
+            ))
+    return out
+
+
+GRIDS["K"] = k_basket_candidates
+FAMILY_BUDGETS["K-trendbasket"] = 4  # Phase A; at most 4 one-shot confirmations in B

@@ -56,10 +56,12 @@ def compose_basket(
     union_index = pd.DatetimeIndex(sorted(set().union(*[eq.index for eq in equities.values()])))
     composite = pd.Series(0.0, index=union_index)
     for eq in equities.values():
+        if eq.empty:
+            composite += initial
+            continue
         aligned = eq.reindex(union_index, method="ffill")
-        if len(eq.index):
-            aligned.loc[aligned.index < eq.index[0]] = float(eq.iloc[0])
-        composite = composite + aligned.fillna(0.0)
+        aligned.loc[aligned.index < eq.index[0]] = initial
+        composite += aligned
     return records, composite
 
 
@@ -87,7 +89,10 @@ def evaluate_basket(
 
     started = time.monotonic()
     window_fn = in_sample if phase == "A" else out_of_sample
-    dfs = dfs or {s: load_frame(research_db, s, candidate.timeframe) for s in symbols}
+    dfs = dfs or {
+        s: load_frame(research_db, s, candidate.timeframe, venue=candidate.venue)
+        for s in symbols
+    }
     windows = {s: window_fn(df) for s, df in dfs.items()}
     # cross-sectional hook (F3, 2026-11-26): a candidate may reshape the
     # windows before any backtest — causal injection only, the hook's own
@@ -103,34 +108,28 @@ def evaluate_basket(
     for symbol in sorted(symbols):
         window = windows[symbol]
         instance = candidate.instance()
-        result = run_kernel_backtest(window, instance, cfg, candidate.timeframe)
+        if window.empty:
+            raise ValueError(f"no phase-{phase} bars for basket leg {symbol}")
+        result = run_kernel_backtest(window, instance, cfg, candidate.timeframe, symbol=symbol)
         results[symbol] = result
         legs[symbol] = {
             "trades_n": len(result.trades),
             "sharpe": round(float(result.metrics.get("sharpe", 0.0)), 4),
             "bars": len(window),
+            "start": str(window.index[0]),
+            "end": str(window.index[-1]),
+            "venue": window.attrs.get("venue"),
         }
 
     records, composite = compose_basket(results, initial)
     n_trades = len(records)
-    # walk-forward over the COMPOSITE trade stream — the basket is one
-    # equity curve, so its edge decay is measured exactly where its PnL
-    # lives. Regression note 2026-11-26: this line repairs the basket path
-    # broken when per-symbol wf persistence referenced a `core` that never
-    # existed here.
-    try:
-        from trading.validation.validation import walk_forward_analysis
-
-        wf = walk_forward_analysis(composite, records, n_windows=5, bars_per_year=bars_per_year, initial_capital=composite_initial)
-        wf_windows = wf.get("windows", []) if isinstance(wf, dict) else []
-    except Exception:
-        wf_windows = []
     composite_initial = initial * len(symbols)
+    peak = composite.cummax().clip(lower=composite_initial)
     bars_per_year = BarsPerYear.get(candidate.timeframe, 2190)
     gate = gate_stats(records, composite, composite_initial, seed, bars_per_year, min_trades, n_trades)
     elapsed = round(time.monotonic() - started, 2)
 
-    first = windows[sorted(symbols)[0]]
+    venues = {leg["venue"] for leg in legs.values()}
     row = {
         "ts": pd.Timestamp.now(tz="UTC").isoformat(),
         "family": candidate.family,
@@ -147,15 +146,16 @@ def evaluate_basket(
         "wf_total": gate["wf_total"],
         "sharpe": gate["bs"].get("observed_sharpe"),
         "profit_factor": None,
-        "max_dd_pct": gate["mc"].get("actual_max_dd"),
+        "max_dd_pct": round(float(((composite - peak) / peak).min()) * 100, 3),
         "rails": "off" if phase == "A" else "on",
-        "data_start": str(first.index[0]),
-        "data_end": str(first.index[-1]),
-        "data_rows": len(first),
+        "data_start": str(composite.index[0]),
+        "data_end": str(composite.index[-1]),
+        "data_rows": len(composite),
+        "venue": next(iter(venues)) if len(venues) == 1 else None,
         "seed": seed,
         "reasons_json": json.dumps(gate["reasons"]),
         "elapsed_s": elapsed,
-        "wf_windows_json": json.dumps(wf_windows),
+        "wf_windows_json": json.dumps(gate["validation_payload"]["walk_forward"].get("windows", [])),
         "legs_json": json.dumps(legs, sort_keys=True),
     }
     row_id = ledger_append(conn, row)

@@ -212,6 +212,7 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--db", default="sqlite:////Users/dawe/Developer/HedgeFund/backend/data/research.db")
     p.add_argument("--venue", default=None, help="tape to measure, e.g. binance-usdm — default: the candidate's declared venue, else store preference (perp truth first)")
+    p.add_argument("--snapshot-out", help="ledger snapshot path (default: next to the research database)")
     args = p.parse_args(argv)
 
     from trading.candidates import GRIDS
@@ -244,6 +245,12 @@ def main(argv=None) -> int:
         basket_syms = sorted(s.strip().upper() for s in args.basket.split(",") if s.strip())
         if len(basket_syms) < 2:
             raise SystemExit("a basket of one symbol is a per-symbol evaluation — drop --basket")
+
+    if args.family == "K" and (
+        args.symbols or basket_syms != sorted(candidates[0].symbols)
+        or args.venue not in (None, candidates[0].venue)
+    ):
+        p.error("K requires --basket BTCUSDT,ETHUSDT,SOLUSDT on binance-usdm")
 
     cells = []
     for cand in candidates:
@@ -311,7 +318,7 @@ def main(argv=None) -> int:
     try:
         from trading.search import export_ledger_snapshot
 
-        export_ledger_snapshot(ledger_path)
+        export_ledger_snapshot(ledger_path, out_path=args.snapshot_out)
     except Exception:
         pass  # the sweep's own output is primary; the snapshot is a mirror
     return 0 if errors == 0 else 1

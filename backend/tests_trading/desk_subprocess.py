@@ -344,7 +344,13 @@ def _kt_state_export(desk, feeder, extra):
         "fills": [(f["role"], round(f["price"], 2), int(f["ts_event"])) for f in state.fills],
         "vetoes": [{"rail": v.get("rail"), "tape_ts": v.get("tape_ts")} for v in state.vetoes],
         "rail_events": [
-            {"rail": e["rail"], "decision": e["decision"], "ts": e["ts"]} for e in state.rail_events
+            {
+                "rail": e["rail"],
+                "decision": e["decision"],
+                "ts": e["ts"],
+                "peak_equity": (e.get("inputs") or {}).get("peak_equity"),
+            }
+            for e in state.rail_events
         ],
     }
     out.update(extra)
@@ -419,6 +425,40 @@ def kt_phase2(db_path: str) -> None:
     op.join(timeout=30)
     time.sleep(1)
     out = _kt_state_export(desk, feeder, {"reset_done": reset_done.is_set()})
+    print("RESULT " + json.dumps(out), flush=True)
+    try:
+        desk.node.stop()
+    except Exception:
+        pass
+
+def kt_phase3(db_path: str) -> None:
+    """Defect D2's restart regression (soak window 1, 2026-11-29): boot a
+    THIRD process against the post-reset database. The pre-repair boot
+    floored the rail peak at the all-time realized maximum — the starting
+    bankroll on this loss-only tape — so the reset never survived the
+    restart it was granted in. The repaired boot floors at the realized
+    curve SINCE the reset: strictly below the bankroll, and any later
+    veto must explain itself with that re-baselined peak, never with the
+    pre-reset one."""
+    raw = _falling_tape(n=400)
+    candles = _candles_from_df(raw)
+    desk, session_factory = _kt_desk(db_path, seed=candles[:300])
+    desk.rearm_open_positions()
+    state = desk.states["t1"]
+    boot_peak = float(state.rails.peak_equity)
+    boot_tripped = bool(state.rails.kill_tripped)
+    instrument = desk.instruments["t1"]
+    bars = build_bars(raw, instrument, "4h")
+    feeder = _kt_feed(desk, bars[300:340])
+    t = threading.Thread(target=desk.node.run, daemon=True)
+    t.start()
+    _drain(desk, feeder, 40)
+    time.sleep(1)
+    out = _kt_state_export(
+        desk,
+        feeder,
+        {"boot_peak": boot_peak, "boot_tripped": boot_tripped},
+    )
     print("RESULT " + json.dumps(out), flush=True)
     try:
         desk.node.stop()
@@ -618,6 +658,8 @@ if __name__ == "__main__":
         kt_phase1(db_path)
     elif mode == "kt_phase2":
         kt_phase2(db_path)
+    elif mode == "kt_phase3":
+        kt_phase3(db_path)
     elif mode == "eq_ref":
         eq_ref(db_path)
     elif mode == "eq_p1":

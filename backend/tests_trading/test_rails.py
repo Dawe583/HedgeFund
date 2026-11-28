@@ -635,6 +635,238 @@ def test_desk_boot_peak_floor_is_realized_maximum_without_highwater(session_fact
     finally:
         _stop_quietly(desk)
 
+def _write_cleared_reset(session, bot, tape_ts, peak_equity=926.34):
+    """The kernel-observed operator release, as the release path writes it:
+    a kill_switch_drawdown / cleared row whose inputs carry the re-baselined
+    peak and whose tape_ts is the watermark the reconstruction keys on."""
+    import json as _json
+
+    from trading.models import RiskEvent
+
+    session.add(
+        RiskEvent(
+            bot=bot,
+            symbol="BTCUSDT",
+            rail="kill_switch_drawdown",
+            decision="cleared",
+            inputs_json=_json.dumps({"peak_equity": peak_equity, "killswitch_dd_pct": 0.12,
+                                     "source": "persisted latch cleared — operator reset (risk.reset_kill_state)"}),
+            tape_ts=float(tape_ts),
+        )
+    )
+    session.commit()
+
+
+def test_desk_boot_peak_floor_survives_operator_reset(session_factory):
+    """Defect D2's regression (soak window 1, 2026-11-29): the operator
+    reset re-baselines the peak to the forgiven equity, and a restart must
+    NOT re-raise it to the pre-reset realized maximum. The floor is the
+    realized curve since the reset — seeded at the watermark's own value,
+    so a reset with no later trades floors exactly at the forgiveness."""
+    import datetime as dt
+
+    wmk = dt.datetime(2025, 3, 12, 12, 0, tzinfo=dt.UTC)
+    session = session_factory()
+    try:
+        _write_kernel_trade(session, "t1", +200.0, exit_time=dt.datetime(2025, 3, 11, tzinfo=dt.UTC))
+        _write_kernel_trade(session, "t1", -150.0, exit_time=dt.datetime(2025, 3, 12, 6, 0, tzinfo=dt.UTC))
+        _write_cleared_reset(session, "t1", tape_ts=wmk.timestamp())
+    finally:
+        session.close()
+
+    desk = _boot_test_desk(session_factory)
+    try:
+        rails = desk.states["t1"].rails
+        initial = desk.initial_equity
+        assert rails.peak_equity == pytest.approx(initial + 50.0), (
+            "no trade closed after the reset: the floor is the curve's value at the watermark "
+            "(the forgiven baseline), never the pre-reset maximum"
+        )
+        assert rails.last_marked == pytest.approx(initial + 50.0), (
+            "last_marked resumes as realized equity — settle semantics until the first mark"
+        )
+    finally:
+        _stop_quietly(desk)
+
+
+def test_desk_boot_peak_floor_walks_post_reset_trades(session_factory):
+    """Trades closed after the reset extend the floor normally: the curve
+    since the watermark is the post-reset truth, and its maximum floors the
+    peak — the reset forgives the past, never the future."""
+    import datetime as dt
+
+    wmk = dt.datetime(2025, 3, 12, 12, 0, tzinfo=dt.UTC)
+    session = session_factory()
+    try:
+        _write_kernel_trade(session, "t1", +200.0, exit_time=dt.datetime(2025, 3, 11, tzinfo=dt.UTC))
+        _write_kernel_trade(session, "t1", -150.0, exit_time=dt.datetime(2025, 3, 12, 6, 0, tzinfo=dt.UTC))
+        _write_cleared_reset(session, "t1", tape_ts=wmk.timestamp())
+        _write_kernel_trade(session, "t1", +80.0, exit_time=dt.datetime(2025, 3, 13, tzinfo=dt.UTC))
+    finally:
+        session.close()
+
+    desk = _boot_test_desk(session_factory)
+    try:
+        rails = desk.states["t1"].rails
+        initial = desk.initial_equity
+        assert rails.peak_equity == pytest.approx(initial + 50.0 + 80.0), (
+            "the post-reset trade's close IS the new floor — pre-reset peaks stay forgiven"
+        )
+    finally:
+        _stop_quietly(desk)
+
+
+def test_desk_boot_stale_highwater_does_not_unreset(session_factory):
+    """The desk-stopped reset path: the kernel never observed the release,
+    so the kv high-water still carries the PRE-RESET peak. A bare-float row
+    is untimestamped, and an untimestamped high-water must not cross a reset
+    — otherwise the operator's un-kill silently un-does itself at boot."""
+    import datetime as dt
+
+    from trading.models import set_state
+
+    wmk = dt.datetime(2025, 3, 12, 12, 0, tzinfo=dt.UTC)
+    session = session_factory()
+    try:
+        _write_kernel_trade(session, "t1", +200.0, exit_time=dt.datetime(2025, 3, 11, tzinfo=dt.UTC))
+        _write_kernel_trade(session, "t1", -150.0, exit_time=dt.datetime(2025, 3, 12, 6, 0, tzinfo=dt.UTC))
+        _write_cleared_reset(session, "t1", tape_ts=wmk.timestamp())
+        # the stale pre-reset high-water, in the pre-timestamping float shape
+        set_state(session, "rail_peak/t1", 1400.0)
+    finally:
+        session.close()
+
+    desk = _boot_test_desk(session_factory)
+    try:
+        rails = desk.states["t1"].rails
+        initial = desk.initial_equity
+        assert rails.peak_equity == pytest.approx(initial + 50.0), (
+            "the stale high-water is pre-reset truth — trusting it would un-reset the operator"
+        )
+    finally:
+        _stop_quietly(desk)
+
+
+def test_desk_boot_fresh_highwater_wins_across_reset(session_factory):
+    """A high-water written AFTER the reset is the marked curve's live
+    memory and wins normally — the freshness test is a wall-clock compare,
+    never a blanket distrust."""
+    import datetime as dt
+
+    from trading.models import set_state
+
+    wmk = dt.datetime(2025, 3, 12, 12, 0, tzinfo=dt.UTC)
+    session = session_factory()
+    try:
+        _write_kernel_trade(session, "t1", +200.0, exit_time=dt.datetime(2025, 3, 11, tzinfo=dt.UTC))
+        _write_kernel_trade(session, "t1", -150.0, exit_time=dt.datetime(2025, 3, 12, 6, 0, tzinfo=dt.UTC))
+        _write_cleared_reset(session, "t1", tape_ts=wmk.timestamp())
+        # fresh dict row: written now — after the reset's wall time by construction
+        set_state(session, "rail_peak/t1", {"peak": 1400.0, "wall_iso": dt.datetime.now(dt.UTC).isoformat()})
+    finally:
+        session.close()
+
+    desk = _boot_test_desk(session_factory)
+    try:
+        rails = desk.states["t1"].rails
+        assert rails.peak_equity == pytest.approx(1400.0), (
+            "a post-reset high-water is the live marked curve — it floors the peak as before"
+        )
+    finally:
+        _stop_quietly(desk)
+
+
+def test_desk_boot_day_baseline_reconstructs_from_midnight(session_factory):
+    """Defect D1's regression (soak window 1, 2026-11-29): the UTC-day
+    baseline is the realized curve's value AT MIDNIGHT — never the starting
+    bankroll, never today's end state. Without this the boot-time snapshot
+    rolls the day against the wrong baseline and the daily-loss rail
+    vetoes against money the day never had."""
+    import datetime as dt
+
+    today_midnight = dt.datetime.now(dt.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    session = session_factory()
+    try:
+        _write_kernel_trade(session, "t1", -80.0, exit_time=today_midnight - dt.timedelta(hours=2))
+        _write_kernel_trade(session, "t1", +20.0, exit_time=today_midnight - dt.timedelta(hours=1))
+        _write_kernel_trade(session, "t1", -10.0, exit_time=today_midnight + dt.timedelta(hours=1))
+    finally:
+        session.close()
+
+    desk = _boot_test_desk(session_factory)
+    try:
+        rails = desk.states["t1"].rails
+        initial = desk.initial_equity
+        assert rails._day == today_midnight.strftime("%Y-%m-%d")
+        assert rails.day_start_equity == pytest.approx(initial - 80.0 + 20.0), (
+            "the baseline is the last close before midnight — the first live observation "
+            "must not re-anchor it to the boot instant"
+        )
+        assert not rails.daily_breached, "a 10/940 loss is inside the 5% rail — no breach"
+    finally:
+        _stop_quietly(desk)
+
+
+def test_desk_boot_daily_breach_reconstructs_from_todays_closes(session_factory):
+    """The latched breach survives restart when today's closed-trade curve
+    already broke the rail — restart is not a risk reset for the daily rail
+    either. Close-to-close reconstruction only: a 6% loss against a 5%
+    limit must come up latched."""
+    import datetime as dt
+
+    today_midnight = dt.datetime.now(dt.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    session = session_factory()
+    try:
+        _write_kernel_trade(session, "t1", +20.0, exit_time=today_midnight - dt.timedelta(hours=1))
+        # two closes today: 1020 → 990 → 960 — the second breaks 5% of 1020
+        _write_kernel_trade(session, "t1", -30.0, exit_time=today_midnight + dt.timedelta(hours=1))
+        _write_kernel_trade(session, "t1", -30.0, exit_time=today_midnight + dt.timedelta(hours=2))
+    finally:
+        session.close()
+
+    desk = _boot_test_desk(session_factory)
+    try:
+        rails = desk.states["t1"].rails
+        assert rails.daily_breached is True, (
+            "today's closes already lost 60 of the 1020 baseline — the breach is ledger truth, "
+            "and a boot that forgets it is a risk reset"
+        )
+        verdict = rails.entry_verdict(today_midnight.timestamp() + 3 * 3600)
+        assert verdict is not None and verdict["rail"] == "daily_loss_limit"
+    finally:
+        _stop_quietly(desk)
+
+
+def test_reset_act_record_written_for_slashed_latches(session_factory):
+    """The desk-stopped watermark: reset_kill_state records the act per
+    cleared latch — kill_reset/<bot> with the wall time — because a desk
+    that was stopped at reset time never produces the kernel-observed
+    cleared risk event, and without this record that path has no watermark
+    at all."""
+    from trading.models import get_state, set_state
+    from trading.risk import reset_kill_state
+
+    session = session_factory()
+    try:
+        set_state(session, "kill_tripped/t1", True)
+        set_state(session, "kill_tripped", True)  # the legacy global latch
+    finally:
+        session.close()
+
+    reset_kill_state(session_factory, note="test reset")
+
+    session = session_factory()
+    try:
+        act = get_state(session, "kill_reset/t1")
+        assert isinstance(act, dict) and act.get("reset_wall_iso"), (
+            "the per-bot reset act must exist — it is the desk-stopped boot's only watermark"
+        )
+        assert act.get("note") == "test reset"
+        # the legacy global latch is no bot — no bot-keyed act may exist for it
+        assert get_state(session, "kill_reset") is None
+    finally:
+        session.close()
+
 
 # ------------------------------------------------------------ api endpoint
 

@@ -472,6 +472,30 @@ def test_kill_switch_trip_survives_restart_and_reset_recovers(tmp_path):
         f"no entry after the reset — a reset that cannot reset is a lie: fills={p2['fills']}"
     )
     assert p2["reset_done"] is True
+    # Phase 3 (defect D2, soak window 1 2026-11-29): a third process boots
+    # against the post-reset database. The pre-repair reconstruction floored
+    # the peak at the all-time realized maximum — on this loss-only tape the
+    # starting bankroll itself — so the operator reset survived exactly zero
+    # restarts. The repaired floor is the realized curve SINCE the reset:
+    # strictly below the bankroll. Whether or not the falling tape re-trips
+    # the re-baselined rail (both are honest outcomes — the reset grants a
+    # fresh budget, not immunity), every post-restart veto must explain
+    # itself with the re-baselined peak, never the pre-reset one.
+    p3 = _run_desk_subprocess("kt_phase3", db_path)
+    assert p3["emitted"] == 40, "phase 3 never fed its segment completely"
+    assert p3["boot_peak"] < 1000.0, (
+        f"the reset did not survive the restart: boot peak {p3['boot_peak']} is the pre-reset "
+        f"bankroll — the all-time-realized floor un-reset the operator (defect D2)"
+    )
+    # the re-trip (the falling tape re-earns it inside 40 bars — the kernel
+    # re-earning proof of the repair commit) must quote the re-baselined
+    # boot peak in its own inputs, never the forgiven pre-reset bankroll
+    retrips = [e for e in p3["rail_events"] if e["rail"] == "kill_switch_drawdown" and e["decision"] == "tripped"]
+    if retrips:
+        assert retrips[0]["peak_equity"] == pytest.approx(p3["boot_peak"], rel=1e-9), (
+            f"the re-trip arithmetic quotes peak {retrips[0].get('peak_equity')} — "
+            f"the boot peak was {p3['boot_peak']}; anything else is the reset un-done"
+        )
 
 
 def test_restart_reconstructs_equity_matching_never_restarted(tmp_path):

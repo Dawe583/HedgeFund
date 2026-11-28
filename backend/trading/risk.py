@@ -132,6 +132,20 @@ def reset_kill_state(session_factory, note: str = "") -> dict:
             key = row.name[len("__state_"):]
             set_state(session, key, False)
             cleared.append(key)
+        # the reset act itself becomes boot-visible evidence (2026-11-29,
+        # defect D2): the boot reconstruction floors the rail peak at the
+        # realized curve SINCE THE LAST RESET, and a desk that was stopped
+        # at reset time never produced the kernel-observed `cleared` risk
+        # event — this record is the only watermark that path has. Written
+        # per slashed latch, keyed like the latch: `kill_reset/<bot>`.
+        reset_wall_iso = dt.datetime.now(dt.UTC).isoformat()
+        for key in cleared:
+            if key.startswith("kill_tripped/"):
+                bot = key[len("kill_tripped/"):]
+                set_state(session, f"kill_reset/{bot}", {
+                    "reset_wall_iso": reset_wall_iso,
+                    "note": note,
+                })
     finally:
         session.close()
     return {**out, "auto_trip_cleared": True, "latches_cleared": cleared}

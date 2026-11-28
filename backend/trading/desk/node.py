@@ -447,13 +447,26 @@ class DeskNode:
         cadence, never bar cadence. Failure discipline as everywhere here:
         the kernel's in-memory peak is correct regardless; the boot floor
         additionally takes the ledger-derived realized maximum, so a lost
-        write degrades toward realized-only continuity instead of nothing."""
+        write degrades toward realized-only continuity instead of nothing.
+
+        The row carries its write wall time beside the value
+        ({"peak", "wall_iso"}) — the boot reconstruction trusts the
+        high-water across an operator reset only when the write postdates
+        the reset, because a pre-reset high-water is the exact un-reset
+        the 2026-11-29 repair exists to kill (soak window 1, defect D2).
+        Bare-float rows predate the timestamping and are trusted only for
+        books that never saw a reset."""
+        import datetime as _dt
+
         from trading.models import set_state
 
         def hook(peak: float) -> None:
             session = self.session_factory()
             try:
-                set_state(session, f"rail_peak/{spec.bot}", float(peak))
+                set_state(session, f"rail_peak/{spec.bot}", {
+                    "peak": float(peak),
+                    "wall_iso": _dt.datetime.now(_dt.UTC).isoformat(),
+                })
             except Exception:
                 session.rollback()
                 log.exception("rail peak persist failed for %s — the boot floor degrades to the ledger-derived one", spec.bot)
@@ -463,13 +476,14 @@ class DeskNode:
         return hook
 
     def _reconstruct_equity(self) -> None:
-        """Boot half of the equity-reconstruction repair (2026-11-28): the
-        ledger is the record, kernel state is derived — so the run's
-        realized equity and the rails' peak resume from what the DB proves,
-        never from initial_equity. Without this, a restart silently reset
-        every bot's sizing input and every rail's drawdown arithmetic to
-        the starting bankroll: the restart was a quiet risk reset even when
-        the kill latch held.
+        """Boot half of the equity-reconstruction repair (2026-11-28; the
+        reset-awareness and day-baseline repair 2026-11-29, soak window 1
+        defects D1/D2): the ledger is the record, kernel state is derived —
+        so the run's realized equity and the rails' peak resume from what
+        the DB proves, never from initial_equity. Without this, a restart
+        silently reset every bot's sizing input and every rail's drawdown
+        arithmetic to the starting bankroll: the restart was a quiet risk
+        reset even when the kill latch held.
 
         realized_net = initial + Σ pnl of this bot's kernel-written trades,
         summed in row-id order — the exact sequence the never-restarted run
@@ -482,18 +496,43 @@ class DeskNode:
         until close) — the desk frame's funding wiring must extend the
         ledger in the same change, or the restart goes silently wrong again.
 
-        peak floor = max(the RailBook's initial peak, the persisted
-        rail_peak high-water, the ledger-derived realized maximum). The
-        high-water covers the marked curve's unrealized highs; the realized
-        maximum is the deterministic floor the trades alone prove, and it
-        is what survives a lost high-water write. Both are floors, never
-        decreases: the peak only moves up, except across an operator reset
-        — which the high-water seam reports downward too, so the floor
-        follows the reset instead of silently un-resetting it.
+        The operator reset is part of the book's truth (defect D2): the
+        peak floor is the maximum of the realized curve since the LAST
+        reset, never the all-time maximum — an operator reset that a
+        restart silently un-does is the legacy paper shape release_trip
+        exists to kill. The watermark is tape time when the kernel
+        observed the release (the `cleared` risk_event's tape_ts) and the
+        reset act's wall time when the desk was stopped (the kv record
+        `kill_reset/<bot>` reset_kill_state writes). floor base = the
+        curve's own value at the watermark, so a reset watermark with no
+        later trades still floors at the forgiven baseline, never at the
+        initial bankroll. Without any reset the arithmetic is identical
+        to the pre-repair shape: floor = max(initial, all-time realized
+        maximum, persisted high-water). The high-water covers the marked
+        curve's unrealized highs and is already reset-aware (the seam
+        reports the downward re-baseline); the realized-curve maximum is
+        the deterministic backstop for a lost high-water write. Both are
+        floors, never decreases.
+
+        The daily-loss rail resumes on the same evidence (defect D1):
+        last_marked is realized equity until the first bar-close mark
+        corrects it (settle semantics — nothing can be marked before the
+        first bar), and the UTC-day baseline is the realized curve's value
+        at today's wall-clock midnight — never the starting bankroll the
+        boot-time snapshot would otherwise roll in. The daily breach latch
+        reconstructs from today's closed-trade curve (loses intraday
+        unrealized dips — a documented approximation, strictly less strict
+        than the truth). Reconstruction deliberately does NOT touch the
+        loss-streak state: replaying closes without their tape-time cadence
+        would mis-time the cooldown window, and an undercounted streak is
+        the honest direction (self-heals within max_losses closes).
         """
+        import datetime as _dt
+
         import sqlalchemy as sa
 
-        from trading.models import Trade, get_state
+        from trading.models import RiskEvent, Trade, get_state
+        from trading.rails import _utc_day
 
         for spec in self.specs:
             state = self.states.get(spec.bot)
@@ -503,11 +542,22 @@ class DeskNode:
             session = self.session_factory()
             try:
                 rows = session.execute(
-                    sa.select(Trade.pnl)
+                    sa.select(Trade.pnl, Trade.exit_time)
                     .where(Trade.bot == spec.bot, Trade.gate_source == "kernel")
                     .order_by(Trade.id)
                 ).all()
                 kv_peak = get_state(session, f"rail_peak/{spec.bot}")
+                kv_reset = get_state(session, f"kill_reset/{spec.bot}")
+                cleared = session.execute(
+                    sa.select(RiskEvent.inputs_json, RiskEvent.tape_ts, RiskEvent.created_at)
+                    .where(
+                        RiskEvent.bot == spec.bot,
+                        RiskEvent.rail == "kill_switch_drawdown",
+                        RiskEvent.decision == "cleared",
+                    )
+                    .order_by(RiskEvent.id.desc())
+                    .limit(1)
+                ).first()
             except Exception:
                 session.rollback()
                 # a ledger that cannot be read must not invent a fresh book:
@@ -519,23 +569,135 @@ class DeskNode:
                 continue
             finally:
                 session.close()
-            realized = state.realized_net
-            running = realized
-            max_realized = realized
-            for (pnl,) in rows:
+
+            # --- the reset watermark -------------------------------------
+            # kernel-observed release: the cleared row's tape_ts is the
+            # watermark in tape time (the same clock trade exit_times live
+            # on, so the comparison survives replayed and historical tapes)
+            # and its created_at is the wall-time projection. desk-stopped
+            # reset: the kv act record's wall clock serves both projections.
+            # Latest wall-time candidate wins when both families exist.
+            watermark_tape = None   # tape-clock filter for the trade walk
+            watermark_wall = None   # wall-clock freshness test for the kv high-water
+            watermark_kind = None
+            candidates: list[tuple[_dt.datetime, _dt.datetime, str]] = []
+            if cleared is not None and cleared.tape_ts and cleared.tape_ts > 0:
+                tape_dt = _dt.datetime.fromtimestamp(float(cleared.tape_ts), tz=_dt.UTC)
+                wall_dt = cleared.created_at
+                if wall_dt is not None and wall_dt.tzinfo is None:
+                    wall_dt = wall_dt.replace(tzinfo=_dt.UTC)
+                if wall_dt is not None:
+                    candidates.append((tape_dt, wall_dt, "cleared-row tape clock"))
+            if isinstance(kv_reset, dict):
+                iso = kv_reset.get("reset_wall_iso")
+                if isinstance(iso, str):
+                    try:
+                        act_dt = _dt.datetime.fromisoformat(iso)
+                        if act_dt.tzinfo is None:
+                            act_dt = act_dt.replace(tzinfo=_dt.UTC)
+                        candidates.append((act_dt, act_dt, "reset-act wall clock"))
+                    except ValueError:
+                        pass
+            if candidates:
+                watermark_tape, watermark_wall, watermark_kind = max(candidates, key=lambda c: c[1])
+
+            # --- the walk -------------------------------------------------
+            def _aware(ts):
+                if ts is None:
+                    return None
+                return ts if ts.tzinfo is not None else ts.replace(tzinfo=_dt.UTC)
+
+            initial = state.realized_net  # == self.initial_equity at boot
+            running = initial
+            midnight = _dt.datetime.now(_dt.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+            day_start = initial   # the midnight equity, floor case: nothing closed before it
+            max_since_reset = None  # the curve's max at-or-after the watermark; None until seeded
+            for pnl, exit_time in rows:
                 running += pnl
-                if running > max_realized:
-                    max_realized = running
+                exit_dt = _aware(exit_time)
+                if exit_dt is None or exit_dt < midnight:
+                    # the midnight baseline is the curve's value at the last
+                    # close before midnight — or initial when nothing closed
+                    # before it (a brand-new book's day starts at the bankroll)
+                    day_start = running
+                post = watermark_tape is None or exit_dt is None or exit_dt >= watermark_tape
+                if post:
+                    if max_since_reset is None:
+                        # seed with the curve's value at the watermark
+                        # itself: the forgiven baseline, so a reset with no
+                        # later trades floors there, never at the bankroll
+                        max_since_reset = running - pnl if watermark_tape is not None else initial
+                    if running > max_since_reset:
+                        max_since_reset = running
+
+            # the daily-loss evidence walk: today's closes replayed against
+            # the midnight baseline — close-to-close truth only, the
+            # documented approximation (intraday unrealized dips are lost)
+            day_breach = False
+            if rows and day_start > 0:
+                day_running = day_start
+                for pnl, exit_time in rows:
+                    exit_dt = _aware(exit_time)
+                    if exit_dt is not None and exit_dt >= midnight:
+                        day_running += pnl
+                        if (day_start - day_running) >= day_start * rails.daily_loss_pct:
+                            day_breach = True
+
             state.realized_net = running
-            floor = max(rails.peak_equity, max_realized)
-            if isinstance(kv_peak, (int, float)) and kv_peak > floor:
-                floor = float(kv_peak)
+            # last_marked is realized until the first bar-close mark corrects
+            # it — settle semantics. Without this the boot-time snapshot's
+            # day roll evaluates against the starting bankroll (defect D1).
+            rails.last_marked = running
+            if rows:
+                rails._day = _utc_day(midnight.timestamp())
+                rails.day_start_equity = day_start
+                if day_breach:
+                    rails.daily_breached = True
+
+            # the kv high-water counts only when it is not stale relative to
+            # the reset: a pre-reset write is the exact un-reset the repair
+            # exists to kill. Dict rows carry their write wall time; bare
+            # floats predate the seam's timestamping and are trusted only
+            # when no reset exists at all.
+            kv_peak_value = None
+            kv_fresh = False
+            if isinstance(kv_peak, dict):
+                peak_val = kv_peak.get("peak")
+                iso = kv_peak.get("wall_iso")
+                if isinstance(peak_val, (int, float)):
+                    kv_peak_value = float(peak_val)
+                    kv_wall = None
+                    try:
+                        kv_wall = _dt.datetime.fromisoformat(iso) if isinstance(iso, str) else None
+                        if kv_wall is not None and kv_wall.tzinfo is None:
+                            kv_wall = kv_wall.replace(tzinfo=_dt.UTC)
+                    except ValueError:
+                        kv_wall = None
+                    kv_fresh = kv_wall is None or watermark_wall is None or kv_wall >= watermark_wall
+            elif isinstance(kv_peak, (int, float)):
+                kv_peak_value = float(kv_peak)
+                kv_fresh = watermark_wall is None
+
+            if max_since_reset is None:
+                # no trade closed at-or-after the watermark: the floor is the
+                # curve's end value — which for a watermark at-or-after the
+                # last close IS the curve's value at the watermark. Only a
+                # watermark in the trades' own past reaches here, and a
+                # pre-first-trade watermark correctly floors at initial.
+                base = running if watermark_tape is not None else initial
+            else:
+                base = max_since_reset
+            floor = base if watermark_tape is not None else max(initial, base)
+            if kv_peak_value is not None and kv_fresh and kv_peak_value > floor:
+                floor = kv_peak_value
             rails.peak_equity = floor
             if rows or floor != rails.last_marked or kv_peak is not None:
                 log.warning(
-                    "%s equity reconstructed from the ledger: realized_net %.2f (%d closed trades, initial %.2f), peak floor %.2f%s",
+                    "%s equity reconstructed from the ledger: realized_net %.2f (%d closed trades, initial %.2f), peak floor %.2f%s%s%s",
                     spec.bot, state.realized_net, len(rows), self.initial_equity, floor,
-                    " [persisted high-water]" if isinstance(kv_peak, (int, float)) and kv_peak == floor else "",
+                    " [persisted high-water]" if kv_peak_value is not None and kv_fresh and kv_peak_value == floor else "",
+                    f" [reset-aware via {watermark_kind}]" if watermark_kind else "",
+                    f" [day baseline {day_start:.2f}]" if rows else "",
                 )
 
 

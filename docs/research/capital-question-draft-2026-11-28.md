@@ -11,7 +11,11 @@ a ledger row, a verdict document, or arithmetic labeled as arithmetic.
 Companions: `l-verdict-2026-11-28.md` (the positive this document exists
 because of), `boundary-synthesis-2026-11-28.md` (program state),
 `paper-soak-runbook-2026-11-28.md` (what the soak can and cannot measure),
-`live-readiness-audit-2026-11-26.md` (the M5 gap list),
+`live-readiness-audit-2026-11-26.md` (the M5 gap list) and its update
+`m5-audit-update-2026-11-28.md` (the pre-soak re-score — consistent with
+every citation in this draft and sharper on two points folded in below:
+the venue question is a mechanism question, and the validation gate's
+shape predates accrual books),
 `negative-control-first-load-2026-11-28.md` (the operational plane's
 calibration), `docs/design/hedge-fund-os.md` (the constitution),
 `docs/design/plan-90day-2026-11-27.md` (the arcs).
@@ -221,7 +225,13 @@ here against the carry book specifically.
    is possible on any host, and no measurement of settlement-time
    execution or capacity is possible either: the instrument that would
    measure the execution-idealization caveat is a subset of the same
-   engineering.**
+   engineering.** One further honest note from the audit update: the
+   validation gate's own shape predates accrual books — the permutation
+   and ≥30-trades legs of the audit's close condition are NULL by
+   construction for permanent positions (no trade ordering exists to
+   permute). The edge passed the relevant statistical test for its book
+   shape; the gate schema itself needs an accrual-book amendment as part
+   of the same engineering (`m5-audit-update-2026-11-28.md` §6 item 1).
 2. **The mandate/guard vocabulary does not describe accrual books.** The
    mandate schema structurally contains the fields leverage expression
    would need (`max_exposure`, funding bounds) but the guard chain's
@@ -372,7 +382,12 @@ Evidence against:
   L path is crypto-perp-native, so the design's judgment that crypto
   perps are "the worse first live venue in every dimension except
   convenience" (`hedge-fund-os.md` §11, restated in audit §4) is
-  inherited by the only venue where the edge exists.
+  inherited by the only venue where the edge exists. The audit update
+  settles the direction of this conflict: a pivot to IBKR "would not
+  merely discard the evidence base; it would discard the edge itself" —
+  the design's IBKR-leading non-recommendation survives only as a
+  candidate for future non-carry strategies, never for L
+  (`m5-audit-update-2026-11-28.md` §4).
 
 Missing evidence for this option — what must exist before the pilot
 decision itself is real (distinct from the pilot's own findings):
@@ -384,7 +399,8 @@ decision itself is real (distinct from the pilot's own findings):
 - The liquidation-management analysis: margin-transfer cadence, defense
   rules, cost in violent rallies — design plus measurement, neither
   exists.
-- The mandate shape for accrual books (§4 item 2).
+- The mandate shape for accrual books (§4 item 2) and the gate schema's
+  accrual amendment (§4 item 1).
 - The host on the network with the restore drill executed.
 - The soak's acceptance table scored (plan sequencing: before the
   decision, and therefore before anything the decision launches).
@@ -407,8 +423,8 @@ Evidence for:
   a tail risk requiring engineering whose cost has no measured bound and
   whose benefit scales with a compressing premium. A rational capital
   allocator can read the evidence as "real, and below the level of
-  capital usefulness for this operator" — the closure question the
-  assignment itself names.
+  capital usefulness for this operator" — the closure question this
+  decision structure itself names.
 - Arc C's output is guaranteed valuable regardless of the tape:
   reputational, not technical moat — one positive in sixteen mechanisms
   with full negative-results provenance is a stronger corpus than zero

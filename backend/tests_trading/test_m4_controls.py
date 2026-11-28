@@ -29,7 +29,12 @@ from trading.risk import killswitch_state
 
 
 @pytest.fixture
-def client(tmp_path):
+def client(tmp_path, monkeypatch):
+    # The write endpoints are behind the deployment's shared bearer now —
+    # the suite's deployment carries the token the fixture hands to every
+    # request, so the tests exercise the endpoints, not the lock. The lock
+    # itself is test_write_auth.py's subject.
+    monkeypatch.setenv("TRADING_ENGINE_TOKEN", "test-write-token")
     engine = make_engine(f"sqlite:///{tmp_path}/trading.db")
     init_schema(engine)
     sf = make_session_factory(engine)
@@ -44,7 +49,9 @@ def client(tmp_path):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_trading_db] = override
-    yield TestClient(app, raise_server_exceptions=False), sf
+    c = TestClient(app, raise_server_exceptions=False)
+    c.headers["Authorization"] = "Bearer test-write-token"
+    yield c, sf
     app.dependency_overrides.clear()
     engine.dispose()
 

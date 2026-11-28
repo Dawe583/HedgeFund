@@ -22,6 +22,7 @@ from sqlalchemy import inspect, select
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.trading_auth import require_write_token
 from app.schemas_trading import (
     ApproveRequest,
     MLPredictionsLatest,
@@ -973,7 +974,11 @@ def _require_trading_tables(db: Session) -> None:
 
 
 @router.post("/kill-switch", response_model=KillSwitchState)
-def set_kill_switch(req: KillSwitchRequest, db: Session = Depends(get_trading_db)) -> dict:
+def set_kill_switch(
+    req: KillSwitchRequest,
+    db: Session = Depends(get_trading_db),
+    _: None = Depends(require_write_token),
+) -> dict:
     """The manual kill-switch — write path of the row the kernel polls
     fail-closed at entry cadence (trading/risk.py `__killswitch` on
     BotStatus; the desk's manual_halt_check reads it before every entry).
@@ -1209,7 +1214,12 @@ def trading_registry(db: Session = Depends(get_trading_db)) -> dict:
 
 
 @router.post("/registry/{version_id}/approve", response_model=TradingApprovalResult)
-def approve_version(version_id: int, req: ApproveRequest, db: Session = Depends(get_trading_db)) -> dict:
+def approve_version(
+    version_id: int,
+    req: ApproveRequest,
+    db: Session = Depends(get_trading_db),
+    _: None = Depends(require_write_token),
+) -> dict:
     """The paper → candidate_live approval card, exactly as design §6 layer 1
     demands: human, mandatory, one click, re-basing impossible.
 
@@ -1340,7 +1350,11 @@ def list_mandates(db: Session = Depends(get_trading_db)) -> dict:
 
 
 @router.post("/mandates", response_model=TradingMandates)
-def create_mandate_endpoint(req: MandateCreateRequest, db: Session = Depends(get_trading_db)) -> dict:
+def create_mandate_endpoint(
+    req: MandateCreateRequest,
+    db: Session = Depends(get_trading_db),
+    _: None = Depends(require_write_token),
+) -> dict:
     """The human confirmation flow — the ONLY write path for mandates.
 
     The full cap set must arrive in the body, typed by the human. Every cap
@@ -1471,7 +1485,11 @@ def list_order_cards(db: Session = Depends(get_trading_db)) -> dict:
 
 
 @router.post("/order-cards", response_model=TradingOrderCards)
-def create_order_card(req: OrderCardCreateRequest, db: Session = Depends(get_trading_db)) -> dict:
+def create_order_card(
+    req: OrderCardCreateRequest,
+    db: Session = Depends(get_trading_db),
+    _: None = Depends(require_write_token),
+) -> dict:
     """An order intent becomes a card (design §6 layer 3). The fingerprint
     binds the card to the CURRENT strategy state and the active mandate's
     id — confirm after either moved and the answer is 409. In M5 nothing
@@ -1518,7 +1536,12 @@ def create_order_card(req: OrderCardCreateRequest, db: Session = Depends(get_tra
 
 
 @router.post("/order-cards/{card_id}/confirm", response_model=TradingOrderCards)
-def confirm_order_card(card_id: int, req: OrderCardConfirmRequest, db: Session = Depends(get_trading_db)) -> dict:
+def confirm_order_card(
+    card_id: int,
+    req: OrderCardConfirmRequest,
+    db: Session = Depends(get_trading_db),
+    _: None = Depends(require_write_token),
+) -> dict:
     """Confirming the card releases the order — in live. In M5 the release
     terminates at the guard chain evaluation: the chain runs against the
     card's mandate with the sentinel in force, its verdict lands in the
@@ -1597,7 +1620,11 @@ def confirm_order_card(card_id: int, req: OrderCardConfirmRequest, db: Session =
 
 
 @router.post("/audit-signoffs")
-def create_audit_signoff(req: AuditSignoffCreateRequest, db: Session = Depends(get_trading_db)) -> dict:
+def create_audit_signoff(
+    req: AuditSignoffCreateRequest,
+    db: Session = Depends(get_trading_db),
+    _: None = Depends(require_write_token),
+) -> dict:
     """The human's recorded signoff of the written live-readiness audit —
     the second independent gate on candidate_live → live, alongside the
     mandate. The document reference is mandatory and validated non-empty:

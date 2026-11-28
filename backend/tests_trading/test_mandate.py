@@ -63,7 +63,11 @@ def sf(tmp_path):
 
 
 @pytest.fixture
-def client(tmp_path):
+def client(tmp_path, monkeypatch):
+    # Same bearer arrangement as test_m4_controls.py: the suite's deployment
+    # carries the token, so the tests exercise the mandate machinery rather
+    # than the lock (test_write_auth.py's subject).
+    monkeypatch.setenv("TRADING_ENGINE_TOKEN", "test-write-token")
     engine = make_engine(f"sqlite:///{tmp_path}/trading.db")
     init_schema(engine)
     factory = make_session_factory(engine)
@@ -78,7 +82,9 @@ def client(tmp_path):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_trading_db] = override
-    yield TestClient(app, raise_server_exceptions=False), factory
+    c = TestClient(app, raise_server_exceptions=False)
+    c.headers["Authorization"] = "Bearer test-write-token"
+    yield c, factory
     app.dependency_overrides.clear()
     engine.dispose()
 

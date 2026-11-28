@@ -635,3 +635,41 @@ GRIDS["H"] = h_trend_candidates
 
 FAMILY_BUDGETS["G-funding-carry"] = 20   # amendment 2026-11-27: 16 grid + 4 reserve
 FAMILY_BUDGETS["H-multiweek-trend"] = 20  # amendment 2026-11-27: 18 grid + 2 reserve
+
+
+# ── J-family: fast crypto trend, designed for power (amendment 2026-11-28) ──
+# Declared in program-2026-11-26.md before measurement. The H grid's accident
+# — fast crypto trend positive on ensemble average — measured against an
+# instrument built to resolve it: 7y deep daily tape, cadences pre-measured
+# to clear the 60-trade bar. Exit machinery frozen from H; the test is
+# entry-cadence x power, nothing else.
+J_LOOKBACKS_DAYS = (3, 5, 10)
+J_ENTRY_Z = (0.5, 1.0)
+J_SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+
+
+def j_trend_candidates() -> list[Candidate]:
+    """The J grid: fast trend on the deep daily perp tape. 3 lookbacks x
+    2 entry_z x 3 symbols = 18 cells, budget 24 with 6 reserve for the
+    phase-B continuation of anything that survives."""
+    from trading.bots.trend_bot import TrendMomentum
+
+    out: list[Candidate] = []
+    for lookback in J_LOOKBACKS_DAYS:
+        for entry_z in J_ENTRY_Z:
+            params = {"lookback_bars": lookback, "entry_z": entry_z, "exit_z": 0.5}
+            out.append(Candidate(
+                family="J-fasttrend",
+                name=f"j-trend-L{lookback}-e{entry_z}-x0.5",
+                bot_key="trendmom",
+                params=params,
+                make=lambda p: TrendMomentum(**p),
+                symbols=list(J_SYMBOLS),
+                timeframe="1d",
+                venue="binance-usdm",
+            ))
+    return out
+
+
+GRIDS["J"] = j_trend_candidates
+FAMILY_BUDGETS["J-fasttrend"] = 24  # amendment 2026-11-28: 18 grid + 6 reserve

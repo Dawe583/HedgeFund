@@ -315,9 +315,13 @@ def evaluate_candidate(
         "profit_factor": metrics.get("profit_factor"),
         "max_dd_pct": metrics.get("max_dd_pct"),
         "rails": "off" if phase == "A" else "on",
-        "data_start": str(df.index[0]),
-        "data_end": str(df.index[-1]),
-        "data_rows": len(df),
+        # the frame the measurement actually consumed — validate_core owns
+        # the certifiable-window clip, so the row must read ITS frame, not
+        # the pre-clip slice. A row whose data window describes bars the
+        # kernel never saw is provenance fiction.
+        "data_start": str(core["df"].index[0]),
+        "data_end": str(core["df"].index[-1]),
+        "data_rows": len(core["df"]),
         "seed": seed,
         "reasons_json": json.dumps(reasons),
         "elapsed_s": elapsed,

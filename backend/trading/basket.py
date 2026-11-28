@@ -32,9 +32,17 @@ import json
 import pandas as pd
 
 from trading.backtest.engine import BTConfig, BarsPerYear
-from trading.kernel import run_kernel_backtest
-from trading.research import MIN_TRADES, gate_stats, trades_to_records
+from trading.kernel import TIMEFRAME_NS, run_kernel_backtest
+from trading.research import (
+    MIN_TRADES,
+    clip_certifiable_window,
+    exec_covering,
+    gate_stats,
+    load_exec_frame,
+    trades_to_records,
+)
 from trading.search import apply_ledger_power, in_sample, ledger_append, load_frame, out_of_sample
+
 
 
 def compose_basket(
@@ -110,7 +118,25 @@ def evaluate_basket(
         instance = candidate.instance()
         if window.empty:
             raise ValueError(f"no phase-{phase} bars for basket leg {symbol}")
-        result = run_kernel_backtest(window, instance, cfg, candidate.timeframe, symbol=symbol)
+        # same instrument revision as validate_core (quantitative-audit
+        # 2026-11-28): funding-bearing legs measure only the certifiable
+        # marks window, and protective execution streams the finest tape
+        # that covers it. The basket composes per-leg verdict inputs, so
+        # every leg must measure on the same instrument the single-symbol
+        # path does — otherwise the composite mixes execution semantics.
+        window, _clipped = clip_certifiable_window(window)
+        if window.empty:
+            raise ValueError(f"certifiable window leaves no phase-{phase} bars for basket leg {symbol}")
+        tape, tape_tf = load_exec_frame(research_db, symbol, candidate.timeframe, window.attrs.get("venue"))
+        if exec_covering(tape, window, candidate.timeframe):
+            end_ns = window.index[-1].value + TIMEFRAME_NS[candidate.timeframe]
+            tape_ns = tape.index.values.astype("datetime64[ns]").view("int64")
+            span = tape[(tape_ns >= window.index[0].value) & (tape_ns < end_ns)]
+            leg_exec, leg_exec_tf = span, tape_tf
+        else:
+            leg_exec = leg_exec_tf = None
+        result = run_kernel_backtest(window, instance, cfg, candidate.timeframe, symbol=symbol,
+                                     exec_df=leg_exec, exec_timeframe=leg_exec_tf)
         results[symbol] = result
         legs[symbol] = {
             "trades_n": len(result.trades),
@@ -122,6 +148,8 @@ def evaluate_basket(
             "funding_pnl": result.metrics["funding_pnl"],
             "funding_events": result.metrics["funding_events"],
             "funding_issue": result.metrics["funding_issue"],
+            "exec_mode": "fine" if leg_exec is not None else "coarse",
+            "exec_timeframe": leg_exec_tf,
         }
 
     records, composite = compose_basket(results, initial)

@@ -74,6 +74,24 @@ PERMUTATION_P_MAX = 0.05
 # Timeframe milliseconds for the freshness precondition — duplicated small
 # and honest rather than importing the feed module into the validate path.
 TF_MS_FRESHNESS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
+# The window where settlement marks are venue truth (quantitative-audit
+# 2026-11-28, amendment): Binance USD-M fundingRate rows carry the actual
+# payment mark only from 2023-10-31 08:00 UTC on — every earlier settlement
+# the API returns is unmarked, and 2023-10-31 00:00 UTC is the last unmarked
+# event in store. A measurement window beginning on or after 2023-11-01
+# settles every funding event at a recorded mark; a window reaching back
+# across the boundary cannot be certified by any procedure, because the
+# marks were never published. The restriction applies to funding-bearing
+# tapes only, costs each strategy its in-window warm-up honestly, and is a
+# data-availability boundary — never a result-dependent choice.
+CERTIFIABLE_FUNDING_START = pd.Timestamp("2023-11-01", tz="UTC")
+
+# The finest candle timeframe worth streaming for execution when the signal
+# frame is coarser. 1h is the finest interval in the store the venue
+# publishes back through listing; finer tapes do not exist for the early
+# years and buying them would trade provenance for comfort.
+EXEC_TIMEFRAME = "1h"
+
 
 N_SIMULATIONS = 1000
 N_BOOTSTRAP = 1000
@@ -410,6 +428,72 @@ def join_funding(df: pd.DataFrame, research_db: str, symbol: str, timeframe: str
     tape.index = pd.DatetimeIndex(pd.to_datetime(tape["funding_time"], utc=True, format="mixed"))
     return attach_funding(df, tape, TIMEFRAME_NS[timeframe])
 
+def clip_certifiable_window(df: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
+    """Restrict a funding-bearing frame to the window where settlement marks
+    are venue truth. Returns (frame, clipped). A window that never crosses
+    the boundary passes through untouched — it may still certify untestable
+    for missing events or short coverage, which is the coverage check's
+    verdict to give, never this helper's. A window entirely before the
+    boundary is also untouched: the verdict must be 'untestable', not a
+    silent empty measurement.
+
+    Comparison goes through integer epoch nanoseconds: the candle store
+    round-trips naive UTC and tz-aware comparisons raise, while the kernel
+    contract downstream expects the frame's original (naive-UTC) shape —
+    the output index keeps whatever the input carried."""
+    if FUNDING_COLUMN not in df.columns or df.empty:
+        return df, False
+    first_ns = df.index[0].value
+    last_ns = df.index[-1].value
+    bound_ns = CERTIFIABLE_FUNDING_START.value
+    if first_ns >= bound_ns or last_ns < bound_ns:
+        return df, False
+    mask = df.index.values.astype("datetime64[ns]").view("int64") >= bound_ns
+    out = df[mask]
+    out.attrs.update(df.attrs)
+    return out, True
+
+
+def load_exec_frame(
+    research_db: str, symbol: str, timeframe: str, venue: str | None,
+) -> tuple[pd.DataFrame | None, str | None]:
+    """Load the raw fine execution tape for one measurement — the candles
+    protective orders actually fill against, strictly finer than the signal
+    timeframe. Raw OHLCV only: no features (the strategy never sees them)
+    and no funding join (settlements live on the signal frame). Returns
+    (frame, exec_timeframe) or (None, None) when no finer tape exists —
+    the caller then measures coarse and says so, because hidden degradation
+    is the failure mode this wiring exists to end."""
+    if timeframe not in TIMEFRAME_NS or TIMEFRAME_NS[EXEC_TIMEFRAME] >= TIMEFRAME_NS[timeframe]:
+        return None, None
+    engine = make_engine(research_db)
+    try:
+        sf = make_session_factory(engine)
+        with sf() as session:
+            tape = load_candles_df(session, symbol.upper(), EXEC_TIMEFRAME, venue=venue)
+    finally:
+        engine.dispose()
+    if tape.empty:
+        return None, None
+    return tape, EXEC_TIMEFRAME
+
+
+def exec_covering(tape: pd.DataFrame | None, window: pd.DataFrame, timeframe: str) -> bool:
+    """The exact coverage predicate FineExecutionFrame raises on: the exec
+    tape must span the signal window's first open through its last close.
+    Checked before the kernel so an under-covered tape degrades the run to
+    coarse honestly instead of erroring the cell — coverage gaps are data
+    properties, not wiring mistakes, when the store simply does not reach."""
+    if tape is None or tape.empty or window.empty:
+        return False
+    exec_ns = TIMEFRAME_NS[EXEC_TIMEFRAME]
+    sig_ns = TIMEFRAME_NS[timeframe]
+    return (
+        tape.index[0].value <= window.index[0].value
+        and tape.index[-1].value + exec_ns >= window.index[-1].value + sig_ns
+    )
+
+
 
 def validate_core(
     strategy,
@@ -478,18 +562,72 @@ def validate_core(
 
     df = join_funding(df, research_db, symbol, timeframe)
 
+    # Instrument revision (quantitative-audit 2026-11-28): funding-bearing
+    # tapes measure only the window whose settlement marks are venue truth,
+    # and protective execution streams the finest candle tape that covers
+    # it. Both degrade loudly in the payload — a measurement that cannot
+    # certify its domain is 'untestable' by the coverage check downstream,
+    # and a measurement without fine execution says 'coarse', never nothing.
+    df, clipped = clip_certifiable_window(df)
+    if df.empty:
+        raise SystemExit(
+            f"certifiable window leaves no bars for {symbol} {timeframe} — "
+            "a measurement outside the marks' domain validates nothing"
+        )
+    exec_note: str | None = None
+    exec_df = exec_tf = None
+    tape, tape_tf = load_exec_frame(research_db, symbol, timeframe, df.attrs.get("venue"))
+    if exec_covering(tape, df, timeframe):
+        # the exec span must reach the last signal CLOSE, not just the last
+        # open: FineExecutionFrame validates end coverage on close instants,
+        # and the revealing close of the final coarse bar is the close after
+        # its final fine bar. Trailing rows beyond it are harmless — the
+        # kernel records post-window fills without booking them.
+        end_ns = df.index[-1].value + TIMEFRAME_NS[timeframe]
+        tape_ns = tape.index.values.astype("datetime64[ns]").view("int64")
+        span = tape[(tape_ns >= df.index[0].value) & (tape_ns < end_ns)]
+        span.attrs.update(tape.attrs)
+        exec_df, exec_tf = span, tape_tf
+    else:
+        if TIMEFRAME_NS[EXEC_TIMEFRAME] >= TIMEFRAME_NS[timeframe]:
+            exec_note = (
+                f"exec_floor: the signal timeframe is already {EXEC_TIMEFRAME}-fine — "
+                "the store holds no finer tape, so this run is at the execution floor"
+            )
+        else:
+            exec_note = (
+                "exec_fallback: no covering fine tape — protective exits fill at "
+                "coarse closes and the settlement ambiguity window stays coarse-wide"
+            )
+            log.warning("validate_core: %s %s %s", symbol, timeframe, exec_note)
+
     bars_per_year = BarsPerYear.get(timeframe, 8_760)
     cfg = cfg or BTConfig()
-    result = run_kernel_backtest(df, strategy, cfg, timeframe, symbol=symbol.upper())
+    result = run_kernel_backtest(
+        df, strategy, cfg, timeframe, symbol=symbol.upper(),
+        exec_df=exec_df, exec_timeframe=exec_tf,
+    )
 
     records = trades_to_records(result.trades, symbol.upper())
     initial = float(cfg.initial_equity)
     validation_payload_extra = {
         "freshness": freshness,
         "venue": df.attrs.get("venue", ""),
+        "certifiable_window_clipped": clipped,
         "funding": {key: result.metrics[key] for key in (
             "funding_pnl", "funding_events", "funding_ambiguous_exits", "funding_issue",
         )},
+        # how protective orders actually filled in this run — the audit's
+        # execution provenance. `execution_stream` inside metrics is the
+        # kernel's own tape-quality report (gaps, late reveals); this block
+        # is the wiring's: what tape was offered, what mode ran, and any
+        # degradation stated in words.
+        "execution": {
+            "mode": "fine" if exec_df is not None else "coarse",
+            "timeframe": exec_tf,
+            "note": exec_note,
+            **(result.metrics.get("execution_stream") or {}),
+        },
     }
     gate = gate_stats(records, result.equity, initial, seed, bars_per_year, min_trades, len(result.trades))
     mc = gate["mc"]
@@ -517,7 +655,10 @@ def validate_core(
         try:
             from trading.validation.random_entries import random_entries_test
 
-            entries_null = random_entries_test(df, strategy, cfg, timeframe, seed=seed, symbol=symbol.upper())
+            entries_null = random_entries_test(
+                df, strategy, cfg, timeframe, seed=seed, symbol=symbol.upper(),
+                exec_df=exec_df, exec_timeframe=exec_tf,
+            )
             validation_payload["entries_null"] = entries_null
             p_entries = entries_null.get("p_value_entries")
             if p_entries is not None:
@@ -550,6 +691,13 @@ def validate_core(
                     return strat_cls()
 
             observed = float(result.metrics.get("sharpe", 0.0))
+            # cadence honesty: synthetic paths regenerate price action at the
+            # SIGNAL cadence — the fine exec tape the real measurement used
+            # does not exist for a path that never happened, so threading it
+            # in would fill protective exits against prices the synthetic
+            # tape never printed. The tier measures coarse within itself and
+            # the exceedance compares a fine-measured observation against a
+            # coarse-measured null; stated here, never hidden.
             gen = synthetic_path_mc(
                 df, _fresh, cfg, timeframe,
                 symbol=symbol.upper(),

@@ -197,9 +197,16 @@ def scan_one(desc: dict, df: pd.DataFrame) -> dict | None:
             "artifact_file": desc["path"].name,
         }
 
-    # rolling — the precomputed series, its last finite entry
+    # rolling — the precomputed series, its last finite entry. Two artifact
+    # formats share this cache: pre-prefix-resume pickles ARE the prediction
+    # Series itself; prefix-resume artifacts (ml_rolling write_artifact) are
+    # dicts carrying the series under 'preds' alongside the resumable walk
+    # state — exactly the two shapes ml_rolling reads back (its own
+    # `payload["preds"] if isinstance(payload, dict) else payload`), and the
+    # mixed cache on disk is permanent because old series stay valid.
     with open(desc["path"], "rb") as fh:
-        preds = pickle.load(fh)
+        artifact = pickle.load(fh)
+    preds = artifact["preds"] if isinstance(artifact, dict) else artifact
     hist = preds.dropna()
     if hist.empty:
         log.warning("scan: %s %s rolling — warm-up incomplete, no prediction yet", desc["symbol"], desc["timeframe"])

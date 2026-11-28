@@ -43,6 +43,13 @@ from app.routers import (
     watchlist,
 )
 
+# The research ledger's endpoints live in the trading plane's API module —
+# the same router the engine's own gateway serves — because the ledger file
+# they read (data/research.db) is the program's diary, not a table of this
+# app's database. The frontend reaches them through this app, so the router
+# rides here too.
+from trading.api.ledger import router as ledger_router
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -119,6 +126,7 @@ app.include_router(watchlist.router)
 app.include_router(trading.router)
 app.include_router(overview.router)
 app.include_router(intelligence.router)
+app.include_router(ledger_router)
 
 
 @app.get("/api/health")

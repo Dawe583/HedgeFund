@@ -58,8 +58,10 @@ CREATE TABLE IF NOT EXISTS search_ledger (
     phase TEXT NOT NULL,
     verdict TEXT NOT NULL,
     trades_n INTEGER,
+    min_trades INTEGER,
     permutation_p REAL,
     sharpe_ci_lo REAL,
+    sharpe_ci_hi REAL,
     wf_positive INTEGER,
     wf_total INTEGER,
     sharpe REAL,
@@ -107,6 +109,15 @@ def open_ledger(db_path: str) -> sqlite3.Connection:
         conn.execute("ALTER TABLE search_ledger ADD COLUMN power_label TEXT")
     if "min_detectable_sharpe" not in cols:
         conn.execute("ALTER TABLE search_ledger ADD COLUMN min_detectable_sharpe REAL")
+    if "min_trades" not in cols:
+        # the trade-count gate threshold the verdict was measured under —
+        # rows before this column carry NULL because the threshold is
+        # provenance, never something to backfill by assuming a default
+        conn.execute("ALTER TABLE search_ledger ADD COLUMN min_trades INTEGER")
+    if "sharpe_ci_hi" not in cols:
+        # the upper bootstrap bound was measured but never persisted; rows
+        # before this column cannot recover it and honestly carry NULL
+        conn.execute("ALTER TABLE search_ledger ADD COLUMN sharpe_ci_hi REAL")
     conn.commit()
     return conn
 
@@ -114,7 +125,8 @@ def open_ledger(db_path: str) -> sqlite3.Connection:
 def ledger_append(conn: sqlite3.Connection, row: dict) -> int:
     cols = (
         "ts, family, candidate, symbol, timeframe, params_json, phase, verdict,"
-        " trades_n, permutation_p, sharpe_ci_lo, wf_positive, wf_total, sharpe,"
+        " trades_n, min_trades, permutation_p, sharpe_ci_lo, sharpe_ci_hi,"
+        " wf_positive, wf_total, sharpe,"
         " profit_factor, max_dd_pct, rails, data_start, data_end, data_rows,"
         " seed, reasons_json, elapsed_s, legs_json, wf_windows_json, venue, power_label,"
         " min_detectable_sharpe"
@@ -242,7 +254,7 @@ def evaluate_candidate(
     optional: an evaluation that does not land in the ledger is exactly the
     selection bias this machinery exists to prevent, so the write happens
     inside the same call, before the verdict is returned."""
-    from trading.research import validate_core
+    from trading.research import MIN_TRADES, validate_core
 
     if phase not in ("A", "B"):
         raise ValueError(f"phase must be A or B, got {phase!r}")
@@ -307,8 +319,13 @@ def evaluate_candidate(
         "phase": phase,
         "verdict": verdict,
         "trades_n": core["n_trades"],
+        # evaluate_candidate does not pass a threshold override, so this is
+        # the exact default validate_core applied; persist it explicitly
+        # because a future override must never rewrite this row's meaning.
+        "min_trades": MIN_TRADES,
         "permutation_p": core["p_sharpe"],
         "sharpe_ci_lo": core["bs"].get("ci_lower"),
+        "sharpe_ci_hi": core["bs"].get("ci_upper"),
         "wf_positive": core["wf_pos"],
         "wf_total": core["wf_total"],
         "sharpe": core["bs"].get("observed_sharpe"),

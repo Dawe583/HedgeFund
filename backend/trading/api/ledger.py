@@ -50,10 +50,19 @@ def ledger_verdicts(
     if conn is None:
         return {"rows": [], "note": "no ledger yet — nothing has been measured"}
     try:
-        cols = (
-            "id, ts, family, candidate, symbol, timeframe, params_json, phase, verdict,"
-            " trades_n, min_trades, sharpe, sharpe_ci_lo, sharpe_ci_hi, permutation_p,"
-            " power_label, min_detectable_sharpe, venue, seed, elapsed_s"
+        # The ledger is deliberately outside Alembic and older files do not
+        # carry every measured column. Ask SQLite for what this file actually
+        # has and project absent additions as NULL: unknown stays unknown on
+        # the wire instead of making the whole evidence stream look empty.
+        available = {r[1] for r in conn.execute("PRAGMA table_info(search_ledger)")}
+        wanted = [
+            "id", "ts", "family", "candidate", "symbol", "timeframe",
+            "params_json", "phase", "verdict", "trades_n", "min_trades",
+            "sharpe", "sharpe_ci_lo", "sharpe_ci_hi", "permutation_p",
+            "power_label", "min_detectable_sharpe", "venue", "seed", "elapsed_s",
+        ]
+        cols = ", ".join(
+            name if name in available else f"NULL AS {name}" for name in wanted
         )
         if family:
             rows = _rows(conn, f"SELECT {cols} FROM search_ledger WHERE family = ? ORDER BY id DESC LIMIT ?", (family, limit))

@@ -8,9 +8,11 @@ import { api } from "./client.ts";
    layer, and a null means what the backend says it means. */
 
 /** One measured cell: verdict plus what the verdict stands on — sharpe with
-    its bootstrap interval, trades against the minimum, the power resolution
-    label (resolvable | untestable) and the tape venue since the schema
-    landed (null = written before venue existed, honestly unknown). */
+    its bootstrap interval, trades against the minimum when the row recorded
+    that threshold, the power resolution label (resolvable | untestable) and
+    the tape venue since the schema landed. Rows predating a column carry it
+    as null: written before the measurement was persisted is honestly unknown,
+    never a zero and never a guessed default. */
 export interface LedgerVerdictRow {
   id: number;
   ts: string;
@@ -22,7 +24,7 @@ export interface LedgerVerdictRow {
   phase: string;
   verdict: string;
   trades_n: number;
-  min_trades: number;
+  min_trades: number | null;
   sharpe: number | null;
   sharpe_ci_lo: number | null;
   sharpe_ci_hi: number | null;

@@ -162,9 +162,12 @@ export default function LedgerBrowser() {
                     </span>
                   </td>
                   <td className="px-3 py-1.5 text-ink-soft">{r.phase}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">
+                  <td
+                    className="px-3 py-1.5 text-right tabular-nums"
+                    title={r.min_trades === null ? "minimum not recorded for this row" : `minimum ${r.min_trades} trades`}
+                  >
                     {r.trades_n}
-                    <span className="text-ink-soft">/{r.min_trades}</span>
+                    <span className="text-ink-soft">/{r.min_trades ?? "—"}</span>
                   </td>
                   <td className="px-3 py-1.5 text-right tabular-nums">
                     {r.sharpe === null ? "—" : r.sharpe.toFixed(2)}

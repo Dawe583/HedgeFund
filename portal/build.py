@@ -257,7 +257,7 @@ def build() -> None:
         ev.append(
             f"<tr><td>{html.escape(str(r['family']))}</td><td>{html.escape(str(r['candidate']))}</td>"
             f"<td class='dim'>{html.escape(sym)}</td><td>{r['phase']}</td>"
-            f"<td class='{cls}'>{verdict_txt}</td><td>{r['trades_n']}</td><td>{sharpe}</td><td>{p}</td><td>{wf}</td><td>{res_txt}</td></tr>"
+            f"<td class='{cls}'>{verdict_txt}</td><td>{r['trades_n'] if r['trades_n'] is not None else '—'}</td><td>{sharpe}</td><td>{p}</td><td>{wf}</td><td>{res_txt}</td></tr>"
         )
     ev.append("</table>")
     (OUT / "ledger.html").write_text(page("search ledger", "\n".join(ev)))

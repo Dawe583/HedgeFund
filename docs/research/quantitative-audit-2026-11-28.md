@@ -137,3 +137,48 @@ execution: the engine still has a single signal/execution bar stream.
 The rerun is a diagnostic, not a valid corrected phase-A screen or an
 authorization to select candidates or enter phase B. Its statistics
 are not complete-funding performance estimates.
+## Amendment 2 — instrument revision funding-events-v1 + fine-exec-v1
+
+Written before the revised phase-A rerun completed; the audit's own
+acceptance criteria, applied to the instrument rather than the catalog.
+
+**Certifiable measurement window.** Binance USD-M funding marks exist only
+from 2023-10-31 08:00 UTC; 2023-10-31 00:00 UTC is the last unmarked
+settlement in store. Every measurement on a funding-bearing tape now clips
+to `CERTIFIABLE_FUNDING_START` = 2023-11-01 00:00 UTC
+(`trading/research.py`): a window reaching back across the boundary cannot
+be certified by any procedure, because the marks were never published.
+The clip costs each strategy its in-window warm-up honestly and is a
+data-availability boundary, never a result-dependent choice. Windows that
+never cross the boundary pass through untouched and stand or fall on the
+coverage certification as before.
+
+**Fine execution stream.** The kernel now streams the hourly candle tape
+(`exec_df`/`exec_timeframe`) alongside the coarse signal frame: protective
+stops and take-profits fill intrabar at hourly resolution, funding settles
+at fine-close cadence, and the settlement/exit ambiguity window shrinks
+from one day to one hour. Entries, signal and timeout exits, rails marking
+and the reported equity curve keep the coarse cadence exactly — those are
+the cadences the live desk runs. Single-stream behavior is byte-identical
+for every caller that passes no exec pair; the live desk is untouched.
+`validate_core` and basket legs wire the pair automatically whenever the
+store holds a covering tape, degrade to coarse with an explicit payload
+note when it does not, and the entries-null control runs under the same
+execution stream as its candidate. The synthetic-path tier regenerates
+price action at the signal cadence only — no honest fine tape exists for
+a path that never happened — so its exceedance compares a fine-measured
+observation against a coarse-measured null, stated in the payload.
+
+**What the revised measurement can certify.** On the clipped in-sample
+window (2023-11-01 → 2025-10-31, 731 daily bars) with 2,192 settlement
+events per symbol, a protective exit is ambiguous only when it fills in
+the exact settlement hour. Smoke verification on the frozen J grid
+(j-trend-L5-e0.5-x0.5, BTCUSDT, seed 42): fine mode engaged with zero
+tape gaps, zero late reveals, zero ambiguous exits, funding coverage
+complete, verdict computed rather than untestable.
+
+**Budget accounting.** Rows 631+ are instrument-revision re-measurements
+of previously declared, frozen grids — not new exploration. The ledger's
+budget counter still increments per evaluation and will flag them; the
+flag records the count honestly, and this amendment records why the
+spend is re-measurement, not selection.

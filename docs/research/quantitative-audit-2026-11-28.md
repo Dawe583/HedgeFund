@@ -109,3 +109,31 @@ comparable current-model A pass; a rejection below resolution is
 `untestable`. The legacy report is preserved; the report command no longer
 reconstructs power or DSR from trade counts alone. No J/K evidence rows
 were rerun or altered.
+
+## Phase-A data backfill and diagnostic rerun
+
+The Binance USD-M funding-rate API returns rates before 2023-10-31,
+but its `markPrice` field is empty for those earlier settlements. The
+first populated mark for BTCUSDT, ETHUSDT, and SOLUSDT is 2023-10-31
+08:00 UTC. An additional 83 dated settlements with actual positive marks
+were imported per symbol, giving 2,195 pre-split settlements each. No
+missing marks were replaced with zeros or minute-candle estimates.
+The imported funding still does not cover the earlier daily-price history.
+
+Hourly Binance USD-M trade candles were backfilled only before the fixed
+2025-11-01 split. The resulting pre-split series have no internal hourly
+gaps: BTC 52,968 bars from 2019-10-17 00:00 UTC, ETH 51,977 from
+2019-11-27 07:00 UTC, and SOL 44,969 from 2020-09-14 07:00 UTC, all
+through 2025-10-31 23:00 UTC. The first daily bars for ETH and SOL start
+seven hours before their first hourly bars. One-minute mark-price candles
+are not proof of the exact mark at a millisecond-stamped settlement.
+
+The fixed J and K phase-A grids were rerun with seed 42 and the current
+funding-events-v1 engine; the original ledger rows remain intact. Rows
+609–626 (18 J cells) and 627–630 (four K baskets) are all `untestable`:
+settlement coverage is incomplete, and some protective exits share a
+daily bar with a settlement. The hourly candles were **not** used for
+execution: the engine still has a single signal/execution bar stream.
+The rerun is a diagnostic, not a valid corrected phase-A screen or an
+authorization to select candidates or enter phase B. Its statistics
+are not complete-funding performance estimates.

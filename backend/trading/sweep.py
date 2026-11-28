@@ -58,6 +58,10 @@ def evaluate_cell(payload: dict) -> dict:
         "hft": lambda p: HFTMomentum(**p),
         "breakout": lambda p: BreakoutVol(**p),
         "meanrev": lambda p: MeanRev(**p),
+        # never instantiated — carrybook candidates evaluate through
+        # trading.carry's pair runner before any kernel path is touched;
+        # the entry exists so maker resolution does not abort the cell.
+        "carrybook": lambda p: None,
     }
     if payload["bot_key"] == "mlrolling":
 
@@ -124,6 +128,21 @@ def evaluate_cell(payload: dict) -> dict:
     try:
         cfg = rails_off_config() if payload["phase"] == "A" else BTConfig()
         try:
+            if payload["bot_key"] == "carrybook":
+                # L-family (amendment 2026-11-28, third): the delta-neutral
+                # carry book measures through its own evaluator — the kernel
+                # is single-instrument and the book is a two-venue pair.
+                from trading.carry import evaluate_carry_candidate
+
+                row = evaluate_carry_candidate(
+                    conn,
+                    candidate,
+                    phase=payload["phase"],
+                    research_db=payload["research_db"],
+                    seed=payload["seed"],
+                    symbol=payload["symbol"],
+                )
+                return {k: row.get(k) for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
             if payload.get("basket"):
                 from trading.basket import evaluate_basket
 

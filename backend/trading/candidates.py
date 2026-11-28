@@ -702,3 +702,59 @@ def k_basket_candidates() -> list[Candidate]:
 
 GRIDS["K"] = k_basket_candidates
 FAMILY_BUDGETS["K-trendbasket"] = 4  # Phase A; at most 4 one-shot confirmations in B
+
+
+# ── L-family: delta-neutral funding carry (amendment 2026-11-28, third) ──
+# The G verdict relocated the funding edge to pure carry capture. L measures
+# the capture delta-neutrally — short perp / long spot on the uncrowded side,
+# hysteresis-filtered, at production costs on both legs. The gate is the
+# amendment's accrual re-specification: settlements, not trades, are the
+# independent unit; entries-null is answered inside the grid by the always-on
+# control; permutation/MC are NULL because no trade ordering exists.
+# The bot_key "carrybook" routes the sweep to trading.carry's own evaluator —
+# the kernel is single-instrument and the book is a pair, so the measurement
+# is a composite by design, not a hack around the harness.
+L_SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+L_REGIMES = (21, 42)   # trailing regime length in settlement events (1/2 weeks)
+L_BANDS = (0.00003, 0.00005)  # hysteresis entry band on the trailing mean rate
+
+
+def carry_candidates() -> list[Candidate]:
+    """The L grid: 2 regimes x 2 bands = 4 configurations, symbols riding
+    inside — 12 ledger cells — plus one always-on control configuration
+    (permanent short-perp/long-spot, never exits) for the mechanism
+    comparison the entries-null waiver is replaced by: 15 cells total
+    against the declared budget of 20."""
+    def _noop_make(p):  # carry candidates never instantiate a kernel bot
+        raise TypeError("carrybook candidates evaluate through trading.carry, not the kernel")
+
+    out: list[Candidate] = []
+    for regime_n in L_REGIMES:
+        for band in L_BANDS:
+            params = {"regime_n": regime_n, "band": band}
+            out.append(Candidate(
+                family="L-carry",
+                name=f"l-carry-r{regime_n}-b{int(band * 1e6)}bp",
+                bot_key="carrybook",
+                params=params,
+                make=_noop_make,
+                symbols=list(L_SYMBOLS),
+                timeframe="4h",
+                venue="binance-usdm",
+            ))
+    # the always-on control: regime_n None means no filter, permanent capture
+    out.append(Candidate(
+        family="L-carry",
+        name="l-carry-alwayson",
+        bot_key="carrybook",
+        params={"regime_n": None, "band": 0.0},
+        make=_noop_make,
+        symbols=list(L_SYMBOLS),
+        timeframe="4h",
+        venue="binance-usdm",
+    ))
+    return out
+
+
+GRIDS["L"] = carry_candidates
+FAMILY_BUDGETS["L-carry"] = 20  # amendment 2026-11-28 (third): 15 grid + 5 reserve

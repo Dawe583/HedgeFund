@@ -168,6 +168,23 @@ def test_bootstrap_ci_sign_follows_equity_direction():
     assert b_down["ci_upper"] < 0 and b_down["prob_positive"] == 0.0
 
 
+def test_power_uses_annualized_bar_returns_and_their_serial_dependence():
+    rng = np.random.default_rng(29)
+    clustered = np.repeat(rng.normal(0.0, 0.002, 30), 12)
+    shuffled = rng.permutation(clustered)
+
+    def estimate(returns, bars_per_year):
+        equity = pd.Series(1000 * np.cumprod(1 + returns))
+        return bootstrap_sharpe_ci(
+            equity, bars_per_year=bars_per_year, n_bootstrap=200, initial_capital=1000.0,
+        )["min_detectable_sharpe"]
+
+    daily = estimate(clustered, 365)
+    assert estimate(clustered, 1460) == pytest.approx(2 * daily)
+    assert daily > 1.5 * estimate(shuffled, 365)
+    assert estimate(np.zeros(60), 365) is None
+
+
 def test_walk_forward_counts_profitable_windows():
     idx = pd.date_range("2025-01-01", periods=500, freq="4h", tz="UTC")
     up = pd.Series(np.linspace(1000, 1400, 500), index=idx)
@@ -203,7 +220,8 @@ def test_validate_writes_verdict_row(tmp_path):
         seed=42,
     )
 
-    assert payload["verdict"] in ("validated", "rejected")
+    assert payload["verdict"] == "untestable"
+    assert "funding: missing settlement history" in " ".join(payload["reasons"])
     assert payload["seed"] == 42
     assert payload["data"]["rows"] == len(df)
 
@@ -226,6 +244,8 @@ def test_validate_writes_verdict_row(tmp_path):
         assert run is not None and run.bot == "scalp"
         validation = json.loads(row.validation_json)
         assert "monte_carlo" in validation and "bootstrap" in validation and "walk_forward" in validation
+        assert row.sharpe_actual == payload["sharpe_actual"] == validation["bootstrap"]["observed_sharpe"]
+        assert validation["funding"]["funding_events"] == 0
     engine.dispose()
 
 

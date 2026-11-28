@@ -69,6 +69,7 @@ def random_entries_test(
     cfg,
     timeframe: str,
     *,
+    symbol: str = "BTCUSDT",
     n_simulations: int = 200,
     seed: int = 42,
     min_hold: int = 4,
@@ -86,7 +87,7 @@ def random_entries_test(
     """
     rng = np.random.default_rng(seed)
 
-    actual = run_kernel_backtest(df, candidate_instance, cfg, timeframe)
+    actual = run_kernel_backtest(df, candidate_instance, cfg, timeframe, symbol=symbol)
     actual_sharpe = float(actual.metrics.get("sharpe", 0.0))
     trades = actual.trades
     if len(trades) < 5:
@@ -147,7 +148,7 @@ def random_entries_test(
             entries[b] = "long" if rng.random() < long_frac else "short"
             holds_map[b] = int(perm_holds[j % len(perm_holds)])
         control = _RandomControl(entries, holds_map, stop_atr, tp_rr)
-        sim = run_kernel_backtest(df, control, cfg, timeframe)
+        sim = run_kernel_backtest(df, control, cfg, timeframe, symbol=symbol)
         sim_sharpes.append(float(sim.metrics.get("sharpe", 0.0)))
 
     arr = np.array(sim_sharpes)

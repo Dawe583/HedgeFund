@@ -198,7 +198,7 @@ def bootstrap_sharpe_ci(
     seed: int = 42,
     initial_capital: float | None = None,
 ) -> Dict[str, Any]:
-    """Resample daily returns to estimate Sharpe confidence interval.
+    """Block-bootstrap period returns for annualized Sharpe CI and power.
 
     Args:
         equity_curve: Equity time series.
@@ -251,7 +251,8 @@ def bootstrap_sharpe_ci(
     observed = _sharpe(returns, bars_per_year)
 
     rng = np.random.default_rng(seed)
-    boot_sharpes = []
+    means = np.empty(n_bootstrap)
+    volatilities = np.empty(n_bootstrap)
     # HedgeFund: stationary block bootstrap (Politis-Romano) replaces the
     # vendored iid resample. The tape is serially dependent — volatility
     # clustering is massive at hourly granularity — and iid resampling
@@ -259,15 +260,33 @@ def bootstrap_sharpe_ci(
     # falsely. Mean block 20 bars: long enough to keep local vol regimes,
     # short enough that a few hundred bars still yield many distinct blocks.
     mean_block = 20
-    for _ in range(n_bootstrap):
+    for i in range(n_bootstrap):
         sample = _stationary_bootstrap(returns, len(returns), mean_block, rng)
-        boot_sharpes.append(_sharpe(sample, bars_per_year))
+        means[i] = sample.mean()
+        volatilities[i] = sample.std()
 
-    arr = np.array(boot_sharpes)
+    annualizer = math.sqrt(bars_per_year)
+    scale = annualizer / (volatilities + 1e-10)
+    arr = means * scale
     alpha = (1 - confidence) / 2
     lower = float(np.percentile(arr, alpha * 100))
     upper = float(np.percentile(arr, (1 - alpha) * 100))
     prob_pos = float(np.mean(arr > 0))
+
+    # Null: remove the observed mean without destroying the within-block
+    # dependence. Alternative: add constant mean to those same residuals.
+    # Each draw implies the annualized population Sharpe needed to cross
+    # the centered null critical value. Its 80th percentile is the effect
+    # detected by ~80% of draws under this fitted location-shift model.
+    min_detectable = None
+    volatility = returns.std()
+    if len(returns) >= 2 * mean_block and n_bootstrap >= 100 and (
+        volatility > 1e-10 and (volatilities > 1e-10).all()
+    ):
+        residual_means = means - returns.mean()
+        critical = np.quantile(residual_means * scale, 1 - alpha)
+        effects = (critical / scale - residual_means) * annualizer / volatility
+        min_detectable = max(0.0, float(np.quantile(effects, 0.8, method="higher")))
 
     result = {
         "observed_sharpe": round(observed, 4),
@@ -277,9 +296,11 @@ def bootstrap_sharpe_ci(
         "prob_positive": round(prob_pos, 4),
         "confidence": confidence,
         "n_bootstrap": n_bootstrap,
+        "min_detectable_sharpe": min_detectable,
+        "return_observations": len(returns),
     }
     if n_bootstrap <= 20_000:
-        result["sharpe_samples"] = [round(float(s), 4) for s in boot_sharpes]
+        result["sharpe_samples"] = [round(float(s), 4) for s in arr]
     return result
 
 

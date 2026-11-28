@@ -17,8 +17,10 @@ from trading.features import build_features
 from trading.search import (
     OOS_SPLIT,
     Candidate,
+    apply_ledger_power,
     evaluate_candidate,
     in_sample,
+    ledger_append,
     ledger_counts,
     open_ledger,
     out_of_sample,
@@ -131,6 +133,34 @@ def test_phase_b_marks_rails_on(sqlite_path):
     )
     assert r["rails"] == "on"
     assert r["phase"] == "B"
+    assert r["verdict"] == "untestable"
+    assert "no compatible phase-A pass" in r["reasons_json"]
+    conn.close()
+
+
+def test_confirmation_power_compares_like_for_like_and_never_legacy(sqlite_path):
+    conn = open_ledger(sqlite_path)
+    a = {
+        "ts": "2026-11-28T00:00:00Z", "family": "test", "candidate": "fixed",
+        "symbol": "BTCUSDT", "timeframe": "1d", "venue": "binance-usdm",
+        "params_json": "{}", "phase": "A", "verdict": "validated", "rails": "off",
+        "seed": 42, "reasons_json": "[]", "sharpe": 0.8, "power_label": "resolvable @ 80 trades",
+    }
+    ledger_append(conn, a)
+    b = {**a, "phase": "B", "verdict": "rejected", "rails": "on", "sharpe": -0.3}
+    well_powered = {"min_detectable_sharpe": 0.7, "return_observations": 365}
+    legacy = b.copy()
+    apply_ledger_power(conn, legacy, well_powered)
+    assert legacy["verdict"] == "untestable"
+
+    apply_ledger_power(conn, a, well_powered)
+    ledger_append(conn, a)
+    detectable, blind = b.copy(), b.copy()
+    apply_ledger_power(conn, detectable, well_powered)
+    apply_ledger_power(conn, blind, {**well_powered, "min_detectable_sharpe": 0.9})
+    assert detectable["verdict"] == "rejected"
+    assert blind["verdict"] == "untestable"
+    assert "exceeds phase-A Sharpe 0.800" in blind["reasons_json"]
     conn.close()
 
 

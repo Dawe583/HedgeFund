@@ -219,7 +219,7 @@ def load_frame(research_db: str, symbol: str, timeframe: str, venue: str | None 
     # the funding join lives HERE, not only in validate_core: sweep cells
     # load through this frame, and a funding-carry family measured without
     # its settlement events is the F3 hole the venue work exists to close.
-    raw, joined = join_funding(raw, research_db, symbol.upper())
+    raw = join_funding(raw, research_db, symbol.upper(), timeframe)
     out = build_features(raw)
     out.attrs.update(raw.attrs)
     return out
@@ -275,54 +275,7 @@ def evaluate_candidate(
     )
     elapsed = round(time.monotonic() - started, 2)
     metrics = core["metrics"]
-    # Power resolution label (stats repair 2026-11-27): could a test of
-    # this size see the edge it measured? The observed sharpe is its own
-    # reference — degenerate for phase A (the cell is the measurement) but
-    # honest about resolution: a cell that cannot see its own result was
-    # noise before it ran. Phase-B interpretation against the in-sample
-    # edge lives in scripts/power_reread.py pairing.
-    from trading.research import min_detectable_sharpe
-
-    power_label = {
-        "min_detectable_sharpe": round(min_detectable_sharpe(core["n_trades"]), 3),
-        "resolvable": bool(
-            core["n_trades"] >= 1
-            and abs(core["metrics"].get("sharpe") or 0.0) >= min_detectable_sharpe(core["n_trades"])
-        ),
-    }
     verdict = core["verdict"]
-    untestable_reason = None
-    if phase == "B" and verdict == "rejected" and core["n_trades"] >= 1:
-        # Power bar on confirmation (program amendment 2026-11-27): a
-        # phase-B cell too small to see the edge it was confirming never
-        # measured life or death — it measured blindness. The reference is
-        # the candidate's newest honest phase-A row for this symbol; without
-        # one the cell's own observed sharpe is the best available scale.
-        # Underpowered cells ledger as `untestable`, never `rejected` — the
-        # power re-read found 13 of 29 historical phase-B verdicts were
-        # uninterpretable as written, and the vocabulary now says so at
-        # write time instead of post-hoc.
-        mds = min_detectable_sharpe(core["n_trades"])
-        ref_sharpe = None
-        ref_row = conn.execute(
-            "select sharpe from search_ledger where family = ? and candidate = ?"
-            " and symbol = ? and timeframe = ? and phase = 'A' and verdict != 'error'"
-            " order by id desc limit 1",
-            (candidate.family, candidate.name, symbol.upper(), candidate.timeframe),
-        ).fetchone()
-        if ref_row and ref_row[0] is not None and float(ref_row[0]) > 0:
-            ref_sharpe = float(ref_row[0])
-        else:
-            own = metrics.get("sharpe")
-            if own is not None and abs(float(own)) > 0:
-                ref_sharpe = abs(float(own))
-        if ref_sharpe is not None and mds > ref_sharpe:
-            verdict = "untestable"
-            untestable_reason = (
-                f"untestable: min-detectable-sharpe {round(mds, 3)} exceeds the reference edge "
-                f"{round(ref_sharpe, 3)} at {core['n_trades']} trades — the cell was blind to what it "
-                f"was confirming; redesign for power, never re-run noise"
-            )
     # budget enforcement (analysis F-6, now code): the family's declared
     # budget is counted against spent ledger rows — phase A cells only,
     # phase B confirmations are the protocol's own continuation, not new
@@ -343,15 +296,7 @@ def evaluate_candidate(
                     f"budget_exceeded: family {candidate.family} budget {budget} phase-A cells, "
                     f"this is cell {spent + 1} — declared budgets are the program's multiple-testing accounting"
                 )
-    # the power line rides inside the reasons list as a machine-prefixed
-    # entry — the list shape every consumer already parses stays intact,
-    # and the resolution label is visible verbatim wherever reasons render.
-    reasons_with_power = list(core["reasons"]) + ([budget_flag] if budget_flag else []) + (
-        [untestable_reason] if untestable_reason else []
-    ) + [
-        f"power: min-detectable-sharpe {power_label['min_detectable_sharpe']} at {core['n_trades']} trades"
-        + (" (resolvable)" if power_label["resolvable"] else " (UNRESOLVABLE - the cell cannot see its own edge)")
-    ]
+    reasons = core["reasons"] + ([budget_flag] if budget_flag else [])
     row = {
         "ts": pd.Timestamp.now(tz="UTC").isoformat(),
         "family": candidate.family,
@@ -366,7 +311,7 @@ def evaluate_candidate(
         "sharpe_ci_lo": core["bs"].get("ci_lower"),
         "wf_positive": core["wf_pos"],
         "wf_total": core["wf_total"],
-        "sharpe": metrics.get("sharpe"),
+        "sharpe": core["bs"].get("observed_sharpe"),
         "profit_factor": metrics.get("profit_factor"),
         "max_dd_pct": metrics.get("max_dd_pct"),
         "rails": "off" if phase == "A" else "on",
@@ -374,10 +319,7 @@ def evaluate_candidate(
         "data_end": str(df.index[-1]),
         "data_rows": len(df),
         "seed": seed,
-        "reasons_json": json.dumps(reasons_with_power),
-        "power_label": ("resolvable" if power_label["resolvable"] else "unresolvable")
-        + f" ±{power_label['min_detectable_sharpe']} @ {core['n_trades']} trades",
-        "min_detectable_sharpe": power_label["min_detectable_sharpe"],
+        "reasons_json": json.dumps(reasons),
         "elapsed_s": elapsed,
         "wf_windows_json": json.dumps(
             core.get("validation_payload", {}).get("walk_forward", {}).get("windows", [])
@@ -387,8 +329,41 @@ def evaluate_candidate(
         # always says what was measured, never what was intended.
         "venue": core.get("validation_payload", {}).get("venue") or getattr(df, "attrs", {}).get("venue") or None,
     }
+    apply_ledger_power(conn, row, core["bs"])
     row_id = ledger_append(conn, row)
     return {"id": row_id, **row, "core": core}
+
+
+_POWER_PREFIX = "annualized bootstrap-v1 "
+
+
+def apply_ledger_power(conn: sqlite3.Connection, row: dict, bootstrap: dict) -> None:
+    """Annotate the new method without reinterpreting immutable older rows."""
+    mds = bootstrap.get("min_detectable_sharpe")
+    n_bars = bootstrap.get("return_observations", 0)
+    row["min_detectable_sharpe"] = mds
+    row["power_label"] = _POWER_PREFIX + (
+        f"MDS {mds:.3f} @ {n_bars} returns" if mds is not None else "unavailable"
+    )
+    if row["phase"] != "B" or row["verdict"] == "untestable":
+        return
+    reference = conn.execute(
+        "SELECT sharpe FROM search_ledger WHERE family = ? AND candidate = ? AND symbol = ?"
+        " AND timeframe = ? AND venue IS ? AND params_json = ? AND phase = 'A'"
+        " AND verdict = 'validated' AND power_label LIKE ? AND sharpe > 0 ORDER BY id DESC LIMIT 1",
+        (*(row[k] for k in ("family", "candidate", "symbol", "timeframe", "venue", "params_json")),
+         _POWER_PREFIX + "%"),
+    ).fetchone()
+    reason = None
+    if reference is None:
+        reason = "no compatible phase-A pass under the current model"
+    elif mds is None:
+        reason = "annualized Sharpe power estimate unavailable"
+    elif row["verdict"] == "rejected" and mds > reference[0]:
+        reason = f"annualized Sharpe MDS {mds:.3f} exceeds phase-A Sharpe {reference[0]:.3f}"
+    if reason:
+        row["verdict"] = "untestable"
+        row["reasons_json"] = json.dumps([*json.loads(row["reasons_json"]), f"untestable: {reason}"])
 
 
 def export_ledger_snapshot(db_path: str, out_path: str | None = None) -> str:

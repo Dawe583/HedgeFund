@@ -146,8 +146,12 @@ class RailBook:
             return False
         return (self.day_start_equity - realized_net) >= self.day_start_equity * self.daily_loss_pct
 
+    def begin_cash_flow(self, now_s: float, equity_before: float) -> None:
+        """Anchor a new UTC day before applying a standalone cash flow."""
+        self._roll_day(now_s, equity_before)
+
     # ---------------------------------------------------------------- settle
-    def settle(self, pnl: float, now_s: float, realized_net: float) -> list[dict]:
+    def settle(self, pnl: float, now_s: float, realized_net: float, *, cash_delta: float | None = None) -> list[dict]:
         """Feed one closed trade. Returns the rail events this settle caused —
         the harness emits them into the run's evidence stream. Called AFTER
         realized_net has been incremented by pnl (the harness's order)."""
@@ -155,7 +159,7 @@ class RailBook:
         # the day roll must see the equity the day STARTED with: on the first
         # observation of a new day that is the pre-settle equity — using the
         # post-loss figure would hide the very loss the rail exists to catch
-        self._roll_day(now_s, realized_net - pnl)
+        self._roll_day(now_s, realized_net - (pnl if cash_delta is None else cash_delta))
 
         # loss streak — risk_guard.record_close verbatim in arithmetic:
         # losses and breakevens increment, wins reset; hitting the max arms

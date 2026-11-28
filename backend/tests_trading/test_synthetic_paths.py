@@ -5,6 +5,7 @@ and reproducible — and the OHLC envelope must never lie to the kernel."""
 import numpy as np
 import pandas as pd
 
+from trading.funding import COLUMN, BarSettlement
 from trading.validation.synthetic_paths import (
     make_synthetic_ohlcv,
     stationary_bootstrap_indices,
@@ -97,12 +98,15 @@ class TestSyntheticFrame:
         assert synth.attrs["instrument_type"] == "perp"
         assert synth.attrs["synthetic"] is True
 
-    def test_funding_column_bootstrapped_when_present(self):
+    def test_funding_rate_offset_and_relative_mark_travel_together(self):
         df = _tape()
-        df["_funding_rate"] = np.linspace(-0.001, 0.001, len(df))
+        df[COLUMN] = [(BarSettlement(i + 1, i / 1e6, close * 1.01),)
+                      for i, close in enumerate(df["close"])]
         synth = make_synthetic_ohlcv(df, seed=1)
-        assert "_funding_rate" in synth.columns
-        assert synth["_funding_rate"].abs().max() <= 0.001 + 1e-12
+        for (event,), close in zip(synth[COLUMN], synth["close"], strict=True):
+            source = event.offset_ns - 1
+            assert event.rate == source / 1e6
+            np.testing.assert_allclose(event.mark_price / close, 1.01)
 
 
 class TestMcContract:

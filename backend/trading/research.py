@@ -34,13 +34,15 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from sqlalchemy import inspect
 
 
 from trading.backtest.engine import BTConfig, BarsPerYear
 from trading.bots import BreakoutVol, HFTMomentum, MeanRev, ScalpTrend
 from trading.config import get_settings
 from trading.features import build_features
-from trading.kernel import run_kernel_backtest
+from trading.funding import COLUMN as FUNDING_COLUMN, attach_funding
+from trading.kernel import TIMEFRAME_NS, run_kernel_backtest
 from trading.models import (
     BacktestRun,
     BacktestValidation,
@@ -62,7 +64,7 @@ DEFAULT_APP_DB = f"sqlite:///{_BACKEND_DIR / 'data.db'}"
 # does, and rows written under different execution semantics must never read
 # as the same experiment. Format: kernel version + the harness execution model
 # (docs/research/kernel-diff-2026-11-25.md).
-ENGINE_VERSION = "nautilus-1.231.0+delayed-close"
+ENGINE_VERSION = "nautilus-1.231.0+delayed-close+funding-events-v1"
 
 
 DEFAULT_SEED = 42
@@ -73,46 +75,6 @@ PERMUTATION_P_MAX = 0.05
 # and honest rather than importing the feed module into the validate path.
 TF_MS_FRESHNESS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
 
-# Power of a phase-B cell against the in-sample edge (whole-system analysis
-# F-1, 2026-11-27): for n independent trades the Sharpe standard error is
-# roughly 1/sqrt(n); detecting a true Sharpe S at one-sided alpha .05 with
-# power .8 needs approximately n = ((z95 + z80) / S)^2. Phase-B windows so
-# far carried 13-16 trades — capable of confirming only Sharpe >= ~2, blind
-# to the Sharpe ~1 edges the program hunts. "Regime decay" and
-# "statistically invisible" are indistinguishable below that line, and the
-# ledger must say which one it measured.
-Z_ONE_SIDED_95 = 1.645
-Z_POWER_80 = 0.842
-
-
-def min_detectable_sharpe(n_trades: int) -> float:
-    """The smallest true Sharpe a cell of n independent trades can confirm
-    at one-sided 5% with 80% power. Approximation: normal, independent
-    trades, constant edge — optimistic in every direction, so the real
-    detectability floor is never lower than this number."""
-    if n_trades < 1:
-        return float("inf")
-    return (Z_ONE_SIDED_95 + Z_POWER_80) / math.sqrt(n_trades)
-
-
-def power_verdict(n_trades: int, in_sample_sharpe: float | None) -> dict:
-    """Compare what the cell can see with what the candidate showed
-    in-sample. Returns the honest label: confirmable (the test can see the
-    edge if it persisted), underpowered (a death here proves nothing), or
-    blind (fewer trades than the gate minimum could ever certify)."""
-    mds = min_detectable_sharpe(n_trades)
-    if in_sample_sharpe is not None and in_sample_sharpe > 0 and mds <= in_sample_sharpe:
-        label = "confirmable"
-    else:
-        label = "underpowered"
-    return {
-        "min_detectable_sharpe": round(mds, 3),
-        "power": label,
-        "n_trades": n_trades,
-        # honest caveat: normal independent-trade approximation, optimistic
-        # in every direction — the real detectability floor is never lower.
-        "model": "normal-approx, SE=1/sqrt(n_trades), one-sided .05, power .8",
-    }
 N_SIMULATIONS = 1000
 N_BOOTSTRAP = 1000
 N_WINDOWS = 5
@@ -428,58 +390,25 @@ def trades_to_records(trades: list[dict], symbol: str) -> list[TradeRecord]:
     return out
 
 
-def load_funding_rates(research_db: str, symbol: str) -> pd.Series | None:
-    """Settlement instants → signed rate for one symbol, or None when the
-    funding table is absent/empty — absence must never crash a validation,
-    funding economics is opt-in provenance (kernel accrual, 2026-11-26)."""
+def join_funding(df: pd.DataFrame, research_db: str, symbol: str, timeframe: str) -> pd.DataFrame:
+    """Attach Binance USD-M settlement history only to that venue's perps."""
+    if FUNDING_COLUMN in df or df.empty or (
+        df.attrs.get("instrument_type"), df.attrs.get("venue")
+    ) != ("perp", "binance-usdm"):
+        return df
+    engine = make_engine(research_db)
     try:
-        engine = make_engine(research_db)
-        try:
-            with engine.connect() as conn:
-                rows = pd.read_sql(
-                    "SELECT funding_time, rate FROM funding_rates WHERE symbol = ? ORDER BY funding_time",
-                    conn, params=(symbol.upper(),),
-                )
-        finally:
-            engine.dispose()
-    except Exception:
-        return None
-    if rows.empty:
-        return None
-    idx = pd.to_datetime(rows["funding_time"], utc=True)
-    return pd.Series(rows["rate"].astype(float).values, index=idx, name="_funding_rate")
-
-
-def join_funding(df: pd.DataFrame, research_db: str, symbol: str) -> tuple[pd.DataFrame, bool]:
-    """Join the perp funding events onto the frame, keyed to perp truth
-    (2026-11-27): funding is a PERPETUAL event and a perp event joined
-    onto an instrument that never pays it is a hybrid that exists nowhere
-    (the venue migration's evidence voided exactly those rows). The join
-    therefore gates on instrument_type — spot frames and frames without
-    provenance keep the old behavior: no silent perp assumption, because
-    absence of provenance must not silently defund the kernel either.
-
-    Shared by validate_core and search.load_frame — one mechanism, one
-    arithmetic, no second join to drift. Returns (frame, joined)."""
-    if "_funding_rate" in df.columns:
-        return df, False
-    itype = df.attrs.get("instrument_type") if hasattr(df, "attrs") else None
-    if itype not in (None, "", "perp"):
-        return df, False
-    rates = load_funding_rates(research_db, symbol)
-    if rates is None or not len(rates):
-        return df, False
-    col = pd.Series(float("nan"), index=df.index, dtype=float)
-    bar_ns = df.index.asi8
-    rate_ns = rates.index.asi8
-    for j, ts in enumerate(rate_ns):
-        hit = int((bar_ns == ts).nonzero()[0][0]) if (bar_ns == ts).any() else -1
-        if hit >= 0:
-            col.iloc[hit] = float(rates.iloc[j])
-    out = df.copy()
-    out["_funding_rate"] = col
-    out.attrs.update(df.attrs)
-    return out, True
+        with engine.connect() as conn:
+            if not inspect(conn).has_table("funding_rates"):
+                return df
+            tape = pd.read_sql(
+                "SELECT funding_time, rate, mark_price FROM funding_rates WHERE symbol = ? ORDER BY funding_time",
+                conn, params=(symbol.upper(),),
+            )
+    finally:
+        engine.dispose()
+    tape.index = pd.DatetimeIndex(pd.to_datetime(tape["funding_time"], utc=True, format="mixed"))
+    return attach_funding(df, tape, TIMEFRAME_NS[timeframe])
 
 
 def validate_core(
@@ -547,28 +476,21 @@ def validate_core(
         else:
             freshness["stale"] = False
 
-    # funding join (F2 machinery, keyed to perp truth 2026-11-27): funding is
-    # a PERPETUAL event — a transfer between perp longs and shorts. A spot or
-    # equity frame never pays it, so the join applies only when the frame's
-    # instrument is perp (venue truth travels in attrs from load_candles_df);
-    # frames without venue attrs (tests, synthetic series) keep the old
-    # behavior — absence of provenance must not silently defund the kernel.
-    # Each settlement instant lands on the bar whose open matches it; the
-    # kernel accrues rate x entry-notional for positions open across it.
-    # Funding join (F2/G machinery, keyed to perp truth): each settlement
-    # instant lands on the bar whose open matches it; the kernel accrues
-    # rate x entry-notional for positions open across it. One shared helper —
-    # search.load_frame joins the same way, so CLI validations and sweeps
-    # measure the identical instrument.
-    df, funding_joined = join_funding(df, research_db, symbol)
+    df = join_funding(df, research_db, symbol, timeframe)
 
     bars_per_year = BarsPerYear.get(timeframe, 8_760)
     cfg = cfg or BTConfig()
-    result = run_kernel_backtest(df, strategy, cfg, timeframe)
+    result = run_kernel_backtest(df, strategy, cfg, timeframe, symbol=symbol.upper())
 
     records = trades_to_records(result.trades, symbol.upper())
     initial = float(cfg.initial_equity)
-    validation_payload_extra = {"freshness": freshness, "funding_joined": funding_joined, "venue": df.attrs.get("venue", "") if hasattr(df, "attrs") else ""}
+    validation_payload_extra = {
+        "freshness": freshness,
+        "venue": df.attrs.get("venue", ""),
+        "funding": {key: result.metrics[key] for key in (
+            "funding_pnl", "funding_events", "funding_ambiguous_exits", "funding_issue",
+        )},
+    }
     gate = gate_stats(records, result.equity, initial, seed, bars_per_year, min_trades, len(result.trades))
     mc = gate["mc"]
     bs = gate["bs"]
@@ -578,6 +500,9 @@ def validate_core(
     n_trades = gate["n_trades"]
     reasons = gate["reasons"]
     verdict = gate["verdict"]
+    if issue := result.metrics["funding_issue"]:
+        verdict = "untestable"
+        reasons = [*reasons, f"funding: {issue}"]
     validation_payload = gate["validation_payload"]
     validation_payload.update(validation_payload_extra)
 
@@ -592,7 +517,7 @@ def validate_core(
         try:
             from trading.validation.random_entries import random_entries_test
 
-            entries_null = random_entries_test(df, strategy, cfg, timeframe, seed=seed)
+            entries_null = random_entries_test(df, strategy, cfg, timeframe, seed=seed, symbol=symbol.upper())
             validation_payload["entries_null"] = entries_null
             p_entries = entries_null.get("p_value_entries")
             if p_entries is not None:
@@ -627,13 +552,14 @@ def validate_core(
             observed = float(result.metrics.get("sharpe", 0.0))
             gen = synthetic_path_mc(
                 df, _fresh, cfg, timeframe,
+                symbol=symbol.upper(),
                 n_simulations=16, seed=seed, observed_sharpe=observed,
             )
             validation_payload["synthetic_mc"] = gen
             p_gen = gen.get("p_value_generalization")
             if p_gen is not None:
                 reasons = list(reasons) + [
-                    f"synthetic-path generalization: p {p_gen} over {gen.get('n_simulations')} unseen price paths (mean {gen.get('synth_mean')})"
+                    f"synthetic-path exceedance: {p_gen} over {gen.get('n_simulations')} paths (mean {gen.get('synth_mean')})"
                 ]
         except Exception as exc:  # same non-voiding discipline as entries-null
             validation_payload["synthetic_mc"] = {"error": str(exc)}
@@ -820,7 +746,7 @@ def validate_strategy(
             trades_n=int(metrics.get("trades_n", 0)),
             win_rate=float(metrics.get("win_rate", 0.0)),
             profit_factor=float(metrics.get("profit_factor", 0.0) or 0.0),
-            sharpe=float(metrics.get("sharpe", 0.0)),
+            sharpe=float(bs.get("observed_sharpe") or 0.0),
             max_dd_pct=float(metrics.get("max_dd_pct", 0.0)),
             total_return_pct=float(metrics.get("total_return_pct", 0.0)),
             equity_curve_json=json.dumps(curve),
@@ -843,7 +769,7 @@ def validate_strategy(
             trades_n=n_trades,
             min_trades_required=min_trades,
             permutation_p=p_sharpe,
-            sharpe_actual=mc.get("actual_sharpe"),
+            sharpe_actual=bs.get("observed_sharpe"),
             sharpe_ci_lo=bs.get("ci_lower"),
             sharpe_ci_hi=bs.get("ci_upper"),
             prob_positive=bs.get("prob_positive"),
@@ -872,7 +798,7 @@ def validate_strategy(
         "min_trades_required": min_trades,
         "metrics": metrics,
         "permutation_p": p_sharpe,
-        "sharpe_actual": mc.get("actual_sharpe"),
+        "sharpe_actual": bs.get("observed_sharpe"),
         "sharpe_ci": [bs.get("ci_lower"), bs.get("ci_upper")],
         "prob_positive": bs.get("prob_positive"),
         "walk_forward": {"profitable_windows": wf_pos, "n_windows": wf_total},

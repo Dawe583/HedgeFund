@@ -228,7 +228,13 @@ def build() -> None:
 
     # evidence table page
     ev = ["<h1>search ledger — every measured cell, nothing hidden</h1>"]
-    ev.append(f"<p class='meta'>{len(rows)} rows across {len(families)} families — the append-only diary of the research program. validated means the cell passed every gate: permutation, bootstrap CI, walk-forward, minimum trades. the resolution column is the cell's power — the smallest Sharpe its trade count could have detected at the program's standard; a rejection below resolution is measured death, above it is blindness written down as blindness. <span class='warn'>VOID*</span> rows were measured on a defective engine and are published as voided, never deleted — see devz-scaling-incident.</p>")
+    ev.append(
+        f"<p class='meta'>{len(rows)} rows across {len(families)} families — the append-only diary of the research program. "
+        "A phase-A pass is in-sample, not confirmation. Trade-order permutation is a diagnostic, not a Sharpe veto. "
+        "Resolution is the estimated annualized minimum detectable Sharpe under the bar-return bootstrap model. "
+        "Legacy trade-count estimates are not comparable. An untestable result is not evidence of no edge. "
+        "<span class='warn'>VOID*</span> rows were measured on a defective engine and are never deleted.</p>"
+    )
     ev.append("<table><tr><th>family</th><th>candidate</th><th>symbol</th><th>phase</th><th>verdict</th><th>trades</th><th>sharpe</th><th>perm p</th><th>wf</th><th>resolution</th></tr>")
     for r in rows[-500:]:
         if r.get("id") in voided_ids(rows):
@@ -242,15 +248,11 @@ def build() -> None:
         wf = f"{r['wf_positive']}/{r['wf_total']}" if r["wf_total"] else "—"
         sym = (r["symbol"] or "")[:24]
         power = r.get("power_label")
-        mds = r.get("min_detectable_sharpe")
-        if power:
-            # the label already carries the number it was computed from
-            # ("resolvable ±0.098 @ 647 trades") — appending mds again
-            # printed it twice
-            res_txt = power
+        if power and power.startswith("annualized bootstrap-v1 "):
+            res_txt = html.escape(power)
+        elif power:
+            res_txt = '<span class="dim">legacy estimate</span>'
         else:
-            # rows written before the power wiring carry no label — the
-            # honest rendering says so rather than borrowing a guess
             res_txt = '<span class="dim">unlabeled</span>'
         ev.append(
             f"<tr><td>{html.escape(str(r['family']))}</td><td>{html.escape(str(r['candidate']))}</td>"

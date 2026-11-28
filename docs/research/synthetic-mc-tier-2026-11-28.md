@@ -36,9 +36,9 @@ them, and a trade permutation is structurally incapable of seeing either.
 - **Execution**: the strategy runs the FULL kernel backtest on each synthetic
   feature frame — features rebuilt per path, injected alpha recomputed
   causally through the family hook. Nothing is approximated at trade level.
-- **Funding**: `_funding_rate` travels with its source bar — a time-coherent
-  hybrid, documented limitation; the honest alternative (no funding) would
-  silently defund the families whose edge IS funding.
+- **Funding**: each settlement offset and rate travel with the source bar;
+  its mark is rescaled by the synthetic/source close ratio. This preserves
+  local P&L units, not the exchange's actual calendar on a synthetic path.
 
 ## 3. Cost honesty, measured before declaration
 

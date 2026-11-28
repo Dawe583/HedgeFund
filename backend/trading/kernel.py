@@ -39,11 +39,13 @@ guarantees only closed bars reach on_bar at all.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from decimal import Decimal
 
 import pandas as pd
 
 from trading.backtest.engine import BTConfig, BTResult, BarsPerYear, _metrics
+from trading.funding import Settlement, funding_coverage_issue, funding_schedule
 from trading.harness import wrap as harness_wrap
 
 # pandas 3 keeps datetime64 in its creation unit (µs for date_range) instead
@@ -190,6 +192,11 @@ class HarnessRunState:
         self.order_meta: dict[str, dict] = {}
         self.positions: list[dict] = []
         self.realized_net = float(initial_equity)
+        self.funding_schedule: list[Settlement] = []
+        self.funding_cursor = 0
+        self.funding_cash: list[tuple[int, float]] = []
+        self.funding_ambiguous_exits = 0
+        self.bar_interval_ns = 0
         # the veto tape: every entry the exposure caps refuse lands here with
         # its numbers — a cap that cannot explain itself is removed, not
         # trusted (design §6). Visible in run state, and the desk's veto
@@ -398,7 +405,10 @@ def _make_strategy_class():
             # open and ts_init at the close, binance kline bars stamp both at
             # the close — max() is the close in every context, one clock for
             # the rails in backtest and paper alike
-            self._last_bar_close_s = max(int(bar.ts_event), int(bar.ts_init)) / 1e9
+            close_ns = max(int(bar.ts_event), int(bar.ts_init))
+            self._last_bar_close_s = close_ns / 1e9
+            if self._state.funding_schedule:
+                self._advance_funding(close_ns)
             df = self._frame_source.frame()
             cfg = self._cfg
             # the universal bar index: the just-closed bar's POSITION in the
@@ -408,32 +418,6 @@ def _make_strategy_class():
             k = len(df) - 1
             if k < 1:
                 return  # nothing precedes the first bar; no signal can exist
-
-            # funding accrual (F2 machinery, 2026-11-26): the settlement is an
-            # instant, not a window — a position open across it transfers
-            # rate x entry-notional, sign-conventional: positive rate means
-            # longs pay shorts. The frame carries the rate keyed to the bar
-            # whose open instant matches the settlement instant (validate_core
-            # joins the funding table onto the candle grid); absent the column,
-            # nothing accrues and the harness is exactly as before — funding
-            # economics is opt-in provenance, never a silent default.
-            if "_funding_rate" in df.columns and self._open_pos is not None and not self._open_pos.get("pending"):
-                pos_f = self._open_pos
-                if pos_f.get("funding_mark_s") is None:
-                    # only settlements strictly after the entry instant count —
-                    # entry at a close means nothing earlier was the position's
-                    prev_entry_s = pos_f["entry_fill"]["ts_event"] / 1e9
-                    pos_f["funding_mark_s"] = prev_entry_s
-                rate_now = df["_funding_rate"].iloc[k]
-                if isinstance(rate_now, float) and not math.isnan(rate_now) and rate_now != 0.0:
-                    # entry_fill price, not entry_price_net: the net field is
-                    # written only at settle, funding accrues while the trade lives
-                    notional = pos_f["qty"] * pos_f["entry_fill"]["price"]
-                    direction = 1 if pos_f["side"] == "long" else -1
-                    cost = float(rate_now) * notional * direction
-                    self._state.realized_net -= cost
-                    pos_f["funding_accrued"] = pos_f.get("funding_accrued", 0.0) + cost
-
 
             # mark-to-market rails (F-4, 2026-11-27): the open position is
             # valued at THIS bar's close and the rails evaluate the marked
@@ -860,6 +844,28 @@ def _make_strategy_class():
 
         # -- bookkeeping ----------------------------------------------------
 
+        def _advance_funding(self, through_ns: int) -> None:
+            # Settle before a fill at the same modeled timestamp. This is
+            # a replay tie convention, not a claim about exchange priority.
+            state = self._state
+            cursor = state.funding_cursor
+            tape = state.funding_schedule
+            pos = self._open_pos
+            entry = pos.get("entry_fill") if pos is not None and not pos.get("pending") else None
+            while cursor < len(tape) and tape[cursor][0] <= through_ns:
+                ts, rate, mark = tape[cursor]
+                cursor += 1
+                if entry is None or ts <= entry["ts_event"] or rate == 0:
+                    continue
+                direction = 1 if pos["side"] == "long" else -1
+                cash = -direction * entry["qty"] * mark * rate
+                unrealized = direction * entry["qty"] * (mark - entry["price"])
+                self._rails.begin_cash_flow(ts / 1e9, state.realized_net + unrealized)
+                state.realized_net += cash
+                pos["funding_pnl"] = pos.get("funding_pnl", 0.0) + cash
+                state.funding_cash.append((ts, cash))
+            state.funding_cursor = cursor
+
         def on_order_filled(self, event):
             oid = str(event.client_order_id)
             self._state.adjudicated_order_ids.add(oid)
@@ -879,6 +885,8 @@ def _make_strategy_class():
                 "signal_bar": meta["signal_bar"],
                 "confidence": meta.get("confidence", 0.0),
             }
+            if self._state.funding_schedule:
+                self._advance_funding(fill["ts_event"])
             self._state.fills.append(fill)
             pos = self._open_pos
             if pos is None:
@@ -896,6 +904,15 @@ def _make_strategy_class():
                     self._state.on_position_event("entry", pos)
             elif meta["role"] in ("stop", "take_profit", "signal_exit", "timeout", "restart_unrecoverable", "kill_flatten"):
                 if pos.get("entry_fill") is not None and not pos.get("closed"):
+                    if meta["role"] in ("stop", "take_profit") and self._state.funding_schedule:
+                        # OHLC fills carry the bar's close timestamp, not the
+                        # instant the level was crossed within the bar.
+                        ts = fill["ts_event"]
+                        start = max(pos["entry_fill"]["ts_event"], ts - self._state.bar_interval_ns)
+                        tape = self._state.funding_schedule
+                        j = bisect_right(tape, start, key=lambda settlement: settlement[0])
+                        if j < len(tape) and tape[j][0] <= ts:
+                            self._state.funding_ambiguous_exits += 1
                     pos["exit_fill"] = fill
                     pos["closed"] = True
                     self._settle(pos)
@@ -1079,7 +1096,7 @@ def _make_strategy_class():
             fees = (entry_px + exit_px) * qty * fee
             pnl = gross - fees
             self._state.realized_net += pnl
-            pos["pnl"] = pnl
+            pos["pnl"] = pnl + pos.get("funding_pnl", 0.0)
             pos["fees"] = fees
             pos["entry_price_net"] = entry_px
             pos["exit_price_net"] = exit_px
@@ -1087,7 +1104,7 @@ def _make_strategy_class():
             # the streak increments, the daily loss accrues, the drawdown is
             # measured, all on the same clock in backtest and paper
             settle_ts = pos["exit_fill"]["ts_event"] / 1e9
-            for event in self._rails.settle(pnl, settle_ts, self._state.realized_net):
+            for event in self._rails.settle(pos["pnl"], settle_ts, self._state.realized_net, cash_delta=pnl):
                 self._emit_rail_event(event["rail"], event["decision"], event["inputs"], event["ts"])
                 self.log.warning(f"rail {event['decision']}: {event['rail']} {event['inputs']}")
 
@@ -1180,6 +1197,9 @@ def run_kernel_backtest(
         manual_halt_check=manual_halt_check,
         halt_sentinel_path=halt_sentinel_path,
     )
+    state.bar_interval_ns = TIMEFRAME_NS[timeframe]
+    state.funding_schedule = funding_schedule(df)
+    coverage_issue = funding_coverage_issue(df, state.funding_schedule, state.bar_interval_ns)
 
     config = BacktestEngineConfig(
         trader_id=TraderId("KERNEL-BT-001"),
@@ -1219,6 +1239,13 @@ def run_kernel_backtest(
 
     trades, equity = _reconstruct(df, state, cfg, timeframe)
     metrics = _metrics(trades, equity, BarsPerYear.get(timeframe, 8_760))
+    metrics["funding_pnl"] = sum(cash for _, cash in state.funding_cash)
+    metrics["funding_events"] = len(state.funding_schedule)
+    metrics["funding_ambiguous_exits"] = state.funding_ambiguous_exits
+    issues = [coverage_issue] if coverage_issue else []
+    if state.funding_ambiguous_exits:
+        issues.append(f"{state.funding_ambiguous_exits} protective exits share a bar with a settlement")
+    metrics["funding_issue"] = "; ".join(issues) or None
     # the veto tape rides inside metrics — sizing provenance (design D10)
     # belongs to every validation row, and a BTResult is the audit object
     metrics["vetoes"] = [dict(v) for v in state.vetoes]
@@ -1253,6 +1280,11 @@ def _reconstruct(df: pd.DataFrame, state: HarnessRunState, cfg: BTConfig, timefr
 
     trades: list[dict] = []
     steps: dict[int, float] = {}
+    if state.funding_cash:
+        closes = [stamp + interval_ns for stamp in idx_ns]
+        for timestamp, cash in state.funding_cash:
+            i = bisect_left(closes, timestamp)
+            steps[i] = steps.get(i, 0.0) + cash
     for pos in state.positions:
         if not pos.get("closed"):
             continue  # never exited within the data — no trade exists
@@ -1269,6 +1301,7 @@ def _reconstruct(df: pd.DataFrame, state: HarnessRunState, cfg: BTConfig, timefr
                 "entry_time": entry_ts,
                 "exit_time": exit_ts,
                 "pnl": pos["pnl"],
+                "funding_pnl": pos.get("funding_pnl", 0.0),
                 "fees": pos["fees"],
                 "confidence": pos["confidence"],
                 "bars_held": exit_i - entry_i if exit_i >= 0 and entry_i >= 0 else 0,
@@ -1283,7 +1316,7 @@ def _reconstruct(df: pd.DataFrame, state: HarnessRunState, cfg: BTConfig, timefr
             }
         )
         if exit_i >= 0:
-            steps[exit_i] = steps.get(exit_i, 0.0) + pos["pnl"]
+            steps[exit_i] = steps.get(exit_i, 0.0) + pos["pnl"] - pos.get("funding_pnl", 0.0)
 
     eq = float(cfg.initial_equity)
     curve = []

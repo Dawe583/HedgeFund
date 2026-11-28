@@ -34,7 +34,7 @@ import pandas as pd
 from trading.backtest.engine import BTConfig, BarsPerYear
 from trading.kernel import run_kernel_backtest
 from trading.research import MIN_TRADES, gate_stats, trades_to_records
-from trading.search import in_sample, ledger_append, load_frame, out_of_sample
+from trading.search import apply_ledger_power, in_sample, ledger_append, load_frame, out_of_sample
 
 
 def compose_basket(
@@ -119,6 +119,9 @@ def evaluate_basket(
             "start": str(window.index[0]),
             "end": str(window.index[-1]),
             "venue": window.attrs.get("venue"),
+            "funding_pnl": result.metrics["funding_pnl"],
+            "funding_events": result.metrics["funding_events"],
+            "funding_issue": result.metrics["funding_issue"],
         }
 
     records, composite = compose_basket(results, initial)
@@ -127,6 +130,10 @@ def evaluate_basket(
     peak = composite.cummax().clip(lower=composite_initial)
     bars_per_year = BarsPerYear.get(candidate.timeframe, 2190)
     gate = gate_stats(records, composite, composite_initial, seed, bars_per_year, min_trades, n_trades)
+    for symbol, leg in legs.items():
+        if issue := leg["funding_issue"]:
+            gate["verdict"] = "untestable"
+            gate["reasons"].append(f"funding: {symbol}: {issue}")
     elapsed = round(time.monotonic() - started, 2)
 
     venues = {leg["venue"] for leg in legs.values()}
@@ -158,5 +165,6 @@ def evaluate_basket(
         "wf_windows_json": json.dumps(gate["validation_payload"]["walk_forward"].get("windows", [])),
         "legs_json": json.dumps(legs, sort_keys=True),
     }
+    apply_ledger_power(conn, row, gate["bs"])
     row_id = ledger_append(conn, row)
     return {"id": row_id, **row, "gate": gate, "legs": legs}

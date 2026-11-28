@@ -58,6 +58,7 @@ def main() -> None:
     t0 = time.time()
     out = synthetic_path_mc(
         df, lambda: cls(), None, args.timeframe,
+        symbol=args.symbol.upper(),
         n_simulations=args.sims, seed=args.seed, mean_block=args.mean_block,
     )
     el = time.time() - t0

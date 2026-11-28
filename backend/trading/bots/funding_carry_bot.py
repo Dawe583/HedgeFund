@@ -18,10 +18,8 @@ positioning unwinds against them. The bot rides the uncrowded side:
     exit on regime flip (sign change past the opposite threshold) or
     time-stop at max_bars bars
 
-Funding reaches the frame through the kernel join: `_funding_rate` is NaN
-except at settlement bars (every 8h). The strategy reads only past events —
-the visible frame ends at the signal bar, so no lookahead is possible by
-construction.
+The strategy reads timestamped funding events from closed bars, not
+the future, and counts each settlement even when a bar contains several.
 """
 
 from __future__ import annotations
@@ -30,6 +28,7 @@ import math
 
 from trading.backtest.engine import Signal
 from trading.bots.base import BaseStrategy
+from trading.funding import COLUMN as FUNDING_COLUMN
 
 
 class FundingCarry(BaseStrategy):
@@ -52,13 +51,14 @@ class FundingCarry(BaseStrategy):
         """Mean of the last `lookback` settlement rates visible so far, or
         None when fewer than 3 events exist — a regime needs evidence, and
         a single print is noise, never a regime."""
-        if "_funding_rate" not in df.columns:
+        if FUNDING_COLUMN not in df.columns:
             return None
-        rates = df["_funding_rate"].dropna()
-        if len(rates) < 3:
-            return None
-        window = rates.iloc[-self.lookback:]
-        return float(window.mean())
+        rates = []
+        for events in reversed(df[FUNDING_COLUMN].array):
+            rates.extend(event.rate for event in reversed(events))
+            if len(rates) >= self.lookback:
+                break
+        return sum(rates[:self.lookback]) / min(len(rates), self.lookback) if len(rates) >= 3 else None
 
     def signal(self, i: int, df) -> Signal | None:
         try:

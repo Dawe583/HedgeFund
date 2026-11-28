@@ -78,3 +78,34 @@ count as a research pass.
 Priority is funding/event correctness, then calibrated inference, then
 one-shot OOS and a shared paper book if evidence warrants it. A faster
 kernel cannot remove bias from any of these measurements.
+
+## Instrument revision — funding-events-v1 / annualized bootstrap-v1
+
+The audit findings above describe the historical rows. New backtests use
+the venue's dated settlement, signed decimal rate, and settlement mark
+(`quantity × mark × rate`, long debit and short credit for a positive
+rate). The [Binance historical response](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Get-Funding-Rate-History)
+supplies all three. Settlement precedes a modeled fill at the same
+timestamp. Trade P&L includes funding; the equity curve books it at the
+first observed close at or after settlement, including when a position
+is still open at the end, without booking it again at exit.
+
+Historical research refuses to certify a perp window with missing data,
+unverified cadence, or a bar containing both a settlement and a protective
+exit of unknown intrabar time. The [pinned Nautilus engine](https://github.com/nautechsystems/nautilus_trader/blob/v1.231.0/nautilus_trader/backtest/engine.pyx)
+simulates OHLC order flow; an OHLC timestamp cannot establish the real order
+of those events. This revision does not implement finer execution data or
+settlement ingestion for the live/paper desk.
+
+The power estimate uses the same period returns, annualizer, and stationary
+blocks as the Sharpe interval. It centers these returns for a fitted null,
+then finds the annualized mean shift crossing the null critical value in
+80% of draws. The threshold matches the upper-tail probability of the
+reported interval (2.5% for a two-sided 95% interval). This is conditional
+power under a stationary location-shift model, not calibrated across market
+regimes or corrected for selection across strategies. Missing, too-short
+or degenerate power estimates cannot decide phase B. A B result needs a
+comparable current-model A pass; a rejection below resolution is
+`untestable`. The legacy report is preserved; the report command no longer
+reconstructs power or DSR from trade counts alone. No J/K evidence rows
+were rerun or altered.

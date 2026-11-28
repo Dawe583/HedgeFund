@@ -39,6 +39,8 @@ from numbers import Integral
 import numpy as np
 import pandas as pd
 
+from trading.funding import COLUMN as FUNDING_COLUMN, BarSettlement
+
 
 def stationary_bootstrap_indices(n: int, length: int, mean_block: int, rng) -> np.ndarray:
     """Politis-Romano stationary bootstrap as INDEX positions into a tape of
@@ -72,12 +74,8 @@ def make_synthetic_ohlcv(df: pd.DataFrame, seed: int, mean_block: int = 20) -> p
       high[t]  = open[t] * ho[src[t]]         — intra-bar range structure
       low[t]   = open[t] * lo[src[t]]
     with the OHLC envelope forced consistent afterwards. Volume and funding
-    travel with the source bar unchanged.
-
-    Only the raw OHLCV (+ optional volume, _funding_rate) columns survive —
-    every computed feature is invalidated by the price swap and MUST be
-    rebuilt downstream; carrying them over would be lookahead in exactly
-    the way the feature causality rules forbid.
+    offsets/rates travel with the source bar; funding marks scale with it.
+    Computed features are discarded and rebuilt downstream.
     """
     n = len(df)
     if n < 30:
@@ -131,8 +129,15 @@ def make_synthetic_ohlcv(df: pd.DataFrame, seed: int, mean_block: int = 20) -> p
         out["volume"] = df["volume"].to_numpy(dtype=float)[src]
     else:
         out["volume"] = 0.0
-    if "_funding_rate" in df.columns:
-        out["_funding_rate"] = df["_funding_rate"].to_numpy(dtype=float)[src]
+    if FUNDING_COLUMN in df:
+        source_events = df[FUNDING_COLUMN].to_numpy()[src]
+        if any(event.offset_ns <= 0 for events in source_events for event in events):
+            raise ValueError("cannot resample settlements whose source candle is missing")
+        scale = new_close / close[src]
+        out[FUNDING_COLUMN] = [
+            tuple(BarSettlement(event.offset_ns, event.rate, event.mark_price * factor) for event in events)
+            for events, factor in zip(source_events, scale, strict=True)
+        ]
     # provenance: the synthetic frame is perp/spot/equity exactly what its
     # source was — attrs travel so the funding join gate stays honest.
     out.attrs.update(df.attrs)
@@ -147,6 +152,7 @@ def synthetic_path_mc(
     cfg,
     timeframe: str,
     *,
+    symbol: str = "BTCUSDT",
     n_simulations: int = 32,
     seed: int = 42,
     mean_block: int = 20,
@@ -156,8 +162,7 @@ def synthetic_path_mc(
 
     Args:
         df: the ORIGINAL feature-or-raw frame (needs open/high/low/close;
-            volume and _funding_rate optional). Only raw columns are used —
-            features are rebuilt per synthetic path.
+            volume and settlement events optional). Features are rebuilt per path.
         make_strategy: zero-arg callable returning a FRESH strategy instance
             per simulation. Stateful strategies must never be reused across
             paths, and a callable is the only honest contract for that.
@@ -168,11 +173,8 @@ def synthetic_path_mc(
             measured (the sweep knows it). None measures it here, one extra
             backtest, so the comparison baseline never silently drifts.
 
-    Returns a distribution summary: the fraction of synthetic paths reaching
-    the observed Sharpe is the generalization p-value — small means the edge
-    is regime-fragile even when it exists, large means the measured Sharpe
-    is unremarkable across the regime ensemble. Phipson-Smyth +1 correction
-    as in the entries-null tier.
+    Returns a corrected exceedance estimate under the empirical path model,
+    not a p-value against a zero-edge null.
     """
     if isinstance(n_simulations, bool) or not isinstance(n_simulations, Integral) or n_simulations < 2:
         return {"error": f"n_simulations must be >= 2, got {n_simulations}"}
@@ -189,7 +191,7 @@ def synthetic_path_mc(
     # comparison is apples-to-apples in every cost and sizing detail.
     if observed_sharpe is None:
         real_feats = df if "ret_1" in df.columns else build_features(df)
-        actual = run_kernel_backtest(real_feats, make_strategy(), cfg, timeframe)
+        actual = run_kernel_backtest(real_feats, make_strategy(), cfg, timeframe, symbol=symbol)
         observed_sharpe = float(actual.metrics.get("sharpe", 0.0))
 
     sharpes: list[float] = []
@@ -207,8 +209,8 @@ def synthetic_path_mc(
             strategy = make_strategy()
             injector = getattr(strategy, "inject_frame", None)
             if callable(injector):
-                feats = injector(feats, "SYNTH")
-            result = run_kernel_backtest(feats, strategy, cfg, timeframe)
+                feats = injector(feats, symbol)
+            result = run_kernel_backtest(feats, strategy, cfg, timeframe, symbol=symbol)
             sharpes.append(float(result.metrics.get("sharpe", 0.0)))
             trades_counts.append(len(result.trades))
         except Exception as exc:  # one bad path never voids the ensemble

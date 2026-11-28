@@ -991,7 +991,15 @@ def set_kill_switch(
     a risk_events audit row — the control tape and the rail tape are one
     tape, so a veto read next to the switch's throw explains itself without
     a second panel. Entries halt immediately; protective exits always keep
-    flowing, because the switch refuses entries, never safety."""
+    flowing, because the switch refuses entries, never safety.
+
+    The re-arm goes through risk.reset_kill_state, never through the manual
+    row alone: the drawdown kill-switch's persisted latches (the legacy
+    global row and the desk kernel's per-bot `kill_tripped/<bot>` rows)
+    clear in the same write, or a restart would silently re-kill the desk
+    and 'I turned it off' would be a lie (negative-control verdict
+    2026-11-28, defect 2 — reset_kill_state's docstring owns the full
+    semantics)."""
     _require_trading_tables(db)
     note = req.note.strip()
     if not req.enabled and not note:
@@ -999,12 +1007,26 @@ def set_kill_switch(
             status_code=422,
             detail="re-arming the kill-switch requires a note — the audit row deserves the operator's own sentence for why",
         )
-    ks_row = db.get(BotStatus, "__killswitch")
-    if ks_row is None:
-        ks_row = BotStatus(name="__killswitch", running=True, mode="risk", note="")
-        db.add(ks_row)
-    ks_row.running = not req.enabled
-    ks_row.note = note or ("manual kill-switch " + ("ON" if req.enabled else "OFF"))
+    if req.enabled:
+        ks_row = db.get(BotStatus, "__killswitch")
+        if ks_row is None:
+            ks_row = BotStatus(name="__killswitch", running=True, mode="risk", note="")
+            db.add(ks_row)
+        ks_row.running = not req.enabled
+        ks_row.note = note or ("manual kill-switch " + ("ON" if req.enabled else "OFF"))
+        out_note = ks_row.note
+    else:
+        # the dangerous direction is the full un-kill: the manual row AND
+        # every persisted drawdown-trip latch clear together — see the
+        # docstring. reset_kill_state writes the manual row itself; the
+        # audit row below is unchanged either way. The factory binds to
+        # THIS request's engine, never the module-global one — the reset
+        # must land in the same database the endpoint is answering for
+        # (the test suite's dependency override depends on exactly this).
+        from trading.risk import reset_kill_state
+
+        reset = reset_kill_state(sessionmaker(bind=db.get_bind(), expire_on_commit=False), note)
+        out_note = reset["note"]
     # the audit seam: risk_events with rail manual_killswitch, decision
     # tripped/cleared, bot __control__ — the control surface as its own
     # actor on the same tape the rails write. Chosen over a separate
@@ -1026,7 +1048,7 @@ def set_kill_switch(
         )
     )
     db.commit()
-    return {"tripped": req.enabled, "note": ks_row.note}
+    return {"tripped": req.enabled, "note": out_note}
 
 
 # ---- the lifecycle registry surface --------------------------------------

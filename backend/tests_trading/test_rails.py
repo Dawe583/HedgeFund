@@ -231,6 +231,57 @@ def test_loss_streak_cooldown_blocks_and_expires_in_kernel():
     late_trades = [t for t in res.trades if pd.Timestamp(t["entry_time"]).timestamp() > armed_ts + 4 * 3600]
     assert late_trades, "the machine must trade again after the cooldown expires"
 
+def test_kernel_kill_switch_reset_unlatches_in_process():
+    """The operator reset takes effect WITHOUT a restart (paper.py:756's
+    discipline, extended to the desk kernel): once the persisted latch
+    clears, the running rail releases at entry cadence, re-baselines its
+    risk budget, and entries flow again — until the losses re-earn the
+    trip, which is the rail working, not the reset failing."""
+    consults = {"n": 0, "reset_seen": False}
+
+    def latch():
+        """Simulates the persisted per-bot latch: tripped while the operator
+        has not reset (the trip's own persist writes True), False exactly
+        once for the reset read, then True again — the re-trip's persist
+        overwriting the stale clear, as the desk's hook does in production."""
+        consults["n"] += 1
+        if consults["n"] == 5 and not consults["reset_seen"]:
+            consults["reset_seen"] = True
+            return False  # the operator's reset, read at entry cadence
+        return True
+
+    df = build_features(_falling(n=400))
+    kw = dict(
+        fee_pct=0.0, slippage_bps=0.0, confidence_min=0.5, leverage=5.0,
+        max_symbol_exposure=500.0, max_gross_exposure=500.0, max_bars_in_trade=300,
+        daily_loss_pct=0.99,
+    )
+    res3 = run_kernel_backtest(df, LongEveryBar(), BTConfig(**kw), "1m", kill_latch_check=latch)
+    assert consults["n"] >= 5, "the tripped rail must consult the persisted latch at entry cadence"
+    cleared = [
+        e for e in res3.metrics["rail_events"]
+        if e["rail"] == "kill_switch_drawdown" and e["decision"] == "cleared"
+    ]
+    assert len(cleared) >= 1, f"the reset never released the rail: {res3.metrics['rail_events']}"
+    clear_ts = cleared[0]["ts"]
+    ks_vetoes = [v for v in res3.metrics["vetoes"] if v.get("rail") == "kill_switch_drawdown"]
+    assert ks_vetoes and ks_vetoes[0]["tape_ts"] < clear_ts, "entries must be vetoed BEFORE the reset lands"
+    # the causal chain, clock-free: the machine holds at most one position at
+    # a time, so at most ONE trade can close before the first trip — and
+    # every entry between trip and clear is vetoed (asserted above). A
+    # second trade existing at all is therefore proof an entry flowed
+    # AFTER the reset. (Fill stamps and rail-event stamps live one bar apart
+    # — opens vs closes — so the sequence, not a timestamp comparison, is
+    # the honest evidence.) Fill stamps misleading is exactly why.
+    assert len(res3.trades) >= 2, "entries must flow after the reset — a reset that cannot reset is a lie"
+    # and the release was a fresh budget, not a rail removal: the machine's
+    # continued losses must RE-TRIP the kill-switch after the clear, from
+    # the re-baselined peak
+    trips = [e for e in res3.metrics["rail_events"] if e["rail"] == "kill_switch_drawdown" and e["decision"] == "tripped"]
+    assert len(trips) >= 2, "the re-baselined rail must re-earn its trip when the losses continue"
+    assert trips[0]["ts"] < clear_ts < trips[-1]["ts"]
+
+
 
 def test_manual_killswitch_fail_closed():
     """Tripped manual kill-switch: zero trades, every entry vetoed. And a
@@ -364,6 +415,109 @@ def test_desk_boots_empty_roster(session_factory):
     # the desk was never run — no loop, no timers: stop suffices, nothing to drain.
     # (dispose() races a never-started kernel; the zombie-kernel hazard of
     # test_desk._stop_node applies only to nodes that ran)
+
+def test_desk_rail_hook_persists_kill_trip(session_factory):
+    """Defect 2's write half (negative-control verdict 2026-11-28): the
+    kill-switch trip must land in the kv store at the instant it fires —
+    the latch per bot, the evidence beside it, and NOTHING for the other
+    rails (daily loss and cooldowns are time-windowed; only the one-way
+    kill latch must survive the process)."""
+    import sqlalchemy as sa
+
+    from trading.desk.node import DeskNode, DeskSpec
+    from trading.models import RiskEvent, get_state
+
+    desk = DeskNode(specs=[], session_factory=session_factory, seed_history=lambda s, t: [])
+    spec = DeskSpec(bot="randomctl-v1", symbol="BTCUSDT", timeframe="1h", strategy_cls=object)
+    hook = desk._make_rail_hook(spec)
+    inputs = {
+        "peak_equity": 1057.26, "equity_marked": 926.34, "realized_net": 926.34,
+        "unrealized": 0.0, "drawdown_pct": 0.1238, "killswitch_dd_pct": 0.12,
+        "flattened": False, "flatten_loss": 0.0,
+    }
+    hook({"rail": "kill_switch_drawdown", "decision": "tripped", "inputs": inputs, "ts": 1_700_000_000.0})
+    session = session_factory()
+    try:
+        assert get_state(session, "kill_tripped/randomctl-v1") is True
+        meta = get_state(session, "kill_trip_meta/randomctl-v1")
+        assert meta is not None, "the trip evidence must persist beside the latch"
+        assert meta["peak_equity"] == 1057.26
+        assert meta["drawdown_pct"] == 0.1238
+        # the risk_events row still lands — the tape and the latch are both written
+        rows = list(session.execute(sa.select(RiskEvent)).scalars())
+        assert len(rows) == 1 and rows[0].decision == "tripped"
+        # other bots are untouched — the latch is per bot, never desk-wide
+        assert get_state(session, "kill_tripped/scalp-v1") is None
+    finally:
+        session.close()
+
+    # a non-kill rail firing must not write any latch
+    hook({"rail": "daily_loss_limit", "decision": "breached", "inputs": {}, "ts": 1_700_000_100.0})
+    hook({"rail": "loss_streak_cooldown", "decision": "cooldown_started", "inputs": {}, "ts": 1_700_000_200.0})
+    session = session_factory()
+    try:
+        assert get_state(session, "daily_loss_limit/randomctl-v1") is None
+        assert get_state(session, "loss_streak_cooldown/randomctl-v1") is None
+    finally:
+        session.close()
+
+
+class _NoSignal:
+    def signal(self, i, df):
+        return None
+
+
+def test_desk_boot_rearms_persisted_kill_trip(session_factory):
+    """Defect 2's read half — the restart regression: a desk booting against
+    a database whose kv store holds the trip latch must come up KILLED, with
+    entries vetoed by the kill-switch rail. A fresh boot against a clean
+    database stays armed — the latch is the restart's memory, never a
+    default."""
+    from trading.backtest.engine import BTConfig
+    from trading.desk.node import DeskNode, DeskSpec
+    from trading.models import set_state
+
+    spec = DeskSpec(bot="t1", symbol="BTCUSDT", timeframe="4h", strategy_cls=_NoSignal, bt_config=BTConfig())
+
+    session = session_factory()
+    try:
+        set_state(session, "kill_tripped/t1", True)
+        set_state(session, "kill_trip_meta/t1", {"peak_equity": 1057.26, "drawdown_pct": 0.1238})
+    finally:
+        session.close()
+
+    desk = DeskNode(specs=[spec], session_factory=session_factory, seed_history=lambda s, t: [])
+    desk.build()
+    try:
+        rails = desk.states["t1"].rails
+        assert rails is not None and rails.kill_tripped is True, (
+            "the restarted desk forgot the kill — restarting the process must not be a risk reset"
+        )
+        assert rails.peak_equity == pytest.approx(1057.26), "the veto arithmetic must explain itself with the trip's own peak"
+        verdict = rails.entry_verdict(1_700_000_000.0)
+        assert verdict is not None and verdict["rail"] == "kill_switch_drawdown"
+    finally:
+        try:
+            desk.node.stop()
+        except Exception:
+            pass
+
+
+def test_desk_boot_without_latch_starts_armed(session_factory):
+    from trading.backtest.engine import BTConfig
+    from trading.desk.node import DeskNode, DeskSpec
+
+    spec = DeskSpec(bot="t1", symbol="BTCUSDT", timeframe="4h", strategy_cls=_NoSignal, bt_config=BTConfig())
+    desk = DeskNode(specs=[spec], session_factory=session_factory, seed_history=lambda s, t: [])
+    desk.build()
+    try:
+        assert desk.states["t1"].rails.kill_tripped is False
+    finally:
+        try:
+            desk.node.stop()
+        except Exception:
+            pass
+
 
 
 # ------------------------------------------------------------ api endpoint

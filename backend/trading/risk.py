@@ -89,31 +89,52 @@ def set_killswitch(session_factory, tripped: bool, note: str = "") -> dict:
 
 
 def reset_kill_state(session_factory, note: str = "") -> dict:
-    """The deliberate operator un-kill (F-4 hole 2, 2026-11-27): clears the
-    manual `__killswitch` row AND the auto-trip state the paper engine
-    persists beside peak_equity. One helper for both because un-killing only
-    the manual row would leave the automatic drawdown trip latched in the kv
-    store — a restart would silently re-kill the desk, and 'I turned it off'
-    would be a lie. The trip metadata (`kill_trip_meta`) is intentionally
-    KEPT: it is the evidence of what the market did, not a state to erase —
-    the reset clears the latch, never the record.
+    """The deliberate operator un-kill (F-4 hole 2, 2026-11-27; extended to
+    the desk kernel's per-bot latches 2026-11-28, negative-control defect 2):
+    clears the manual `__killswitch` row AND every persisted drawdown-trip
+    latch — the legacy paper engine's global `kill_tripped` and the desk
+    kernel's per-bot `kill_tripped/<bot>` rows. One helper for all of them
+    because un-killing only the manual row would leave the automatic trips
+    latched in the kv store — a restart would silently re-kill the desk, and
+    'I turned it off' would be a lie. The trip metadata (`kill_trip_meta`,
+    `kill_trip_meta/<bot>`) is intentionally KEPT: it is the evidence of what
+    the market did, not a state to erase — the reset clears the latch, never
+    the record.
 
-    kv keys: `kill_tripped` (the latch) and `kill_trip_meta` (ts and
-    drawdown at the trip, written by the paper engine at the instant it
-    fires). The validation kernel deliberately has no such persistence: a
-    backtest is one measurement and starts fresh by design; paper is a
-    continuous life, and restarting the process is not a risk reset.
+    The running desk observes the cleared latch at entry cadence (the
+    kernel's kill_latch_check consult, trading/kernel.py) and releases
+    WITHOUT a restart — same discipline as the paper engine's per-tick
+    re-read. What the release means on the kernel path: the rail re-baselines
+    its peak to the equity marked at that moment — the operator accepts the
+    loss and grants a fresh risk budget from here (rails.py release_trip
+    documents why; the legacy paper shape, where the peak survives and a
+    still-underwater book re-trips within a tick, is the asymmetry this
+    reset deliberately does not repeat).
     """
-    from trading.models import set_state
+    from sqlalchemy import select as _select
+
+    from trading.models import BotStatus, set_state
 
     out = set_killswitch(session_factory, False, note or "operator reset — kill state cleared")
     session = session_factory()
     try:
-        set_state(session, "kill_tripped", False)
-        session.commit()
+        # one sweep covers both families: the legacy global `kill_tripped`
+        # row is the prefix of the per-bot `kill_tripped/<bot>` rows, and the
+        # kv store keys on BotStatus names — a LIKE over the stored prefix
+        # finds every latch a trip ever wrote, including bots the roster no
+        # longer knows. `kill_trip_meta` rows cannot match: meta ≠ tripped
+        # past the shared prefix.
+        rows = session.execute(
+            _select(BotStatus).where(BotStatus.name.like("__state_kill_tripped%"))
+        ).scalars().all()
+        cleared = []
+        for row in rows:
+            key = row.name[len("__state_"):]
+            set_state(session, key, False)
+            cleared.append(key)
     finally:
         session.close()
-    return {**out, "auto_trip_cleared": True}
+    return {**out, "auto_trip_cleared": True, "latches_cleared": cleared}
 
 
 def portfolio_equity(session, start: float, positions: list | None = None) -> float:

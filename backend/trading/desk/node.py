@@ -333,14 +333,109 @@ class DeskNode:
     def _make_rail_hook(self, spec: DeskSpec):
         """Non-veto firings — kill-switch trips, daily-loss breaches, cooldown
         starts, halt observations — the risk_events rows that explain how the
-        rails GOT to a veto."""
+        rails GOT to a veto. The kill-switch trip additionally persists its
+        latch: restarting the process must not be a risk reset
+        (negative-control verdict 2026-11-28, defect 2), and this hook is the
+        only write path the kernel firing has."""
 
         def hook(event: dict) -> None:
             self._write_risk_event(
                 spec, event["rail"], event["decision"], event.get("inputs") or {}, float(event.get("ts") or 0.0)
             )
+            if event["rail"] == "kill_switch_drawdown" and event["decision"] == "tripped":
+                self._persist_kill_trip(spec, event)
 
         return hook
+
+    def _persist_kill_trip(self, spec: DeskSpec, event: dict) -> None:
+        """The trip's durability write: the per-bot latch plus the evidence
+        the boot re-arm restores (the peak is what the veto arithmetic will
+        explain itself with). Same failure discipline as paper.py's
+        _trip_auto_kill: a failed write must not un-trip the in-memory latch
+        — the kernel already latched, the log is the evidence, and a re-trip
+        retries the write. Synchronous inside the kernel thread, like every
+        provenance write here: one trip per process lifetime makes the cost
+        exactly once."""
+        import datetime as _dt
+
+        from trading.models import set_state
+
+        inputs = event.get("inputs") or {}
+        session = self.session_factory()
+        try:
+            set_state(session, f"kill_tripped/{spec.bot}", True)
+            meta = dict(inputs)
+            meta["ts"] = _dt.datetime.fromtimestamp(float(event.get("ts") or 0.0), tz=_dt.UTC).isoformat()
+            meta["bot"] = spec.bot
+            set_state(session, f"kill_trip_meta/{spec.bot}", meta)
+        except Exception:
+            session.rollback()
+            log.exception(
+                "kill trip persist failed for %s — the latch holds in memory only; "
+                "a restart would forget this kill until a re-trip retries the write",
+                spec.bot,
+            )
+        finally:
+            session.close()
+
+    def _make_kill_latch_check(self, spec: DeskSpec):
+        """The kernel's consult seam for the persisted latch (HarnessRunState
+        documents the tri-state): consulted at entry cadence only while the
+        in-memory latch says tripped, so reset_kill_state reaches the running
+        rail without a restart. The row absent (None) answers 'never
+        persisted' — crucially NOT a release: a trip whose persist write
+        failed must not read as an operator reset."""
+        from trading.models import get_state
+
+        def check():
+            session = self.session_factory()
+            try:
+                return get_state(session, f"kill_tripped/{spec.bot}")
+            finally:
+                session.close()
+
+        return check
+
+    def _rearm_kill_latches(self) -> None:
+        """Boot half of defect 2's repair: every bot whose latch the kv store
+        holds tripped comes up KILLED — restarting the process is not a risk
+        reset. Fail-CLOSED like every other rail check here: a store that
+        cannot be read is a store that may hold a trip, and a rail that
+        cannot see its state says no. The running rail's release is never
+        this function's job — that is reset_kill_state alone, observed at
+        entry cadence."""
+        from trading.models import get_state
+
+        for spec in self.specs:
+            state = self.states.get(spec.bot)
+            rails = getattr(state, "rails", None) if state is not None else None
+            if rails is None:
+                continue
+            session = self.session_factory()
+            try:
+                tripped = get_state(session, f"kill_tripped/{spec.bot}")
+                meta = get_state(session, f"kill_trip_meta/{spec.bot}") if tripped else None
+            except Exception:
+                session.rollback()
+                log.exception(
+                    "kill latch unreadable for %s at boot — assuming TRIPPED (fail-closed); "
+                    "reset_kill_state is the way back once the store recovers",
+                    spec.bot,
+                )
+                tripped, meta = True, None
+            finally:
+                session.close()
+            if tripped is not True:
+                continue
+            peak = None
+            if isinstance(meta, dict) and isinstance(meta.get("peak_equity"), (int, float)):
+                peak = float(meta["peak_equity"])
+            rails.rearm_kill_trip(peak_floor=peak)
+            log.error(
+                "%s kill-switch latch persisted from a previous lifetime — booting KILLED "
+                "(trip meta: %s). Entries vetoed until the operator reset (risk.reset_kill_state).",
+                spec.bot, meta,
+            )
 
 
     def _make_signal_hook(self, spec: DeskSpec):
@@ -462,6 +557,7 @@ class DeskNode:
                 halt_sentinel_path=self.halt_sentinel_path,
             )
             state.on_veto = self._make_veto_hook(spec)
+            state.kill_latch_check = self._make_kill_latch_check(spec)
             state.on_rail_event = self._make_rail_hook(spec)
             state.on_signal = self._make_signal_hook(spec)
             health = FeedHealth(timeout_s=self.feed_stale_after_s)
@@ -486,6 +582,13 @@ class DeskNode:
             node.trader.add_strategy(strat)
 
         self.node = node
+        # the kill latch re-arm lives INSIDE build, not beside it: every boot
+        # path — runner, load harness, tests — calls build, and a restart
+        # path that could forget to consult the latch would be the silent
+        # un-kill defect 2 measured. Positions re-arm separately because their
+        # repair needs bars flowing; the latch is pure state, armed before
+        # the first bar can possibly evaluate an entry.
+        self._rearm_kill_latches()
         return node
 
     # ------------------------------------------------------------------ restart

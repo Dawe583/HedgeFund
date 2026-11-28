@@ -208,7 +208,7 @@ class HarnessRunState:
     equity the ported engine would have used at that moment."""
 
     def __init__(self, initial_equity: float, on_position_event=None, exposure_book=None,
-                 manual_halt_check=None, halt_sentinel_path: str | None = None):
+                 manual_halt_check=None, halt_sentinel_path: str | None = None, kill_latch_check=None):
         self.fills: list[dict] = []
         self.order_meta: dict[str, dict] = {}
         self.positions: list[dict] = []
@@ -252,6 +252,15 @@ class HarnessRunState:
         # nothing, the desk wires the database row and the sentinel path.
         self.manual_halt_check = manual_halt_check
         self.halt_sentinel_path = halt_sentinel_path
+        # the persisted per-bot drawdown-kill latch (kv `kill_tripped/<bot>`,
+        # desk-wired; negative-control defect 2, 2026-11-28): consulted at
+        # entry cadence ONLY while the in-memory latch says tripped, so the
+        # operator's reset_kill_state releases the running rail without a
+        # restart — paper.py:756's discipline on the kernel path. Tri-state:
+        # True/False answers the latch; None (row absent) means no trip was
+        # ever persisted and never releases — a failed persist must not read
+        # as a reset. Fail-closed: a check that errors cannot unlatch.
+        self.kill_latch_check = kill_latch_check
         # rail firing tape: non-veto firings (trip, breach, cooldown start,
         # halt observations) land here; entry-blocking firings land in
         # `vetoes` alongside the sizing vetoes so one tape explains every
@@ -788,6 +797,26 @@ def _make_strategy_class():
                         inputs["check_error"] = error
                     return {**base, "rail": "manual_killswitch", "reason": "manual_killswitch",
                             "inputs": inputs}
+            latch = self._state.kill_latch_check
+            if latch is not None and self._rails.kill_tripped:
+                # the operator's un-kill, observed in-process at entry
+                # cadence: the persisted latch cleared, so the rail releases
+                # and re-baselines (rails.py release_trip documents why the
+                # re-baseline is part of the reset's meaning). Only an
+                # explicit False releases — a missing row (None: no persist
+                # ever landed) or a read error leave the latch tripped,
+                # because a trip whose persistence failed must never read as
+                # a reset. One consult per attempted entry while tripped —
+                # microseconds of SQLite against the alternative (entries
+                # staying blocked until a restart the operator never ordered).
+                try:
+                    persisted = latch()
+                except Exception:  # noqa: BLE001 — cannot read is cannot release
+                    persisted = True
+                if persisted is False:
+                    inputs = self._rails.release_trip()
+                    self.log.error(f"kill-switch latch cleared by operator reset — rail released, peak re-baselined to {inputs['peak_equity']}")
+                    self._emit_rail_event("kill_switch_drawdown", "cleared", inputs, self._last_bar_close_s)
             verdict = self._rails.entry_verdict(self._last_bar_close_s)
             if verdict is not None:
                 return {**base, **verdict}
@@ -1324,6 +1353,7 @@ def run_kernel_backtest(
     exposure_book=None,
     manual_halt_check=None,
     halt_sentinel_path: str | None = None,
+    kill_latch_check=None,
     exec_df: pd.DataFrame | None = None,
     exec_timeframe: str | None = None,
 ) -> BTResult:
@@ -1373,6 +1403,7 @@ def run_kernel_backtest(
         exposure_book=exposure_book,
         manual_halt_check=manual_halt_check,
         halt_sentinel_path=halt_sentinel_path,
+        kill_latch_check=kill_latch_check,
     )
     if (exec_df is None) != (exec_timeframe is None):
         raise ValueError("exec_df and exec_timeframe are a pair — pass both or neither")

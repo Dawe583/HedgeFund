@@ -426,3 +426,49 @@ def test_restart_with_shallow_history_closes_unrecoverable(tmp_path):
     finally:
         s.close()
     assert remaining == []
+
+
+def test_kill_switch_trip_survives_restart_and_reset_recovers(tmp_path):
+    """Defect 2 of the negative-control verdict (2026-11-28), the full
+    regression: trip in one process, restart in another — the desk must come
+    up killed, veto entries, and recover through the operator reset alone.
+
+    Phase 1 (fresh process, fresh DB): a falling tape plus a loss machine
+    trips the 12% drawdown kill-switch; the trip must land in the kv store.
+    Phase 2 (new process, same DB): the boot must re-arm the latch — entries
+    vetoed with the rail's inputs — until reset_kill_state (the operator's
+    un-kill) releases the running rail mid-process and entries flow again.
+    """
+    db_path = tmp_path / "desk.db"
+    p1 = _run_desk_subprocess("kt_phase1", db_path)
+    assert p1["emitted"] == 200, "phase 1 never fed its tape completely"
+    trips = [e for e in p1["rail_events"] if e["decision"] == "tripped" and e["rail"] == "kill_switch_drawdown"]
+    assert len(trips) == 1, f"exactly one trip in phase 1, got {p1['rail_events']}"
+    assert p1["kv_latch"] is True, "the trip never reached the kv store — defect 2's write half is broken"
+    assert p1["kv_meta"] is not None and p1["kv_meta"]["peak_equity"] > 0
+    # the tape is a loss machine: vetoes after the trip prove entries were attempted
+    assert any(v["rail"] == "kill_switch_drawdown" for v in p1["vetoes"]), "phase 1 must veto post-trip entries"
+
+    p2 = _run_desk_subprocess("kt_phase2", db_path)
+    assert p2["emitted"] == 160, "phase 2 never fed its segment completely"
+    cleared = [e for e in p2["rail_events"] if e["rail"] == "kill_switch_drawdown" and e["decision"] == "cleared"]
+    assert cleared, f"the operator reset never released the running rail: {p2['rail_events']}"
+    clear_ts = cleared[0]["ts"]
+    # BEFORE the reset the restarted rail vetoed: the restart did not quietly un-kill
+    pre_reset_vetoes = [
+        v for v in p2["vetoes"] if v["rail"] == "kill_switch_drawdown" and v["tape_ts"] is not None and v["tape_ts"] < clear_ts
+    ]
+    assert pre_reset_vetoes, (
+        f"no kill-switch veto before the reset — the restarted desk was never killed: vetoes={p2['vetoes']}"
+    )
+    # AFTER the reset entries flow — the clock-free causal proof: entries
+    # before the reset are vetoed (asserted above: the restarted boot WAS
+    # killed), so ANY entry-role fill in phase 2 can only exist because the
+    # reset released the rail. Rearm fills are restart repair, not entries.
+    # (No timestamp comparison across fills and rail events: fills stamp bar
+    # opens, rail events stamp bar closes — one interval apart by design.)
+    post_reset_entries = [f for f in p2["fills"] if f[0] == "entry"]
+    assert post_reset_entries, (
+        f"no entry after the reset — a reset that cannot reset is a lie: fills={p2['fills']}"
+    )
+    assert p2["reset_done"] is True

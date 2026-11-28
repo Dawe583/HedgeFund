@@ -239,6 +239,188 @@ def parity(db_path: str) -> None:
         pass
 
 
+def _falling_tape(n=400):
+    """A tape that only falls — every long with a tight stop is a guaranteed
+    stop-out, the loss machine the kill-switch regression runs on. Future-
+    anchored like _ohlcv (the replay pacing demands it); noise small enough
+    that stops dominate and the 12% drawdown is arithmetic, not luck."""
+    import numpy as np
+    import pandas as pd
+
+    rng = np.random.default_rng(7)
+    close = 40_000 - np.arange(n) * 60.0 + rng.normal(0, 5, n)
+    open_ = np.concatenate([[close[0] + 60.0], close[:-1] + 60.0])
+    high = np.maximum(open_, close) * 1.0005
+    low = np.minimum(open_, close) * 0.9995
+    vol = np.abs(rng.normal(1000, 100, n))
+    start = pd.Timestamp.now(tz="UTC").floor("4h") + pd.Timedelta("4h")
+    idx = pd.date_range(start, periods=n, freq="4h", tz="UTC")
+    return pd.DataFrame(
+        {"open": open_, "high": high, "low": low, "close": close, "volume": vol},
+        index=idx,
+    )
+
+
+class LossMachine:
+    """Long on every bar from warm-up on, tight stop, far target — on the
+    falling tape every entry is a guaranteed stop-out. The sizing pins each
+    loss at ~leverage × risk_per_trade of equity, so the kill-switch trip is
+    a matter of bars, not chance."""
+
+    def signal(self, i, df):
+        if i >= 5:
+            return Signal(side="long", confidence=0.9, stop_atr=0.5, tp_rr=10.0)
+        return None
+
+
+def _kt_spec():
+    return DeskSpec(
+        bot="t1",
+        symbol="BTCUSDT",
+        timeframe="4h",
+        strategy_cls=LossMachine,
+        bt_config=BTConfig(
+            fee_pct=0.0,
+            slippage_bps=0.0,
+            confidence_min=0.5,
+            leverage=5.0,
+            max_symbol_exposure=500.0,
+            max_gross_exposure=500.0,
+            # the daily-loss rail must not fire first and starve the
+            # kill-switch of its day — the regression isolates the kill latch
+            daily_loss_pct=0.99,
+            max_bars_in_trade=300,
+        ),
+    )
+
+
+def _kt_desk(db_path: str, seed):
+    engine = make_engine(f"sqlite:///{db_path}")
+    init_schema(engine)
+    session_factory = make_session_factory(engine)
+    spec = _kt_spec()
+    desk = DeskNode(specs=[spec], session_factory=session_factory, seed_history=lambda s, t: seed)
+    desk.build()
+    return desk, session_factory
+
+
+def _kt_feed(desk, bars, upto=None):
+    raw_bars = bars if upto is None else bars[:upto]
+    instrument = desk.instruments["t1"]
+    feeder = ReplayFeeder(
+        bars=raw_bars,
+        instrument=instrument,
+        interval_ms=5,
+        quiescence=lambda: (desk._strategy_for("t1")._k + 1 >= feeder.emitted and desk.states["t1"].order_chain_drained()),
+    )
+    desk.node.trader.add_actor(feeder)
+    return feeder
+
+
+def _drain(desk, feeder, n_bars, timeout=60.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if (
+            feeder.emitted >= n_bars
+            and desk._strategy_for("t1")._k + 1 >= n_bars
+            and desk.states["t1"].order_chain_drained()
+        ):
+            return
+        time.sleep(0.1)
+    raise SystemExit(f"feeder never drained: emitted={feeder.emitted} of {n_bars}")
+
+
+def _kt_state_export(desk, feeder, extra):
+    state = desk.states["t1"]
+    out = {
+        "emitted": feeder.emitted,
+        "kill_tripped": bool(state.rails.kill_tripped),
+        "fills": [(f["role"], round(f["price"], 2), int(f["ts_event"])) for f in state.fills],
+        "vetoes": [{"rail": v.get("rail"), "tape_ts": v.get("tape_ts")} for v in state.vetoes],
+        "rail_events": [
+            {"rail": e["rail"], "decision": e["decision"], "ts": e["ts"]} for e in state.rail_events
+        ],
+    }
+    out.update(extra)
+    return out
+
+
+def kt_phase1(db_path: str) -> None:
+    """Fresh desk on the falling tape: the loss machine must TRIP the
+    kill-switch and the trip must land in the kv store — the write half of
+    defect 2's repair, proven inside a real desk process."""
+    from trading.models import get_state
+
+    raw = _falling_tape(n=400)
+    desk, session_factory = _kt_desk(db_path, seed=[])
+    instrument = desk.instruments["t1"]
+    bars = build_bars(raw, instrument, "4h")
+    feeder = _kt_feed(desk, bars, upto=200)
+    t = threading.Thread(target=desk.node.run, daemon=True)
+    t.start()
+    _drain(desk, feeder, 200)
+    time.sleep(1)
+    session = session_factory()
+    try:
+        kv_latch = get_state(session, "kill_tripped/t1")
+        kv_meta = get_state(session, "kill_trip_meta/t1")
+    finally:
+        session.close()
+    out = _kt_state_export(
+        desk,
+        feeder,
+        {"kv_latch": kv_latch, "kv_meta": kv_meta},
+    )
+    print("RESULT " + json.dumps(out), flush=True)
+    try:
+        desk.node.stop()
+    except Exception:
+        pass
+
+
+def kt_phase2(db_path: str) -> None:
+    """The restart regression, end to end: boot a NEW process against the
+    tripped database — the desk must come up killed (read half), veto every
+    entry attempt, and after the operator's reset_kill_state mid-run the
+    running rail must release and entries must flow again."""
+    from trading.risk import reset_kill_state
+
+    raw = _falling_tape(n=400)
+    candles = _candles_from_df(raw)
+    desk, session_factory = _kt_desk(db_path, seed=candles[:200])
+    desk.rearm_open_positions()
+    instrument = desk.instruments["t1"]
+    bars = build_bars(raw, instrument, "4h")
+    feeder = _kt_feed(desk, bars[200:360])
+    t = threading.Thread(target=desk.node.run, daemon=True)
+    t.start()
+
+    # the operator: once the restarted desk has had its chance to veto
+    # (bar 30 of the segment — entries are attempted from the first bars),
+    # reset the kill state exactly as the operator endpoint does
+    reset_done = threading.Event()
+
+    def operator():
+        deadline = time.time() + 60
+        while time.time() < deadline and feeder.emitted < 30:
+            time.sleep(0.05)
+        reset_kill_state(session_factory, note="regression drill — operator un-kill")
+        reset_done.set()
+
+    op = threading.Thread(target=operator, daemon=True)
+    op.start()
+    _drain(desk, feeder, 160)
+    op.join(timeout=30)
+    time.sleep(1)
+    out = _kt_state_export(desk, feeder, {"reset_done": reset_done.is_set()})
+    print("RESULT " + json.dumps(out), flush=True)
+    try:
+        desk.node.stop()
+    except Exception:
+        pass
+
+
+
 if __name__ == "__main__":
     mode, db_path = sys.argv[1], sys.argv[2]
     if mode == "phase1":
@@ -247,5 +429,9 @@ if __name__ == "__main__":
         phase2(db_path, int(sys.argv[3]))
     elif mode == "parity":
         parity(db_path)
+    elif mode == "kt_phase1":
+        kt_phase1(db_path)
+    elif mode == "kt_phase2":
+        kt_phase2(db_path)
     else:
         raise SystemExit(f"unknown mode {mode}")

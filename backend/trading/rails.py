@@ -21,12 +21,24 @@ kill-switch; consistency wins).
    and paper measure the identical quantity. Tripping is a one-way latch
    for the run's lifetime: entries vetoed until the process ends. In
    validation a run starts fresh by design — a backtest is one
-   measurement, not a life; in paper the continuous-life plane persists
-   its trip (see paper.py/risk.py) because restarting the process must
-   not be a risk reset. flatten_on_kill is now REAL: when the switch
-   trips with a position open, the harness force-closes it at the
-   current bar close (same fill semantics as timeout exits) and the trip
-   event records flattened: true with the position's marked loss.
+   measurement, not a life. The continuous-life planes persist the trip
+   because restarting the process must not be a risk reset: the legacy
+   paper engine latches the portfolio-wide kv keys `kill_tripped` /
+   `kill_trip_meta` (paper.py), and since 2026-11-28 (negative-control
+   verdict, defect 2) the desk kernel persists the per-bot latch
+   `kill_tripped/<bot>` at the instant the trip fires, re-arms it at
+   boot (desk/node.py) and consults it at entry cadence so the
+   operator's risk.reset_kill_state releases the RUNNING rail without a
+   restart. The release RE-BASELINES the peak to the equity at that
+   moment: the reset is the operator accepting the loss and granting a
+   fresh risk budget from here — a reset that could not reset (the
+   legacy paper shape, where the peak survives and a still-underwater
+   book re-trips within a tick) would be a lie. The trip metadata is
+   never erased: the latch clears, the evidence stays. flatten_on_kill
+   is REAL: when the switch trips with a position open, the harness
+   force-closes it at the current bar close (same fill semantics as
+   timeout exits) and the trip event records flattened: true with the
+   position's marked loss.
 
 2. DAILY LOSS LIMIT — marked loss within the UTC day vs the marked equity
    the day started with. A breach latches for the REST of the UTC day
@@ -82,10 +94,16 @@ def _utc_day(epoch_s: float) -> str:
 
 
 class RailBook:
-    """Per-run rail state — one instance per strategy run, in-memory by
-    design (paper). Everything the rails know is here or in the inputs they
-    are handed; there is no hidden state to restart-diverge beyond what the
-    module docstring documents."""
+    """Per-run rail state — one instance per strategy run. The kill-switch
+    latch is the one piece of state that must OUTLIVE the run: persistence
+    itself lives outside this class (the kernel stays storage-free — the
+    desk writes the kv rows at trip time and re-arms through
+    rearm_kill_trip at boot), but the restore/release transitions are this
+    class's own methods so the latch arithmetic has exactly one home.
+    Everything else the rails know is here or in the inputs they are
+    handed; daily-loss and cooldown state deliberately does not persist —
+    they are time-windowed and a restart inside their window is the
+    honest fresh start the window itself would have given."""
 
     def __init__(
         self,
@@ -118,6 +136,39 @@ class RailBook:
         self.daily_breached = False
         self.loss_streak = 0
         self.cooldown_until = 0.0
+
+    # ----------------------------------------------------- latch transitions
+    def rearm_kill_trip(self, peak_floor: float | None = None) -> None:
+        """Restore a persisted trip into a fresh run — the restart must not
+        be a risk reset (negative-control verdict 2026-11-28, defect 2).
+        Called once at boot by the desk when the kv latch says this bot's
+        kill-switch fired in a previous lifetime. peak_floor is the peak the
+        trip itself recorded: restoring it keeps the veto arithmetic honest
+        (the veto explains itself with the trip's own numbers, never with a
+        peak the restart invented). The peak only ever moves UP, so a floor
+        below the run's current peak is a no-op by construction."""
+        self.kill_tripped = True
+        if peak_floor is not None and peak_floor > self.peak_equity:
+            self.peak_equity = float(peak_floor)
+
+    def release_trip(self) -> dict:
+        """The operator's deliberate un-kill reaching the RUNNING rail (the
+        desk's entry-cadence consult observed the persisted latch cleared).
+        Two moves, both part of the reset's meaning: the latch releases, and
+        the peak RE-BASELINES to the equity marked right now — the operator
+        accepts the loss and grants a fresh risk budget from here. Without
+        the re-baseline the next mark would re-trip a still-underwater book
+        within one bar and 'I turned it off' would be a lie (the legacy
+        paper engine's shape, documented as its own hole; the desk kernel
+        does not repeat it). Returns the evidence payload for the cleared
+        event — the reset explains itself like every other rail firing."""
+        self.kill_tripped = False
+        self.peak_equity = self.last_marked
+        return {
+            "peak_equity": round(self.peak_equity, 6),
+            "killswitch_dd_pct": self.killswitch_dd_pct,
+            "source": "persisted latch cleared — operator reset (risk.reset_kill_state)",
+        }
 
     # ------------------------------------------------------------- internals
     def _roll_day(self, now_s: float, realized_net: float) -> None:

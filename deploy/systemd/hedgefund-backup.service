@@ -1,0 +1,23 @@
+# hedgefund-backup.service — one backup round: SQLite online-backup copy +
+# rotation + off-Pi push (scripts/pi-backup.sh, design §7). Runs on the
+# timer; Type=oneshot, no restart — a failed round is retried by the next
+# timer tick, 15 minutes later, and the ops check notices the stamp aging.
+#
+# Runs as the service user: the backup tree (~/hedgefund-backups) is the
+# user's, and root has no business holding copies of the owner's records.
+[Unit]
+Description=HedgeFund database backup round (online-backup API copy, rotate, off-Pi push)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund/backend
+EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
+ExecStart=/home/dawe/HedgeFund/scripts/pi-backup.sh
+# A round against a locked or busy database waits on SQLite's own timeout
+# (5 s per lock acquisition inside the backup API); network waits in the
+# off-Pi push are bounded by ssh/rsync timeouts. Ten minutes of total slack
+# is generous; a round longer than that is hung, not slow.
+TimeoutStartSec=600

@@ -1,0 +1,54 @@
+# rsync filter for pushing the repo to the Pi — read by scripts/deploy-pi.sh
+# and scripts/pi-bootstrap.sh as rsync --filter="dir-merge ..." would be too
+# clever; both use `--filter=". scripts/pi-rsync-filter.txt"` (verified
+# 2026-11-28: `+`/`-` rules work in filter files, first match wins, and
+# excluded paths are protected from --delete on the receiver).
+#
+# The rules encode one decision: the Pi gets exactly the deployable tree —
+# tracked code plus the built frontend artifact — and never:
+#
+#   - secrets (.env, every .env.* except the documented template),
+#   - the database and its journals (the Pi has its own, precious one),
+#   - the pre-migration .bak copies (same reason),
+#   - virtualenvs, node_modules, caches (rebuilt on the Pi, or never needed),
+#   - .git (the Pi copy is not a git repository; deploys are rsync-driven and
+#     rollback is the workstation checking out a previous ref, §9's status
+#     amendment in docs/design/deployment-and-access.md),
+#   - .worktrees (worktrunk's parallel checkouts — recursion otherwise),
+#   - runtime state written by the deploy pipeline itself (.deployed-sha).
+#
+# Excluded paths are NOT deleted on the Pi by --delete (rsync's protection),
+# which is exactly what keeps the Pi's .env and data.db alive across deploys.
+
++ .env.example
+- .env
+- .env.*
+- *.db
+- *.db-journal
+- *.db-shm
+- *.db-wal
+- *.sqlite
+- *.sqlite3
+- data.db.bak-*
+# backend/data is runtime state — caches, the desk worker lock, research.db,
+# soak outputs. The lock especially must never cross: a stale lock copied to
+# the Pi would jam the very flock the runner takes. ledger_snapshot.json is
+# tracked in git but read only by the Mac-side portal build, so the whole
+# directory stays home; the bootstrap recreates it empty.
+- backend/data/
+# .git both ways: the directory in the main checkout AND the gitdir pointer
+# file every worktree carries instead. The Pi copy is not a git repository —
+# deploys are rsync-driven, rollback is a workstation ref (§12).
+- .git
+- .git/
+- .worktrees/
+- .venv/
+- node_modules/
+- __pycache__/
+- .pytest_cache/
+- .ruff_cache/
+- .mypy_cache/
+- .deployed-sha
+- hedgefund-backups/
+- *.log
+- .DS_Store

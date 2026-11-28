@@ -1,0 +1,15 @@
+# hedgefund-backup.timer — the 15-minute backup cadence of design §7.
+# Persistent=true: a round missed because the Pi was off or rebooting runs
+# once at boot — the worst case the timer exists against is exactly the case
+# where missed rounds pile up. AccuracySec default is a minute of slack,
+# fine for backups; jitter spreads SD writes thin instead of aligning them.
+[Unit]
+Description=HedgeFund database backup every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

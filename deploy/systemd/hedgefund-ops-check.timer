@@ -1,0 +1,14 @@
+# hedgefund-ops-check.timer — hourly noticing, per design §5:
+# OnBootSec=10min (a boot that broke something is noticed within ten
+# minutes), OnUnitActiveSec=1h thereafter, Persistent=true so a Pi that was
+# off at the top of the hour still gets checked.
+[Unit]
+Description=HedgeFund ops check hourly
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

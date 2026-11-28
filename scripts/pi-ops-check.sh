@@ -1,0 +1,142 @@
+#!/bin/bash
+# Pi ops check — runs on the Pi, on hedgefund-ops-check.timer (hourly, design
+# docs/design/deployment-and-access.md §5).
+#
+# Read-only, log-only. It never restarts anything — systemd's Restart=always
+# is the one restarter; this check is the discipline of noticing. Output goes
+# to the journal (the unit's stdout), where `journalctl -u hedgefund-ops-check`
+# reads it back. The in-app alerts rail is the surface the owner actually
+# sees; this is the machine-side record.
+#
+# Exit code: 1 when anything is CRIT, 0 otherwise — so `systemctl --failed`
+# shows the unit after a broken check, one more way a problem stays visible.
+# A WARN never fails the run (the Mac being asleep is not an emergency).
+
+set -uo pipefail
+export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+
+REPO="$HOME/HedgeFund"
+WEB_PORT=5830
+crit=0
+
+log()  { echo "$(date -u '+%Y-%m-%d %H:%M:%SZ') $*"; }
+warn() { log "WARN: $*"; }
+critf() { log "CRIT: $*"; crit=1; }
+
+# --- services ---------------------------------------------------------------
+for unit in hedgefund-web hedgefund-engine hedgefund-backup.timer; do
+  state=$(systemctl is-active "$unit" 2>/dev/null || echo unknown)
+  if [ "$state" = active ]; then
+    log "ok: $unit is active"
+  else
+    critf "$unit is $state"
+  fi
+done
+
+# --- web health -------------------------------------------------------------
+if curl -fsS -m 8 "http://localhost:$WEB_PORT/api/health" >/dev/null 2>&1; then
+  log "ok: /api/health answers"
+else
+  critf "/api/health does not answer on port $WEB_PORT"
+fi
+
+# --- engine heartbeat -------------------------------------------------------
+# Health is freshness, not process existence (§5): the engine is healthy when
+# heartbeat rows are fresh for its tick cadence. /api/trading/status does this
+# arithmetic already (HEARTBEAT_ALIVE_S=120); the ops check reads the same
+# answer rather than computing its own.
+status=$(curl -fsS -m 8 "http://localhost:$WEB_PORT/api/trading/status" 2>/dev/null || echo '{}')
+engine=$(printf '%s' "$status" | python3 -c '
+import json, sys
+try:
+    print(json.load(sys.stdin).get("engine_state", "unknown"))
+except Exception:
+    print("unknown")' 2>/dev/null)
+if [ "$engine" = running ]; then
+  log "ok: engine heartbeat fresh (engine_state=running)"
+else
+  critf "engine_state=$engine — heartbeat stale or engine down"
+fi
+
+# --- backup freshness --------------------------------------------------------
+# stamp: the newest local copy, written by pi-backup.sh. It must be younger
+# than the timer period plus slack (15 min + restart/tick noise).
+root="$HOME/hedgefund-backups"
+now=$(date -u +%s)
+if [ -f "$root/stamp" ]; then
+  age=$(( now - $(cat "$root/stamp") ))
+  if [ "$age" -le 2400 ]; then
+    log "ok: newest local backup is ${age}s old"
+  else
+    critf "newest local backup is ${age}s old — the backup timer is not producing copies"
+  fi
+else
+  warn "no backup stamp yet (first hours after install, or the timer never ran)"
+fi
+
+# off-pi-stamp: the off-Pi copy. Design target: younger than a day — but the
+# Mac sleeps, so this is a WARN, not a crit: a weekend with the lid closed
+# must not read as an emergency. The drill's acceptance is a copy younger
+# than a day *demonstrated*, not continuous.
+if [ -f "$root/off-pi-stamp" ]; then
+  age=$(( now - $(cat "$root/off-pi-stamp") ))
+  if [ "$age" -le 90000 ]; then
+    log "ok: off-Pi backup is ${age}s old"
+  else
+    warn "off-Pi backup is ${age}s old — has the Mac been awake with SSH reachable?"
+  fi
+else
+  warn "no off-Pi backup has ever landed (HEDGEFUND_BACKUP_DEST unset, or the Mac never answered)"
+fi
+
+# --- disk --------------------------------------------------------------------
+# The SD card is the hardware that already died once (§8). Two readings:
+# the card filling up, and the database directory's share of it.
+use=$(df -P / | awk 'NR==2 {gsub(/%/,"",$5); print $5}')
+if [ "${use:-100}" -ge 90 ]; then
+  critf "root filesystem is ${use}% full"
+elif [ "${use:-0}" -ge 75 ]; then
+  warn "root filesystem is ${use}% full"
+else
+  log "ok: root filesystem is ${use}% full"
+fi
+
+# --- temperature --------------------------------------------------------------
+# throttled bits are the Pi's own report: bit 0 under-voltage now, bit 1
+# frequency-capped now, bit 2 throttled now, and 16/17/18 the same "since
+# boot". Under-voltage is the classic corrupting power problem, so it is the
+# one worth a crit.
+if command -v vcgencmd >/dev/null 2>&1; then
+  temp=$(vcgencmd measure_temp 2>/dev/null | grep -o '[0-9.]*' | head -1)
+  thr=$(vcgencmd get_throttled 2>/dev/null | grep -o '0x[0-9a-fA-F]*')
+  if [ -z "$thr" ]; then
+    # vcgencmd unreadable (permissions, firmware) must not read as healthy —
+    # an unreadable thermometer is not a cool room.
+    warn "vcgencmd present but get_throttled returned nothing — throttling state unknown"
+  else
+    throttled=$(( thr ))
+    if [ $(( throttled & 0x1 )) -ne 0 ]; then
+      critf "under-voltage RIGHT NOW (throttled=$thr) — check the power supply; this is how cards die"
+    elif [ $(( throttled & 0x4 )) -ne 0 ]; then
+      warn "currently throttled (throttled=$thr, temp=${temp:-?}C)"
+    elif [ $(( throttled & 0x70000 )) -ne 0 ]; then
+      warn "throttled or under-voltage since boot (throttled=$thr, temp=${temp:-?}C) — worth a look, not an alarm"
+    else
+      log "ok: temp ${temp:-?}C, not throttled"
+    fi
+  fi
+fi
+
+# --- journald size -------------------------------------------------------------
+# The journal is capped at 100M by the installed drop-in (§5). If it is not,
+# either the drop-in was never installed or someone removed it — both worth a
+# line, neither an emergency.
+cap=$(systemd-analyze cat-config systemd/journald.conf 2>/dev/null | grep -i '^SystemMaxUse' | head -1)
+if printf '%s' "$cap" | grep -q 100M; then
+  log "ok: journald capped ($cap)"
+else
+  warn "journald cap not 100M (${cap:-no SystemMaxUse found}) — SD-write measure missing (§8)"
+fi
+
+[ "$crit" -eq 0 ] && log "ops check done: nothing critical" || log "ops check done: CRITICAL findings above"
+exit "$crit"

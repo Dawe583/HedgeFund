@@ -1,0 +1,29 @@
+# hedgefund-engine.service — the paper trading desk. Restart=always: the
+# engine must outlive crashes, deploys, reboots; restart-safety mid-tick
+# is M3 acceptance, not hope.
+#
+# The flock guard the design asks for lives inside the runner:
+# trading/desk/runner.py takes an exclusive flock first thing and a second
+# desk process refuses rather than running a second book — so an aggressive
+# restart policy can do no harm, and the guard is tested where the code is
+# instead of bolted on in shell. (2026-11-28 amendment: the design's
+# skeleton said `trading.paper`; the real entry point is the desk runner,
+# same as the proven scripts/pi-run-desk.sh.)
+#
+# No watchdog timer anywhere — systemd's Restart=always IS the watchdog
+# (§5: one restarter, not two).
+[Unit]
+Description=HedgeFund trading engine (paper desk, 24/7)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund/backend
+EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
+ExecStart=/home/dawe/.local/bin/uv run python -m trading.desk.runner
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

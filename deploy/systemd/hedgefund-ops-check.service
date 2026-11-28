@@ -1,0 +1,15 @@
+# hedgefund-ops-check.service — the read-only, log-only noticing discipline
+# of design §5, installed this time (the ScalpFX lesson: the ops check that
+# is "deferred to a maintenance window" never gets installed). It never
+# restarts anything; systemd's Restart=always is the one restarter.
+# Output goes to the journal: journalctl -u hedgefund-ops-check.
+[Unit]
+Description=HedgeFund ops check (read-only: services, health, heartbeat, backups, disk, temperature)
+
+[Service]
+Type=oneshot
+User=dawe
+ExecStart=/home/dawe/HedgeFund/scripts/pi-ops-check.sh
+# The check curls localhost, reads stamps, asks systemd and vcgencmd — none
+# of it is network-service dependent, so no network-online ordering.
+TimeoutStartSec=120

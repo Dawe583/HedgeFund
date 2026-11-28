@@ -189,7 +189,14 @@ line plus tests, loosening a deliberate act — correctly.
 ## 5. Process supervision — systemd, copied from what already ran
 
 Two services, two timers. Skeletons for M6 installation at
-`deploy/systemd/`, modeled on ScalpFX's units with the fat trimmed:
+`deploy/systemd/`, modeled on ScalpFX's units with the fat trimmed.
+*(Implementation status, 2026-11-28: installed in the tree at
+`deploy/systemd/` — all six units plus the journald drop-in — with two
+measured corrections: port 5830, the owner's choice the proven cron
+scripts already ran; and the engine entry point `python -m trading.desk.runner`,
+the real desk, whose flock guard lives inside the runner itself rather
+than in a shell wrapper. See §12.) The skeletons below keep their original
+form as the design record:*
 
 ```ini
 # hedgefund-web.service — FastAPI/uvicorn, serves the built frontend.
@@ -292,6 +299,10 @@ production-proven by pre-migration copies — runs on a systemd timer
 every 15 minutes into a rotated local directory, and copies sync off-Pi
 to the owner's Mac whenever it is reachable. Litestream and plain `cp`
 are both rejected, for opposite reasons.**
+*(Implementation status, 2026-11-28: the thin CLI wrapper exists as
+`backend/app/backup.py` — `python -m app.backup TARGET`, atomic via
+`.part`+rename — and the timer-side policy as `scripts/pi-backup.sh` with
+`deploy/systemd/hedgefund-backup.{service,timer}`. See §12.)*
 
 - **Plain `cp` of a live WAL database can copy a torn state** — it takes
   no lock and would copy a crashed file without its journal. Never.
@@ -332,6 +343,15 @@ M6.**
 7. Engine state resumes from the database — positions are a cache of
    fills, peak equity and kill-switch state are rows. M3's
    restart-safety acceptance is what makes this drill short.
+
+*Drill status, 2026-11-28: steps 2, 3 and 6 are automated by
+`scripts/pi-bootstrap.sh` (run on the Pi — it installs uv, writes the env
+file, installs and enables the units, caps journald); step 3 is rsync,
+not `git clone` (§12's transport amendment — the Pi copy is not a git
+repository); Node is checked and reported but not installed, §12 records
+why. The drill itself has not been executed — there is no Pi on the
+network yet; executing it timed remains M6 acceptance.*
+
 
 ---
 
@@ -388,6 +408,15 @@ git-over-SSH to a bare repository on the Pi with a post-receive hook,
 removing GitHub and its expiring tokens from the critical path. Tests
 run on the workstation before anything moves; the Pi never runs the
 suite and never rebuilds what the workstation already built.**
+
+*(Implementation status, 2026-11-28: `scripts/deploy-pi.sh` exists —
+verification gate, rsync transport, ordered restart, health verification,
+rollback instructions. Two amendments to this section, both recorded in
+§12: transport is rsync rather than git-over-SSH+bare-repo+hook, and the
+verification gate is git-state-only because tests are enforced centrally,
+before the push the deploy ships. The section below remains the design
+record; §12 is what runs.)*
+
 
 Flow, in order:
 
@@ -491,6 +520,127 @@ Numbering continues the main document's registry.
 | D20 | Deploy path | local verification gate → push origin + bare repo on Pi → post-receive hook; frontend artifact rsynced, not rebuilt | ssh+pull via GitHub with embedded token; CI service | owner's constraint applied as a gate; tokens leave the critical path; the Pi runs the artifact that was verified | high: the script is the mechanism |
 | D21 | Supervision | systemd units, no watchdog, ops-check timer installed in M6 | watchdog timer; containers | one restarter, not two; ScalpFX's watchdog duplicated systemd; the ops-check lesson is *install it this time* | high |
 | D22 | Restore posture | documented drill, degradation to the Mac, executed and timed once in M6 | redundancy/failover; hope | single point of failure accepted at paper stakes — acceptance expires at the M5 audit, in writing | n/a — a practice, not a component |
+
+---
+
+## 12. Implementation status and amendments — 2026-11-28
+
+**The owner confirmed the Pi 4 as the permanent host.** Not a stopgap
+until something better: when the new hardware joins the network it is
+where the fund lives, and the deployment infrastructure in this section
+is built so that moment is one command. The original Pi died 2026-09-30
+(SD card, §1); the replacement is not on the network yet, so everything
+here is written, verified structurally and smoke-tested on the Mac, and
+untouched by real hardware — the restore drill stays unexecuted, as M6
+acceptance requires it timed, not assumed.
+
+**SD-card mitigation follows §8, exactly.** The design names four
+measures for the deferred-SSD path — high-endurance card, capped
+journald, `noatime`, swap off or zram — and those four are what the
+bootstrap implements or instructs, nothing invented beyond them:
+journald is capped and made persistent by the bootstrap
+(`deploy/systemd/journald-hedgefund.conf`); `noatime` and the swap
+decision are printed as manual remainder because editing fstab and the
+swap subsystem of a system being bootstrapped is a judgment call, not a
+script's business. USB-SSD boot remains the real fix whenever the owner
+buys the part; §7 stays the real insurance either way. No read-only
+root, no log2ram — the design does not ask for them, and measures the
+design does not ask for are exactly the fat §5 trimmed.
+
+**What exists now, file by file:**
+
+- `deploy/systemd/` — `hedgefund-web.service` (uvicorn, port **5830**,
+  `Restart=on-failure`), `hedgefund-engine.service` (`python -m
+  trading.desk.runner`, `Restart=always`), `hedgefund-backup.service` +
+  `.timer` (15 minutes, Persistent), `hedgefund-ops-check.service` +
+  `.timer` (hourly, Persistent — installed from day one, the ScalpFX
+  lesson), `journald-hedgefund.conf`. Two corrections to §5's skeletons,
+  both measurements not preferences: the port is 5830 because the proven
+  cron scripts ran it and the owner chose it; the engine entry is the
+  desk runner because that is the engine that exists, and its flock
+  single-book guard lives inside `trading/desk/runner.py`, so the guard
+  is tested code rather than shell wrapping. `EnvironmentFile=` carries
+  a `-` prefix so a first boot without `.env` starts anyway — the app
+  reads missing keys as None and degrades, which is the honest behavior
+  for a secrets file bootstrap creates empty.
+- `backend/app/backup.py` — the §7 thin CLI wrapper, `python -m
+  app.backup TARGET`, importing `_sqlite_copy` itself rather than
+  re-implementing it; atomic `.part`+rename, same rule as the
+  pre-migration copies. Verified 2026-11-28 against the live Mac
+  database: identical tables, `integrity_check` ok.
+- `scripts/pi-backup.sh` — copy, rotation, off-Pi push. Rotation reads
+  §7 literally: copies land every 15 minutes, the current hour keeps
+  them all (that is the loss window the timer is for), older hours
+  collapse to one copy each for a day, first-of-day hard-links into
+  `daily/` for a month. Hard links because one inode with several names
+  costs one database of SD writes, not 24. The off-Pi push is best-effort
+  by design — a sleeping Mac skips with a log line, never a failed unit;
+  `HEDGEFUND_BACKUP_DEST` lives in `backend/.env` because §6 says one
+  env file, and it is an ssh/rsync target like
+  `dawe@<mac-tailnet-name>:HedgeFund-backups/`.
+- `scripts/pi-ops-check.sh` — read-only, log-only, restarts nothing:
+  service states, `/api/health`, engine heartbeat freshness read through
+  `/api/trading/status` (the same arithmetic the dashboard lamp uses —
+  one computation of truth), backup stamp age, off-Pi stamp age, disk,
+  `vcgencmd` throttling bits (under-voltage-now is the one crit among
+  them — it is how cards die), journald cap presence.
+- `scripts/pi-bootstrap.sh` — the restore drill's Pi-side half as a
+  script: aarch64 + glibc ≥ 2.35 verified first (hard refusal — §1 says
+  a 32-bit install cannot run the kernel at all), uv installed, `uv
+  sync`, `.env` written from the example at `chmod 600`, units installed
+  (rewritten for the actual user when it is not `dawe` — one user, one
+  home; substitution, not templating), journald capped, timers enabled
+  *now*. Node is checked and reported but not installed: the pipeline
+  means the Pi never builds the frontend (§9), and installing a runtime
+  nothing uses is the fat these units exist without. Ends with the
+  manual remainder in writing: tailscale auth (interactive by nature),
+  key expiry off in the admin console, ssh keys toward the Mac for the
+  backup push, the fstab/swap measures above.
+- `scripts/deploy-pi.sh` + `scripts/pi-rsync-filter.txt` — per §9 with
+  the two amendments below.
+
+**Amendment one — transport is rsync, not git-over-SSH to a bare repo.**
+§9's bare-repo-plus-hook machinery collapses into one mechanism: rsync of
+the working tree with a committed filter file. The reason is D20's own
+reasoning applied one step further — the design wanted GitHub and its
+expiring tokens out of the critical path, and rsync-over-SSH already has
+that property while also covering the first bootstrap (a virgin Pi has
+no git repo to push into), removing the hook as a piece of Pi-side
+machinery, and unifying the transport with the dist-rsync step §9 needed
+anyway. What is lost: rollback-as-force-push and the Pi-side git
+provenance. What replaces them: rollback is `git revert` (or ref
+checkout) + push + deploy — one more command, on the workstation where
+git belongs — and provenance is `.deployed-sha` written into the Pi copy
+at every deploy. The filter is the safety-critical piece and is
+committed as `scripts/pi-rsync-filter.txt`, verified 2026-11-28 on the
+real tree: secrets (`.env`, every `.env.*` except the example), all
+`*.db` and their journals, the pre-migration `.bak` copies, `.git`,
+`.worktrees`, venvs, `node_modules` never cross — and rsync's
+excluded-path protection means `--delete` cannot touch the Pi's live
+`data.db` or `.env` no matter how the filter evolves.
+
+**Amendment two — the verification gate is git state, not the test
+suite.** §9 step 1 ran pytest/npm test in the deploy script. The owner's
+standing arrangement is central verification: the suite runs before the
+push, and the deploy ships exactly what the canonical remote records —
+so the gate is: tree clean, and HEAD is exactly `origin/main`. The
+invariant *nothing deploys that failed verification* is kept, moved one
+step earlier in the chain: a red tree cannot reach `origin/main` in the
+first place, and the deploy refuses anything that is not on it. The
+frontend build stays in the script — the artifact must be the build of
+what deploys, and building is the workstation's job, never the Pi's.
+
+**Registry addition:**
+
+| # | Decision | Chosen | Alternative | Why | Reversibility |
+|---|---|---|---|---|---|
+| D23 | Deploy transport | rsync of the working tree + committed filter; verification gate = clean tree + HEAD == origin/main | bare repo + post-receive hook (D20's original) | the hook is Pi-side machinery the same property (no GitHub in the critical path) doesn't need; one transport for code, artifact and first bootstrap; rollback is revert+push+deploy on the workstation where git belongs | high: the bare-repo path is a revert of this section away |
+
+**Still waiting on physical hardware, in order:** flash + first boot;
+bootstrap run; tailscale enrollment + key expiry off; the drill executed
+and timed; the backup timer's first week; the hard-reboot acceptance;
+the off-Pi copy demonstrated. Everything before that list is done.
+
 
 ---
 

@@ -1,0 +1,30 @@
+# hedgefund-web.service — FastAPI/uvicorn, serves the built frontend.
+# Stateless: free to restart; a restart is invisible to the engine.
+#
+# Deployed from docs/design/deployment-and-access.md §5, with the design's
+# measured corrections applied (2026-11-28 amendment): port 5830 — the
+# owner's choice the proven cron scripts already ran, nothing else on the
+# Pi competes for it; uvicorn entry as in scripts/pi-run-app.sh.
+#
+# User/paths: the committed units carry the owner's user (dawe). The
+# bootstrap script rewrites them if the Pi's user differs — one user,
+# one home, one repo path; unit files are not the place for templating
+# cleverness.
+[Unit]
+Description=HedgeFund web (uvicorn, Aurelio+trading API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund/backend
+# '-' prefix: the service starts even before .env exists (first boot,
+# bootstrap writes it next). The app reads missing keys as None and the
+# panels degrade — the design's file, loaded through systemd per §6.
+EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
+ExecStart=/home/dawe/.local/bin/uv run uvicorn app.main:app --host 0.0.0.0 --port 5830 --no-access-log
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

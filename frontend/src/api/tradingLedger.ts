@@ -55,13 +55,13 @@ export interface LedgerSummaryResponse {
   note?: string;
 }
 
-export function getLedgerVerdicts(family?: string, limit = 100): Promise<LedgerVerdictsResponse> {
+export async function getLedgerVerdicts(family?: string, limit = 100): Promise<LedgerVerdictsResponse> {
   const q = new URLSearchParams();
   if (family) q.set("family", family);
   q.set("limit", String(limit));
-  return api(`/api/ledger/verdicts?${q.toString()}`);
+  return (await api.get<LedgerVerdictsResponse>(`/api/ledger/verdicts?${q.toString()}`)).data;
 }
 
-export function getLedgerSummary(): Promise<LedgerSummaryResponse> {
-  return api("/api/ledger/summary");
+export async function getLedgerSummary(): Promise<LedgerSummaryResponse> {
+  return (await api.get<LedgerSummaryResponse>("/api/ledger/summary")).data;
 }

@@ -468,6 +468,9 @@ def load_exec_frame(
         return None, None
     engine = make_engine(research_db)
     try:
+        with engine.connect() as conn:
+            if not inspect(conn).has_table("candles"):
+                return None, None
         sf = make_session_factory(engine)
         with sf() as session:
             tape = load_candles_df(session, symbol.upper(), EXEC_TIMEFRAME, venue=venue)

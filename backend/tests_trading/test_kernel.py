@@ -20,7 +20,8 @@ import pytest
 from trading.backtest.engine import BTConfig, Signal
 from trading.bots import ScalpTrend
 from trading.features import build_features
-from trading.kernel import run_kernel_backtest
+from trading.funding import attach_funding
+from trading.kernel import TIMEFRAME_NS, run_kernel_backtest
 
 
 def _ohlcv(n=700, drift=2.0, seed=11, freq="4h"):
@@ -163,3 +164,147 @@ def test_honest_strategy_trades_through_the_kernel():
     assert len(res.trades) > 0
     assert "trades_n" in res.metrics
     assert len(res.equity) == len(df)
+
+_DAY = pd.Timedelta(days=1)
+_HOUR = pd.Timedelta(hours=1)
+
+
+def _flat_daily(days=27):
+    """Flat, feature-complete daily frame — the shape test_funding certifies:
+    atr_pct present so the harness can size, zero drift so only the stop
+    decides the trade. The perp/binance attrs are load-bearing: without
+    them funding_coverage_issue abstains and the tests would measure the
+    ambiguity channel against a vacuously-clean coverage check."""
+    index = pd.date_range("2025-01-01", periods=days, freq="1D", tz="UTC").as_unit("us")
+    df = pd.DataFrame({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+                       "volume": 1000.0, "atr_pct": 0.01}, index=index)
+    df.attrs.update(instrument_type="perp", venue="binance-usdm")
+    return df
+
+
+def _hourly_exec(daily, dip_day, dip_hour):
+    """The fine execution tape consistent with `_flat_daily`: hourly bars
+    spanning the exact daily window, every hour quiet except one engineered
+    dip to 85 inside `dip_day` at `dip_hour` — deep enough to cross the
+    protective stop a daily bar hides inside its range."""
+    start = daily.index[0]
+    hours = len(daily) * 24
+    index = pd.date_range(start, periods=hours, freq="1h", tz="UTC").as_unit("us")
+    df = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0,
+                       "volume": 40.0}, index=index)
+    dip_open = start + dip_day * _DAY + dip_hour * _HOUR
+    df.loc[dip_open, "low"] = 85.0
+    return df
+
+
+class EnterOnce:
+    def signal(self, i, df):
+        return Signal(side="long", confidence=0.9) if i == 20 else None
+
+
+def _funded_daily(daily):
+    """8h-cadence settlements covering the whole window, attached to the
+    daily frame — the exact-instants tape fine execution is built to order."""
+    times = pd.date_range(daily.index[0] + 8 * _HOUR, daily.index[-1] + _DAY, freq="8h")
+    tape = pd.DataFrame(
+        [(t, 0.001, 100.0) for t in times],
+        columns=["funding_time", "rate", "mark_price"],
+    ).set_index("funding_time")
+    return attach_funding(daily, tape, TIMEFRAME_NS["1d"])
+
+
+def test_fine_execution_resolves_intrabar_exit_ordering():
+    """The audit's blocker, end to end: a stop and settlements share the same
+    DAY. On daily bars the exit's intrabar instant is unknowable, so the
+    protective-exit ambiguity check must flag the run. On the hourly stream
+    the same exit happens in a settlement-free hour and is exactly ordered —
+    while the signal cadence, entry timing and trade granularity keep the
+    coarse contract byte for byte."""
+    daily = _flat_daily()
+    # the dip must exist in BOTH tapes — the coarse bar's range is what
+    # triggers the stop in the single-stream run, and the hourly tape is
+    # its consistent refinement; the fine stream is an execution lens,
+    # never a different market
+    daily.loc[daily.index[23], "low"] = 85.0
+    daily = _funded_daily(daily)
+    cfg = BTConfig(fee_pct=0.0)
+    coarse = run_kernel_backtest(daily, EnterOnce(), cfg, "1d")
+    trade, = coarse.trades
+    assert trade["reason"] == "stop"
+    assert coarse.metrics["funding_ambiguous_exits"] == 1
+
+    # the dip lives in hour 11 of day 23 — inside the daily bar whose range
+    # claims it, but in an hour with no settlement anywhere near
+    hourly = _hourly_exec(daily, dip_day=23, dip_hour=11)
+    fine = run_kernel_backtest(daily, EnterOnce(), cfg, "1d", exec_df=hourly, exec_timeframe="1h")
+    ftrade, = fine.trades
+    assert ftrade["reason"] == "stop"
+    assert fine.metrics["funding_ambiguous_exits"] == 0
+    assert fine.metrics["funding_issue"] is None
+
+    # signal timing preserved: same signal bar, same coarse entry bar, same
+    # coarse exit bar — the fine stream changes resolution, never cadence
+    assert ftrade["signal_bar"] == trade["signal_bar"] == 20
+    assert ftrade["entry_bar"] == trade["entry_bar"]
+    assert ftrade["exit_bar"] == trade["exit_bar"]
+    # the fill-timing evidence proves the resolution change: the coarse exit
+    # is stamped at the day's close, the fine exit inside the day — the hour
+    # whose close follows the dip hour — strictly earlier, same coarse bar.
+    # Instants compared as timestamps: fill fields are kernel nanoseconds and
+    # pandas unit resolution is not the test's business.
+    fill_coarse = pd.Timestamp(trade["exit_fill_ts_event"], unit="ns", tz="UTC")
+    fill_fine = pd.Timestamp(ftrade["exit_fill_ts_event"], unit="ns", tz="UTC")
+    assert fill_fine < fill_coarse
+    assert fill_coarse == daily.index[23] + _DAY
+    assert fill_fine == daily.index[23] + 12 * _HOUR
+    # the equity curve keeps the coarse shape every consumer reads
+    assert len(fine.equity) == len(daily)
+    stream = fine.metrics["execution_stream"]
+    assert stream["timeframe"] == "1h" and stream["gaps"] == 0
+    assert stream["late_signal_reveals"] == 0 and stream["unmappable_fill_bars"] == 0
+
+
+def test_fine_execution_keeps_the_ambiguity_check_fail_closed():
+    """The check is preserved, not relaxed: dip in hour 15 of day 23 and the
+    exit stamps at 16:00 — exactly when a settlement prints. Within the
+    exit's fine hour the settlement's order against the fill is unknowable,
+    so the run must still read untestable, now with full coverage."""
+    daily = _flat_daily()
+    daily.loc[daily.index[23], "low"] = 85.0
+    daily = _funded_daily(daily)
+    cfg = BTConfig(fee_pct=0.0)
+    hourly = _hourly_exec(daily, dip_day=23, dip_hour=15)
+    fine = run_kernel_backtest(daily, EnterOnce(), cfg, "1d", exec_df=hourly, exec_timeframe="1h")
+    trade, = fine.trades
+    assert trade["reason"] == "stop"
+    assert fine.metrics["funding_ambiguous_exits"] == 1
+    assert fine.metrics["funding_issue"] is not None
+
+
+def test_fine_execution_rejects_incoherent_frame_pairs():
+    daily = _flat_daily()
+    hourly = _hourly_exec(daily, dip_day=23, dip_hour=11)
+    cfg = BTConfig(fee_pct=0.0)
+    # exec not strictly finer than the signal stream
+    with pytest.raises(ValueError, match="strictly finer"):
+        run_kernel_backtest(daily, EnterOnce(), cfg, "1d", exec_df=hourly, exec_timeframe="1d")
+    # exec grid shifted off the signal grid — coarse closes are never fine
+    # closes. The tape is padded one row EARLIER so the coverage checks pass
+    # and the alignment check is what actually fires: a bare +30 minute shift
+    # would fail the starts-after check first and test nothing about grids.
+    shifted = hourly.copy()
+    shifted.index = shifted.index + pd.Timedelta(minutes=30)
+    pad = hourly.iloc[[0]].copy()
+    pad.index = pd.DatetimeIndex([shifted.index[0] - _HOUR])
+    shifted = pd.concat([pad, shifted])
+    with pytest.raises(ValueError, match="aligned"):
+        run_kernel_backtest(daily, EnterOnce(), cfg, "1d", exec_df=shifted, exec_timeframe="1h")
+    # exec tape ending early leaves positions unable to exit the window
+    with pytest.raises(ValueError, match="ends before"):
+        run_kernel_backtest(daily, EnterOnce(), cfg, "1d", exec_df=hourly.iloc[:-48], exec_timeframe="1h")
+    # exec tape starting late cannot span the first coarse bar
+    with pytest.raises(ValueError, match="starts after"):
+        run_kernel_backtest(daily, EnterOnce(), cfg, "1d", exec_df=hourly.iloc[48:], exec_timeframe="1h")
+    # the pair is a pair — half of it is a programming error, not a default
+    with pytest.raises(ValueError, match="pair"):
+        run_kernel_backtest(daily, EnterOnce(), cfg, "1d", exec_timeframe="1h")

@@ -34,6 +34,27 @@ Anti-lookahead is structural, exactly as in `trading/harness.py`: the frame
 the strategy receives is truncated at the bar it is asked about, so indexing
 past it raises inside the strategy's own guard. The kernel additionally
 guarantees only closed bars reach on_bar at all.
+
+Fine execution stream (2026-11-28, quantitative-audit item 1): the audit
+requires daily strategy signals to run on a finer execution/event stream
+because a stop and a settlement can occur in the same daily bar, and an
+OHLC timestamp cannot establish their order. `run_kernel_backtest`
+therefore accepts an optional `exec_df`/`exec_timeframe` pair: the kernel
+then streams ONLY the fine bars, protective stops and take-profits fill
+at fine resolution intrabar, funding settles at fine-close cadence, and
+the protective-exit ambiguity window shrinks to the fine interval. What
+does not change: signals are still evaluated on the coarse frame, one bar
+behind, at coarse completions only (FineExecutionFrame reveals a coarse
+row the first time a fine close proves its bar complete — causality is
+structural, never a promise); entries and signal/timeout exits still fill
+at coarse-completion closes, which the grid alignment requirement makes
+fine closes too; the reported equity curve stays coarse-indexed so every
+downstream consumer (gate statistics, walk-forward, entries-null) reads
+the same shape it always did; and every protective ambiguity check is
+preserved byte-for-byte — a settlement sharing the exit's fine hour still
+flags the run untestable. Passing no exec pair reproduces the historical
+single-stream behavior exactly: same frames, same fill instants, same
+economics.
 """
 
 from __future__ import annotations
@@ -282,6 +303,117 @@ class StaticFrame:
     def frame(self) -> pd.DataFrame:
         return self._full.iloc[: self._n]
 
+class FineExecutionFrame:
+    """Dual-stream frame source: coarse SIGNAL rows revealed by the fine
+    EXECUTION tape — the fine stream is the only one the kernel streams,
+    so a coarse row can never be visible before a fine close has proven
+    its bar complete.
+
+    Reveal rule: coarse row n closes at coarse_open[n] + signal_interval;
+    it becomes visible at the first fine close at or after that instant.
+    With exact grid alignment (validated below) and a gapless fine tape
+    the revealing close IS the coarse close — entries fill at exactly the
+    instant the single-stream harness would have filled them. Fine gaps
+    defer the reveal to the next existing close: later than truth, never
+    earlier, and each deferred row is counted in `late_reveals` because a
+    late signal is a degraded validation the audit must see. Rows the fine
+    stream jumps past in one bar reveal together; the evaluation then
+    reads the latest one, exactly the freeze a single-stream gap produces.
+
+    The fine side is a plain StaticFrame — same exact-open-match reveal,
+    same freeze-after-gap as the single-stream backtest — and it exists
+    for the cost curve only: `_bar_slip_bps` needs the fine bar's own
+    range, and reading it off the coarse frame would price fine fills
+    with coarse stress. Signals never see it; `frame()` returns the
+    coarse frame in both modes, one definition.
+
+    Validation is input-misuse strictness, not data certification: the
+    caller owns slicing, and a frame pair that cannot express the model
+    (exec not strictly finer, grids misaligned, exec tape not covering
+    the signal window) is a programming error — it raises here rather
+    than degrade a validation silently. Coverage violations are ValueError
+    for the same reason the shape errors are: unlike a missing funding
+    tape (a property of the world, certified fail-closed), an exec tape
+    that stops short is a wiring mistake the caller can always fix.
+    """
+
+    def __init__(self, signal_df: pd.DataFrame, exec_df: pd.DataFrame,
+                 signal_timeframe: str, exec_timeframe: str):
+        import numpy as np
+
+        if exec_timeframe not in TIMEFRAME_NS:
+            raise ValueError(f"unknown exec timeframe {exec_timeframe!r}")
+        self._signal_interval = TIMEFRAME_NS[signal_timeframe]
+        self._exec_interval = TIMEFRAME_NS[exec_timeframe]
+        if self._exec_interval >= self._signal_interval:
+            raise ValueError(
+                "exec timeframe must be strictly finer than the signal "
+                f"timeframe — {exec_timeframe} is not finer than {signal_timeframe}"
+            )
+        if signal_df.empty or exec_df.empty:
+            raise ValueError("exec and signal frames must both be non-empty")
+        missing = [c for c in ("open", "high", "low", "close") if c not in exec_df.columns]
+        if missing:
+            raise ValueError(f"exec frame lacks OHLC columns: {missing}")
+        for key in ("venue", "instrument_type"):
+            sig_val, exec_val = signal_df.attrs.get(key), exec_df.attrs.get(key)
+            if sig_val is not None and exec_val is not None and sig_val != exec_val:
+                raise ValueError(
+                    f"exec frame {key} {exec_val!r} does not match the signal "
+                    f"frame's {sig_val!r} — execution prices must be the same tape"
+                )
+        sig_opens = signal_df.index.asi8 * _UNIT_TO_NS[signal_df.index.unit]
+        exec_opens = exec_df.index.asi8 * _UNIT_TO_NS[exec_df.index.unit]
+        if (np.diff(sig_opens) <= 0).any() or (np.diff(exec_opens) <= 0).any():
+            raise ValueError("signal and exec frames need strictly increasing indexes")
+        if int(exec_opens[0]) > int(sig_opens[0]):
+            raise ValueError(
+                "exec tape starts after the signal window's first open — "
+                "the model fills entries at coarse closes, so the exec tape "
+                "must span every coarse bar in the window; slice the pair "
+                "from the same origin"
+            )
+        if int(exec_opens[-1]) + self._exec_interval < int(sig_opens[-1]) + self._signal_interval:
+            raise ValueError(
+                "exec tape ends before the signal window's last close — "
+                "positions could never exit there and the final coarse bar "
+                "would never reveal; slice the pair coherently"
+            )
+        # grid alignment: every signal open must sit exactly on the exec
+        # grid anchored at the first exec open — the property that makes a
+        # coarse close coincide with a fine close, so coarse-completion
+        # fills keep the single-stream instants instead of drifting late
+        if ((sig_opens - int(exec_opens[0])) % self._exec_interval != 0).any():
+            raise ValueError(
+                "signal bar opens are not aligned to the exec grid — coarse "
+                "closes would never be fine closes and every entry would "
+                "fill late by construction"
+            )
+        self.exec_gaps = int((np.diff(exec_opens) != self._exec_interval).sum())
+        self._full = signal_df
+        self._closes = [int(o) + self._signal_interval for o in sig_opens]
+        self._n = 0
+        self.late_reveals = 0
+        self.signal_bar_revealed = False
+        self._exec_source = StaticFrame(exec_df)
+
+    def on_bar_close(self, bar) -> None:
+        close_ns = max(int(bar.ts_event), int(bar.ts_init))
+        self._exec_source.on_bar_close(bar)
+        revealed = False
+        while self._n < len(self._closes) and self._closes[self._n] <= close_ns:
+            if self._closes[self._n] < close_ns:
+                self.late_reveals += 1
+            self._n += 1
+            revealed = True
+        self.signal_bar_revealed = revealed
+
+    def frame(self) -> pd.DataFrame:
+        return self._full.iloc[: self._n]
+
+    def cost_frame(self) -> pd.DataFrame:
+        return self._exec_source.frame()
+
 def _make_strategy_class():
     """The nautilus Strategy subclass — built once per process because the
     kernel imports cost 1-2 s, never per bar."""
@@ -419,6 +551,20 @@ def _make_strategy_class():
             if k < 1:
                 return  # nothing precedes the first bar; no signal can exist
 
+            # dual-stream cadence (fine execution, 2026-11-28): most fine
+            # bars reveal no coarse row, and the signal clock — rails
+            # marking, exits, entries, the emission tape — ticks at coarse
+            # completions only. The flag lives on the frame source; the
+            # single-stream sources (StaticFrame, the desk's
+            # IncrementalFrame) lack it and default True, which reproduces
+            # the historical every-bar cadence exactly. What never gates on
+            # the clock: the funding advance above and the kill-flatten
+            # guard — protection the market is owed does not wait for a
+            # coarse bar to complete.
+            if not getattr(self._frame_source, "signal_bar_revealed", True):
+                self._kill_flatten_guard()
+                return
+
             # mark-to-market rails (F-4, 2026-11-27): the open position is
             # valued at THIS bar's close and the rails evaluate the marked
             # equity before any exit/entry decision below. Unrealized uses
@@ -439,15 +585,7 @@ def _make_strategy_class():
             for event in self._rails.mark(self._last_bar_close_s, self._state.realized_net, unrealized, pos_open):
                 self._emit_rail_event(event["rail"], event["decision"], event["inputs"], event["ts"])
                 self.log.warning(f"rail {event['decision']}: {event['rail']} {event['inputs']}")
-            if (
-                self._rails.flatten_on_kill
-                and self._rails.kill_tripped
-                and self._open_pos is not None
-                and not self._open_pos.get("pending")
-                and self._open_pos.get("exit_order_id") is None
-            ):
-                self.log.error("kill-switch flatten — force-closing at bar close")
-                self._close_market("kill_flatten")
+            self._kill_flatten_guard()
 
             sig_bar = k - 1
             sig = self._strategy.signal(sig_bar, df.iloc[: sig_bar + 1])
@@ -510,6 +648,22 @@ def _make_strategy_class():
                     self._state.on_signal(record)
                 except Exception:
                     self.log.exception("signal hook failed — the emission stays in kernel memory only")
+        def _kill_flatten_guard(self) -> None:
+            """The flatten the kill-switch owes the market. Runs whenever the
+            kill is tripped — not only on the tripping bar — because a close
+            that failed to fill owes the next bar the same flatten, and in a
+            dual-stream run the next bar is a FINE bar: protection does not
+            wait for a coarse completion. Fill semantics are timeout's — a
+            market order at the current bar close."""
+            if (
+                self._rails.flatten_on_kill
+                and self._rails.kill_tripped
+                and self._open_pos is not None
+                and not self._open_pos.get("pending")
+                and self._open_pos.get("exit_order_id") is None
+            ):
+                self.log.error("kill-switch flatten — force-closing at bar close")
+                self._close_market("kill_flatten")
         def rearm(
             self,
             *,
@@ -1054,7 +1208,16 @@ def _make_strategy_class():
             from trading.costs import bar_slippage_bps
             flat = self._cfg.slippage_bps / 10_000
             try:
-                df = self._frame_source.frame()
+                # the stress frame is the EXECUTION stream: in a dual-stream
+                # run a fine fill is priced by the fine bar's range, never
+                # the coarse bar the signal read — pricing a fine print with
+                # coarse stress would invent a cost the tape does not
+                # support. The bar interval below is the streamed (exec)
+                # interval in both modes because the kernel only ever
+                # streams one bar type, so the config's spec is correct in
+                # both. Single-stream sources expose no cost_frame and the
+                # signal frame serves — same object, same rows, unchanged.
+                df = getattr(self._frame_source, "cost_frame", self._frame_source.frame)()
                 if df is None or not len(df):
                     return flat
                 spec_to_tf = {v: k for k, v in TIMEFRAME_BAR_SPEC.items()}
@@ -1161,6 +1324,8 @@ def run_kernel_backtest(
     exposure_book=None,
     manual_halt_check=None,
     halt_sentinel_path: str | None = None,
+    exec_df: pd.DataFrame | None = None,
+    exec_timeframe: str | None = None,
 ) -> BTResult:
     """Backtest on the nautilus kernel with the ported engine's economics
     reconstructed from its fills. Same contract as `run_backtest` — df is the
@@ -1181,6 +1346,18 @@ def run_kernel_backtest(
     exposure_book: optional pre-existing ExposureBook — the multi-strategy
     seam. The desk shares one book across strategies; a test can seed one
     to exercise the gross cap as a desk-wide rail.
+
+    exec_df / exec_timeframe: the fine execution stream (2026-11-28,
+    quantitative-audit item 1). Raw OHLCV bars strictly finer than the
+    signal timeframe — they need no feature columns; the strategy never
+    sees them. The kernel streams only these bars: protective orders fill
+    at fine resolution, funding settles at fine-close cadence, and the
+    ambiguity window of a protective exit shrinks to the fine interval.
+    Signals, rails marking, entries, signal/timeout exits and the reported
+    equity curve keep the coarse cadence and shape. The pair must cover
+    the signal window on an aligned grid or FineExecutionFrame raises —
+    pass both or neither.
+
     """
     cfg = cfg or BTConfig()
     from nautilus_trader.backtest.config import BacktestEngineConfig
@@ -1197,9 +1374,22 @@ def run_kernel_backtest(
         manual_halt_check=manual_halt_check,
         halt_sentinel_path=halt_sentinel_path,
     )
-    state.bar_interval_ns = TIMEFRAME_NS[timeframe]
+    if (exec_df is None) != (exec_timeframe is None):
+        raise ValueError("exec_df and exec_timeframe are a pair — pass both or neither")
+    dual = exec_df is not None
+    if dual:
+        frame_source = FineExecutionFrame(df, exec_df, timeframe, exec_timeframe)
+        stream_tf = exec_timeframe
+    else:
+        frame_source = StaticFrame(df)
+        stream_tf = timeframe
+    # the ambiguity window of a protective exit is the EXECUTION interval —
+    # the unknowable intrabar span of the bar whose close stamps the fill.
+    # The coverage certification still measures the SIGNAL frame's cadence:
+    # it is the evaluation window whose funding exposure is being certified.
+    state.bar_interval_ns = TIMEFRAME_NS[stream_tf]
     state.funding_schedule = funding_schedule(df)
-    coverage_issue = funding_coverage_issue(df, state.funding_schedule, state.bar_interval_ns)
+    coverage_issue = funding_coverage_issue(df, state.funding_schedule, TIMEFRAME_NS[timeframe])
 
     config = BacktestEngineConfig(
         trader_id=TraderId("KERNEL-BT-001"),
@@ -1214,7 +1404,7 @@ def run_kernel_backtest(
         bar_execution=True,
     )
     engine.add_instrument(instrument)
-    engine.add_data(build_bars(df, instrument, timeframe))
+    engine.add_data(build_bars(exec_df if dual else df, instrument, stream_tf))
 
     class HarnessConfig(StrategyConfig, frozen=True):
         instrument_id: str
@@ -1227,9 +1417,9 @@ def run_kernel_backtest(
     strat = _strategy_class()(
         HarnessConfig(
             instrument_id=str(instrument.id),
-            bar_spec=TIMEFRAME_BAR_SPEC[timeframe],
+            bar_spec=TIMEFRAME_BAR_SPEC[stream_tf],
             harness_state=state,
-            frame_source=StaticFrame(df),
+            frame_source=frame_source,
             pure_strategy=harness_wrap(strategy),
             bt_config=cfg,
         )
@@ -1237,7 +1427,7 @@ def run_kernel_backtest(
     engine.add_strategy(strat)
     engine.run()
 
-    trades, equity = _reconstruct(df, state, cfg, timeframe)
+    trades, equity, recon = _reconstruct(df, state, cfg, timeframe)
     metrics = _metrics(trades, equity, BarsPerYear.get(timeframe, 8_760))
     metrics["funding_pnl"] = sum(cash for _, cash in state.funding_cash)
     metrics["funding_events"] = len(state.funding_schedule)
@@ -1246,6 +1436,20 @@ def run_kernel_backtest(
     if state.funding_ambiguous_exits:
         issues.append(f"{state.funding_ambiguous_exits} protective exits share a bar with a settlement")
     metrics["funding_issue"] = "; ".join(issues) or None
+    if dual:
+        # the fine stream's own integrity, visible on every validation row:
+        # gaps defer coarse reveals (counted, causal, never early) and thin
+        # the exec tape; post-window unmappable exits are the trailing-
+        # extension overflow the coarse-indexed curve cannot book — a row
+        # with either is degraded evidence, honestly labeled, not silent
+        metrics["execution_stream"] = {
+            "timeframe": exec_timeframe,
+            "bars": len(exec_df),
+            "gaps": frame_source.exec_gaps,
+            "late_signal_reveals": frame_source.late_reveals,
+            "unmappable_fill_bars": recon["unmappable_entries"] + recon["post_window_exits"],
+            "post_window_exits": recon["post_window_exits"],
+        }
     # the veto tape rides inside metrics — sizing provenance (design D10)
     # belongs to every validation row, and a BTResult is the audit object
     metrics["vetoes"] = [dict(v) for v in state.vetoes]
@@ -1265,23 +1469,39 @@ def _reconstruct(df: pd.DataFrame, state: HarnessRunState, cfg: BTConfig, timefr
     remains is the trade records, the realized-only equity curve with a step
     at each exit bar, and the audit extras — signal/entry/exit bar indices,
     which are the fill-timing evidence the acceptance test reads.
+
+    Bar indices are coarse positions by close-containment, not open-stamp
+    subtraction: a fill stamped ts belongs to the coarse bar whose close is
+    the first at or after ts. Single-stream fills are always exact closes,
+    so containment degenerates to the historical open-stamp arithmetic
+    unchanged; fine-stream fills inside the coarse window land in the coarse
+    bar they happened in, which keeps signal_bar / entry_bar / exit_bar /
+    bars_held in ONE unit — the coarse bar — so the acceptance arithmetic
+    and every downstream consumer (the entries-null control reads entry_bar
+    and bars_held against the signal frame) keep their meaning. Exact fill
+    instants ride alongside in the raw nanosecond fields for the audit.
+
+    A fill stamped past the last coarse close (a trailing fine extension
+    letting a late position die honestly instead of open) maps to no bar:
+    the trade is recorded, its cash is NOT booked into the window curve —
+    the curve is the evaluation window, and inventing a step inside it for
+    money realized outside it would corrupt the shape the statistics read.
+    The count lands in the metrics, where degraded evidence belongs.
     """
     interval_ns = TIMEFRAME_NS[timeframe]
     idx_ns = list(df.index.asi8 * _UNIT_TO_NS[df.index.unit])
+    closes = [stamp + interval_ns for stamp in idx_ns]
 
     def bar_index_of(ts_event_ns: int) -> int:
-        # fills are stamped at the close of the bar that filled them; the
-        # bar's index position is keyed by its open stamp
-        open_ns = ts_event_ns - interval_ns
-        try:
-            return idx_ns.index(open_ns)
-        except ValueError:
-            return -1
+        i = bisect_left(closes, ts_event_ns)
+        return i if i < len(closes) else -1
+
+    unmappable_entries = 0
+    post_window_exits = 0
 
     trades: list[dict] = []
     steps: dict[int, float] = {}
     if state.funding_cash:
-        closes = [stamp + interval_ns for stamp in idx_ns]
         for timestamp, cash in state.funding_cash:
             i = bisect_left(closes, timestamp)
             steps[i] = steps.get(i, 0.0) + cash
@@ -1290,6 +1510,8 @@ def _reconstruct(df: pd.DataFrame, state: HarnessRunState, cfg: BTConfig, timefr
             continue  # never exited within the data — no trade exists
         entry_i = bar_index_of(pos["entry_fill"]["ts_event"])
         exit_i = bar_index_of(pos["exit_fill"]["ts_event"])
+        unmappable_entries += int(entry_i < 0)
+        post_window_exits += int(exit_i < 0)
         entry_ts = df.index[entry_i] if entry_i >= 0 else df.index[0]
         exit_ts = df.index[exit_i] if exit_i >= 0 else df.index[-1]
         trades.append(
@@ -1313,6 +1535,13 @@ def _reconstruct(df: pd.DataFrame, state: HarnessRunState, cfg: BTConfig, timefr
                 "exit_bar": exit_i,
                 "entry_fill_raw": pos["entry_fill"]["price"],
                 "exit_fill_raw": pos["exit_fill"]["price"],
+                # exact kernel fill instants in nanoseconds — the coarse
+                # indices above are positional evidence for the acceptance
+                # arithmetic, these are the times themselves: in a
+                # fine-execution run they are what proves an exit happened
+                # inside the day, not at its close
+                "entry_fill_ts_event": pos["entry_fill"]["ts_event"],
+                "exit_fill_ts_event": pos["exit_fill"]["ts_event"],
             }
         )
         if exit_i >= 0:
@@ -1323,4 +1552,5 @@ def _reconstruct(df: pd.DataFrame, state: HarnessRunState, cfg: BTConfig, timefr
     for i in range(len(df)):
         eq += steps.get(i, 0.0)
         curve.append(eq)
-    return trades, pd.Series(curve, index=df.index, name="equity")
+    recon = {"unmappable_entries": unmappable_entries, "post_window_exits": post_window_exits}
+    return trades, pd.Series(curve, index=df.index, name="equity"), recon

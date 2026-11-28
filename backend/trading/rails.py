@@ -29,12 +29,18 @@ kill-switch; consistency wins).
    `kill_tripped/<bot>` at the instant the trip fires, re-arms it at
    boot (desk/node.py) and consults it at entry cadence so the
    operator's risk.reset_kill_state releases the RUNNING rail without a
-   restart. The release RE-BASELINES the peak to the equity at that
-   moment: the reset is the operator accepting the loss and granting a
-   fresh risk budget from here — a reset that could not reset (the
-   legacy paper shape, where the peak survives and a still-underwater
-   book re-trips within a tick) would be a lie. The trip metadata is
-   never erased: the latch clears, the evidence stays. flatten_on_kill
+   restart. And the latch is only half the restart story: equity itself
+   must survive too, so the desk boot reconstructs realized_net from the
+   trade ledger (bit-identical in row order) and restores the rail peak
+   from the persisted high-water seam `rail_peak/<bot>` floored at the
+   ledger's realized maximum — a restart that forgot either number would
+   quietly re-arm the drawdown rail against the wrong equity. The release
+   RE-BASELINES the peak to the equity at that moment: the reset is the
+   operator accepting the loss and granting a fresh risk budget from here
+   — a reset that could not reset (the legacy paper shape, where the peak
+   survives and a still-underwater book re-trips within a tick) would be
+   a lie. The trip metadata is never erased: the latch clears, the
+   evidence stays. flatten_on_kill
    is REAL: when the switch trips with a position open, the harness
    force-closes it at the current bar close (same fill semantics as
    timeout exits) and the trip event records flattened: true with the

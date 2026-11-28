@@ -273,6 +273,15 @@ class HarnessRunState:
         # the sizing chain. The desk persists a `signals` row; backtests pass
         # nothing — the reconstruction does not need per-bar emission tapes.
         self.on_signal = None
+        # rail high-water seam (2026-11-28, desk equity reconstruction): the
+        # RailBook's peak moves INSIDE mark()/settle() arithmetic with no
+        # event of its own, but the peak is rail truth a restart must
+        # reconstruct — without it the rebooted book measures drawdown from
+        # a peak the process invented, and the restart is again a quiet risk
+        # reset. fn(peak) fires synchronously exactly when the peak CHANGES
+        # (including downward re-baselines at an operator reset); the desk
+        # persists it, backtests pass nothing.
+        self.on_rail_highwater = None
         # the run's RailBook, built by the strategy class at init — attached
         # here so the desk can snapshot rail state per bot
         self.rails = None
@@ -595,6 +604,7 @@ def _make_strategy_class():
                 self._emit_rail_event(event["rail"], event["decision"], event["inputs"], event["ts"])
                 self.log.warning(f"rail {event['decision']}: {event['rail']} {event['inputs']}")
             self._kill_flatten_guard()
+            self._report_rail_highwater()
 
             sig_bar = k - 1
             sig = self._strategy.signal(sig_bar, df.iloc[: sig_bar + 1])
@@ -757,6 +767,29 @@ def _make_strategy_class():
                 except Exception:
                     self.log.exception("rail event hook failed — event kept in run state")
 
+        def _report_rail_highwater(self) -> None:
+            """The rail peak is rail truth a restart must reconstruct
+            (HarnessRunState.on_rail_highwater documents why), and it moves
+            silently inside the RailBook arithmetic — this is the one place
+            the movement becomes visible. Fires on CHANGE only, so a flat
+            market costs nothing, a rising one pays one cheap hook call per
+            new high-water, and an operator reset's downward re-baseline
+            reports exactly like a rise (the persisted peak must follow the
+            reset or the next boot would silently un-reset the budget).
+            Hook failure discipline like every seam here: the kernel's truth
+            is in memory and correct; the log is the evidence."""
+            hook = self._state.on_rail_highwater
+            if hook is None:
+                return
+            peak = self._rails.peak_equity
+            if peak == getattr(self, "_hw_reported", None):
+                return
+            self._hw_reported = peak
+            try:
+                hook(peak)
+            except Exception:
+                self.log.exception("rail high-water hook failed — restart reconstruction loses this peak move")
+
         def _veto_entry(self, veto: dict) -> None:
             """One tape for every refused entry: sizing vetoes (slice 3) and
             rail vetoes share the veto stream, so 'why didn't it trade' has
@@ -817,6 +850,7 @@ def _make_strategy_class():
                     inputs = self._rails.release_trip()
                     self.log.error(f"kill-switch latch cleared by operator reset — rail released, peak re-baselined to {inputs['peak_equity']}")
                     self._emit_rail_event("kill_switch_drawdown", "cleared", inputs, self._last_bar_close_s)
+                    self._report_rail_highwater()
             verdict = self._rails.entry_verdict(self._last_bar_close_s)
             if verdict is not None:
                 return {**base, **verdict}
@@ -1299,6 +1333,7 @@ def _make_strategy_class():
             for event in self._rails.settle(pos["pnl"], settle_ts, self._state.realized_net, cash_delta=pnl):
                 self._emit_rail_event(event["rail"], event["decision"], event["inputs"], event["ts"])
                 self.log.warning(f"rail {event['decision']}: {event['rail']} {event['inputs']}")
+            self._report_rail_highwater()
 
         def on_order_accepted(self, event):
             # quiescence evidence for replay pacing: an accepted order is

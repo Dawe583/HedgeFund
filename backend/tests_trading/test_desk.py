@@ -472,3 +472,76 @@ def test_kill_switch_trip_survives_restart_and_reset_recovers(tmp_path):
         f"no entry after the reset — a reset that cannot reset is a lie: fills={p2['fills']}"
     )
     assert p2["reset_done"] is True
+
+
+def test_restart_reconstructs_equity_matching_never_restarted(tmp_path):
+    """The equity-reconstruction regression (2026-11-28): the ledger is the
+    record, so a restarted desk must resume sizing and rail arithmetic from
+    the reconstructed equity — bit-identical to the never-restarted run,
+    not from the starting bankroll.
+
+    ref  — one process, the full tape.
+    p1   — fresh process, fresh DB, tape segment one: the losses it banks
+           are what the restart must remember.
+    p2   — new process, same DB, segment two: reconstruction at boot, then
+           the remainder of the identical tape.
+
+    Positions are compared only for entries AFTER the boundary: boundary-
+    spanning positions cross the re-arm seam, whose restart-repair class is
+    documented divergence (a market re-entry the continuous run never
+    makes) — the restart tests own that contract. The boundary count is
+    positional (n of p1's closes), identical across processes on the fixed
+    tape, never a timestamp comparison."""
+    ref = _run_desk_subprocess("eq_ref", tmp_path / "ref.db")
+    assert ref["emitted"] == 360, "the reference never fed completely"
+
+    p1 = _run_desk_subprocess("eq_p1", tmp_path / "desk.db")
+    assert p1["emitted"] == 216, "segment one never fed completely"
+    assert p1["final_realized"] < 1000.0, (
+        f"the loss machine must bank losses in segment one, got {p1['final_realized']}"
+    )
+
+    p2 = _run_desk_subprocess("eq_p2", tmp_path / "desk.db")
+    assert p2["emitted"] == 144, "segment two never fed completely"
+
+    # boot-time reconstruction: the second process resumed from the ledger's
+    # truth, exactly what process one left behind — never initial equity
+    assert p2["boot_realized"] == pytest.approx(p1["final_realized"], rel=1e-9), (
+        f"boot realized {p2['boot_realized']} != phase-1 final {p1['final_realized']} — the restart forgot the losses"
+    )
+    assert p2["boot_realized"] != pytest.approx(1000.0, rel=1e-9), (
+        "boot realized is still the starting bankroll — reconstruction never happened"
+    )
+
+    # the sizing evidence end to end: post-boundary entries sized on the
+    # reconstructed equity must be bit-identical to the reference's
+    n1 = len([p for p in p1["positions"] if p["closed"]])
+    ref_post = [p for p in ref["positions"] if p["closed"]][n1:]
+    p2_post = [p for p in p2["positions"] if p["closed"]]
+    assert ref_post and p2_post, "the scenario must produce post-boundary trades to compare"
+    fields = ("side", "qty", "entry_price_net", "exit_price_net", "pnl")
+    ref_rows = [tuple(p[f] for f in fields) for p in ref_post]
+    p2_rows = [tuple(p[f] for f in fields) for p in p2_post]
+    assert p2_rows == ref_rows, (
+        "post-restart trades diverge from the never-restarted reference — "
+        f"the restart is not equity-transparent:\nref={ref_rows[:3]}\np2={p2_rows[:3]}"
+    )
+
+    # and reconstruction is LOAD-BEARING, not vacuous equality: sizing moves
+    # with the banked losses, so the reference's own first trades (sized on
+    # the starting bankroll) must differ in quantity from the post-boundary
+    # trades (sized on the loss-reduced equity)
+    first_qty = ref["positions"][0]["qty"]
+    assert all(abs(p["qty"] - first_qty) / first_qty > 0.01 for p in ref_post), (
+        "post-boundary sizing never moved from the initial-equity quantity — "
+        "the equality above proves nothing because losses never reached sizing"
+    )
+
+    # the rail peak resumes from the marked curve's memory, not the bankroll
+    assert p2["boot_peak"] == pytest.approx(p1["final_peak"], rel=1e-9), (
+        f"boot peak {p2['boot_peak']} != phase-1 final peak {p1['final_peak']}"
+    )
+    assert p2["final_realized"] == pytest.approx(ref["final_realized"], rel=1e-9), (
+        "final realized equity diverges between restarted and continuous runs"
+    )
+    assert p2["final_peak"] == pytest.approx(ref["final_peak"], rel=1e-9)

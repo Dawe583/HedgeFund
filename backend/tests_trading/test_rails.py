@@ -518,6 +518,122 @@ def test_desk_boot_without_latch_starts_armed(session_factory):
         except Exception:
             pass
 
+def _write_kernel_trade(session, bot, pnl, **kw):
+    """One ledger row exactly as the desk's position_closed writes it —
+    gate_source 'kernel' is what reconstruction keys on."""
+    import datetime as dt
+
+    from trading.models import Trade
+
+    session.add(
+        Trade(
+            bot=bot,
+            symbol=kw.get("symbol", "BTCUSDT"),
+            side=kw.get("side", "long"),
+            qty=kw.get("qty", 0.01),
+            entry_price=kw.get("entry_price", 40000.0),
+            exit_price=kw.get("exit_price", 39000.0),
+            entry_time=kw.get("entry_time", dt.datetime(2025, 3, 10, tzinfo=dt.UTC)),
+            exit_time=kw.get("exit_time", dt.datetime(2025, 3, 11, tzinfo=dt.UTC)),
+            pnl=pnl,
+            fees=kw.get("fees", 0.0),
+            confidence=kw.get("confidence", 0.9),
+            mode="paper",
+            gate_source=kw.get("gate_source", "kernel"),
+        )
+    )
+    session.commit()
+
+
+def _boot_test_desk(session_factory):
+    from trading.backtest.engine import BTConfig
+    from trading.desk.node import DeskNode, DeskSpec
+
+    spec = DeskSpec(bot="t1", symbol="BTCUSDT", timeframe="4h", strategy_cls=_NoSignal, bt_config=BTConfig())
+    desk = DeskNode(specs=[spec], session_factory=session_factory, seed_history=lambda s, t: [])
+    desk.build()
+    return desk
+
+
+def _stop_quietly(desk):
+    try:
+        desk.node.stop()
+    except Exception:
+        pass
+
+
+def test_desk_boot_reconstructs_realized_net_from_ledger(session_factory):
+    """The ledger is the record: a boot against a database holding this
+    bot's closed kernel trades resumes sizing and rail arithmetic from
+    initial + Σ pnl — never from the starting bankroll. Summed in row order
+    so the reconstruction is the exact sequence the never-restarted run
+    incremented."""
+    session = session_factory()
+    try:
+        _write_kernel_trade(session, "t1", -50.0)
+        _write_kernel_trade(session, "t1", +120.0)
+        _write_kernel_trade(session, "t1", -20.0)
+        # legacy rows and other bots must NOT enter this bot's reconstruction
+        _write_kernel_trade(session, "scalp", +999.0)
+        _write_kernel_trade(session, "t1", +555.0, gate_source="legacy")
+    finally:
+        session.close()
+
+    desk = _boot_test_desk(session_factory)
+    try:
+        state = desk.states["t1"]
+        initial = desk.initial_equity
+        assert state.realized_net == pytest.approx(initial - 50.0 + 120.0 - 20.0, rel=1e-12), (
+            "realized_net must reconstruct from this bot's kernel trades only"
+        )
+    finally:
+        _stop_quietly(desk)
+
+
+def test_desk_boot_peak_floor_covers_realized_maximum_and_highwater(session_factory):
+    """The rail peak must never resume below what the ledger proves: the
+    realized maximum is the deterministic floor (here the +120 trade peaked
+    realized equity above the final value), and the persisted high-water —
+    the marked curve's memory, including unrealized highs no trade row can
+    carry — raises it further."""
+    from trading.models import set_state
+
+    session = session_factory()
+    try:
+        _write_kernel_trade(session, "t1", +200.0)   # realized peak initial+200
+        _write_kernel_trade(session, "t1", -150.0)   # final realized initial+50
+        set_state(session, "rail_peak/t1", 1400.0)
+    finally:
+        session.close()
+
+    desk = _boot_test_desk(session_factory)
+    try:
+        rails = desk.states["t1"].rails
+        assert rails.peak_equity == pytest.approx(1400.0), "the persisted high-water wins over the realized floor"
+    finally:
+        _stop_quietly(desk)
+
+def test_desk_boot_peak_floor_is_realized_maximum_without_highwater(session_factory):
+    """Without a persisted high-water the boot floor degrades honestly to
+    what the ledger alone proves: the realized MAXIMUM — never the final
+    realized value, never the initial bankroll."""
+    session = session_factory()
+    try:
+        _write_kernel_trade(session, "t1", +200.0)
+        _write_kernel_trade(session, "t1", -150.0)
+    finally:
+        session.close()
+
+    desk = _boot_test_desk(session_factory)
+    try:
+        rails = desk.states["t1"].rails
+        initial = desk.initial_equity
+        assert rails.peak_equity == pytest.approx(initial + 200.0), (
+            "the floor is the realized MAXIMUM the trades prove, not the final realized value"
+        )
+        assert desk.states["t1"].realized_net == pytest.approx(initial + 50.0)
+    finally:
+        _stop_quietly(desk)
 
 
 # ------------------------------------------------------------ api endpoint

@@ -239,11 +239,16 @@ def parity(db_path: str) -> None:
         pass
 
 
-def _falling_tape(n=400):
+def _falling_tape(n=400, start=None):
     """A tape that only falls — every long with a tight stop is a guaranteed
     stop-out, the loss machine the kill-switch regression runs on. Future-
     anchored like _ohlcv (the replay pacing demands it); noise small enough
-    that stops dominate and the 12% drawdown is arithmetic, not luck."""
+    that stops dominate and the 12% drawdown is arithmetic, not luck.
+
+    start: explicit anchor for cross-process equality comparisons — three
+    subprocesses launched seconds apart can straddle a 4h boundary on the
+    wall-clock anchor, and an equality test that compares them needs the
+    tape byte-identical, not just the values."""
     import numpy as np
     import pandas as pd
 
@@ -253,7 +258,8 @@ def _falling_tape(n=400):
     high = np.maximum(open_, close) * 1.0005
     low = np.minimum(open_, close) * 0.9995
     vol = np.abs(rng.normal(1000, 100, n))
-    start = pd.Timestamp.now(tz="UTC").floor("4h") + pd.Timedelta("4h")
+    if start is None:
+        start = pd.Timestamp.now(tz="UTC").floor("4h") + pd.Timedelta("4h")
     idx = pd.date_range(start, periods=n, freq="4h", tz="UTC")
     return pd.DataFrame(
         {"open": open_, "high": high, "low": low, "close": close, "volume": vol},
@@ -420,6 +426,185 @@ def kt_phase2(db_path: str) -> None:
         pass
 
 
+# ----------------------------------------------------- equity reconstruction
+# The never-restarted reference vs the two-process restarted run. The tape
+# anchor is FIXED (2030) because three subprocesses launched seconds apart
+# can straddle a 4h boundary on a wall-clock anchor — the equality
+# comparison needs the tape byte-identical, and 2030 is far enough in the
+# future to keep the replay pacing invariant the wall anchor exists for.
+
+EQ_START = "2030-01-01T00:00:00Z"
+
+
+def _shaped_tape(n=400):
+    """Rise-then-fall on the fixed 2030 anchor: the rise grows the rail
+    peak through both realized wins and unrealized marks (the high-water
+    the restart must remember), the fall banks the losses the restart must
+    not forget. Noise small against the drift so the shape is arithmetic,
+    not luck."""
+    import numpy as np
+    import pandas as pd
+
+    rng = np.random.default_rng(7)
+    drift = np.concatenate([np.full(80, 15.0), np.full(n - 80, -75.0)])
+    close = 40_000 + np.cumsum(drift) + rng.normal(0, 5, n)
+    open_ = np.concatenate([[close[0] - 15.0], close[:-1]])
+    high = np.maximum(open_, close) * 1.0005
+    low = np.minimum(open_, close) * 0.9995
+    vol = np.abs(rng.normal(1000, 100, n))
+    start = pd.Timestamp(EQ_START)
+    idx = pd.date_range(start, periods=n, freq="4h", tz="UTC")
+    return pd.DataFrame(
+        {"open": open_, "high": high, "low": low, "close": close, "volume": vol},
+        index=idx,
+    )
+
+
+def _eq_spec():
+    # leverage 1, 10-bar timeout, moderate stop: the machine turns over
+    # positions continuously without bankrupting itself, so post-boundary
+    # sizing carries the reconstruction evidence. The kill-switch must NOT
+    # trip: a tripped rail vetoes the very entries whose quantities are
+    # the evidence.
+    return DeskSpec(
+        bot="t1",
+        symbol="BTCUSDT",
+        timeframe="4h",
+        strategy_cls=ShapedLossMachine,
+        bt_config=BTConfig(
+            fee_pct=0.0,
+            slippage_bps=0.0,
+            confidence_min=0.5,
+            leverage=1.0,
+            max_symbol_exposure=500.0,
+            max_gross_exposure=500.0,
+            killswitch_dd_pct=0.99,
+            daily_loss_pct=0.99,
+            max_bars_in_trade=10,
+        ),
+    )
+
+class ShapedLossMachine:
+    """The equity-reconstruction scenario's machine: always long on a
+    strict cadence, moderate stop, short timeout. The cadence is the
+    experiment's control: positions are entered on i%CYCLE==ENTER and
+    time out after CYCLE-ENTER-1 bars at the latest, so the machine is
+    PROVABLY flat on the bar before each cycle start — and the segment
+    boundary is chosen on that flat bar. No position ever crosses the
+    restart seam, the re-arm divergence class never enters the evidence,
+    and exact equality with the never-restarted reference is a question
+    about reconstruction and nothing else.
+
+    Quantities are the sizing evidence: they scale with the equity the
+    run believes it has, which is exactly what reconstruction must carry
+    across the restart."""
+
+    CYCLE = 24
+    ENTER = 0
+
+    def signal(self, i, df):
+        if i >= 5 and i % self.CYCLE == self.ENTER:
+            return Signal(side="long", confidence=0.9, stop_atr=1.5, tp_rr=10.0)
+        return None
+
+
+
+def _eq_desk(db_path: str, seed):
+    engine = make_engine(f"sqlite:///{db_path}")
+    init_schema(engine)
+    session_factory = make_session_factory(engine)
+    desk = DeskNode(specs=[_eq_spec()], session_factory=session_factory, seed_history=lambda s, t: seed)
+    desk.build()
+    return desk, session_factory
+
+
+def _eq_export(desk, feeder, extra=None):
+    state = desk.states["t1"]
+    out = {
+        "emitted": feeder.emitted,
+        "final_realized": state.realized_net,
+        "final_peak": state.rails.peak_equity,
+        "positions": [
+            {
+                "closed": bool(p.get("closed")),
+                "side": p.get("side"),
+                "qty": p.get("qty"),
+                "entry_price_net": p.get("entry_price_net"),
+                "exit_price_net": p.get("exit_price_net"),
+                "pnl": p.get("pnl"),
+            }
+            for p in state.positions
+        ],
+    }
+    out.update(extra or {})
+    return out
+
+
+def _eq_run(desk, feeder, n_bars):
+    t = threading.Thread(target=desk.node.run, daemon=True)
+    t.start()
+    _drain(desk, feeder, n_bars)
+    time.sleep(1)
+
+
+def eq_ref(db_path: str) -> None:
+    """The never-restarted reference: one process, the full 360-bar tape."""
+    raw = _shaped_tape(n=400)
+    desk, session_factory = _eq_desk(db_path, seed=[])
+    instrument = desk.instruments["t1"]
+    bars = build_bars(raw, instrument, "4h")
+    feeder = _kt_feed(desk, bars[:360])
+    _eq_run(desk, feeder, 360)
+    print("RESULT " + json.dumps(_eq_export(desk, feeder)), flush=True)
+    try:
+        desk.node.stop()
+    except Exception:
+        pass
+
+
+def eq_p1(db_path: str) -> None:
+    """Segment one of the restarted run: fresh DB, bars[:216]. The losses
+    this segment banks are what the second process must reconstruct. The
+    boundary is the machine's provably flat bar: entries at 24c, timeout
+    closes at the latest at 24c+10, so no position is open at 216=9*24
+    and nothing crosses the re-arm seam."""
+    raw = _shaped_tape(n=400)
+    desk, session_factory = _eq_desk(db_path, seed=[])
+    instrument = desk.instruments["t1"]
+    bars = build_bars(raw, instrument, "4h")
+    feeder = _kt_feed(desk, bars[:216])
+    _eq_run(desk, feeder, 216)
+    print("RESULT " + json.dumps(_eq_export(desk, feeder)), flush=True)
+    try:
+        desk.node.stop()
+    except Exception:
+        pass
+
+
+def eq_p2(db_path: str) -> None:
+    """The restart: a NEW process against the same database. The boot-time
+    snapshot is captured AFTER build (which reconstructs) and BEFORE any bar
+    flows — the proof that reconstruction happened at boot, not eventually."""
+    raw = _shaped_tape(n=400)
+    candles = _candles_from_df(raw)
+    desk, session_factory = _eq_desk(db_path, seed=candles[:216])
+    boot = {
+        "boot_realized": desk.states["t1"].realized_net,
+        "boot_peak": desk.states["t1"].rails.peak_equity,
+    }
+    desk.rearm_open_positions()
+    instrument = desk.instruments["t1"]
+    bars = build_bars(raw, instrument, "4h")
+    feeder = _kt_feed(desk, bars[216:360])
+    _eq_run(desk, feeder, 144)
+    print("RESULT " + json.dumps(_eq_export(desk, feeder, boot)), flush=True)
+    try:
+        desk.node.stop()
+    except Exception:
+        pass
+
+
+
 
 if __name__ == "__main__":
     mode, db_path = sys.argv[1], sys.argv[2]
@@ -433,5 +618,11 @@ if __name__ == "__main__":
         kt_phase1(db_path)
     elif mode == "kt_phase2":
         kt_phase2(db_path)
+    elif mode == "eq_ref":
+        eq_ref(db_path)
+    elif mode == "eq_p1":
+        eq_p1(db_path)
+    elif mode == "eq_p2":
+        eq_p2(db_path)
     else:
         raise SystemExit(f"unknown mode {mode}")

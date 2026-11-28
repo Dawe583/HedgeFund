@@ -437,6 +437,107 @@ class DeskNode:
                 spec.bot, meta,
             )
 
+    def _make_highwater_hook(self, spec: DeskSpec):
+        """The kernel's peak-change seam, persisted: kv `rail_peak/<bot>`
+        holds the highest marked equity the rails ever computed for this
+        bot — the floor the boot reconstruction restores the RailBook's
+        peak from, because a restart that forgets the peak measures the
+        drawdown rail against a number the process invented. Fires only on
+        change (the kernel compares), so the write cadence is new-high-water
+        cadence, never bar cadence. Failure discipline as everywhere here:
+        the kernel's in-memory peak is correct regardless; the boot floor
+        additionally takes the ledger-derived realized maximum, so a lost
+        write degrades toward realized-only continuity instead of nothing."""
+        from trading.models import set_state
+
+        def hook(peak: float) -> None:
+            session = self.session_factory()
+            try:
+                set_state(session, f"rail_peak/{spec.bot}", float(peak))
+            except Exception:
+                session.rollback()
+                log.exception("rail peak persist failed for %s — the boot floor degrades to the ledger-derived one", spec.bot)
+            finally:
+                session.close()
+
+        return hook
+
+    def _reconstruct_equity(self) -> None:
+        """Boot half of the equity-reconstruction repair (2026-11-28): the
+        ledger is the record, kernel state is derived — so the run's
+        realized equity and the rails' peak resume from what the DB proves,
+        never from initial_equity. Without this, a restart silently reset
+        every bot's sizing input and every rail's drawdown arithmetic to
+        the starting bankroll: the restart was a quiet risk reset even when
+        the kill latch held.
+
+        realized_net = initial + Σ pnl of this bot's kernel-written trades,
+        summed in row-id order — the exact sequence the never-restarted run
+        incremented, so the reconstruction is bit-identical, not approximate.
+        EXACT because the desk never settles funding today: the funding
+        schedule is a backtest-only wiring (the desk frame carries no
+        funding_rate column), so a trade row's pnl IS the kernel's
+        realized_net increment. When funding reaches the desk tape this
+        reconstruction breaks (open-position funding never lands in any row
+        until close) — the desk frame's funding wiring must extend the
+        ledger in the same change, or the restart goes silently wrong again.
+
+        peak floor = max(the RailBook's initial peak, the persisted
+        rail_peak high-water, the ledger-derived realized maximum). The
+        high-water covers the marked curve's unrealized highs; the realized
+        maximum is the deterministic floor the trades alone prove, and it
+        is what survives a lost high-water write. Both are floors, never
+        decreases: the peak only moves up, except across an operator reset
+        — which the high-water seam reports downward too, so the floor
+        follows the reset instead of silently un-resetting it.
+        """
+        import sqlalchemy as sa
+
+        from trading.models import Trade, get_state
+
+        for spec in self.specs:
+            state = self.states.get(spec.bot)
+            rails = getattr(state, "rails", None) if state is not None else None
+            if state is None or rails is None:
+                continue
+            session = self.session_factory()
+            try:
+                rows = session.execute(
+                    sa.select(Trade.pnl)
+                    .where(Trade.bot == spec.bot, Trade.gate_source == "kernel")
+                    .order_by(Trade.id)
+                ).all()
+                kv_peak = get_state(session, f"rail_peak/{spec.bot}")
+            except Exception:
+                session.rollback()
+                # a ledger that cannot be read must not invent a fresh book:
+                # better the honest initial state (the old behavior) than a
+                # half-reconstruction. The kill latch's fail-closed re-arm
+                # still runs after this — the hard rail is never the thing
+                # this fallback risks.
+                log.exception("equity reconstruction unreadable for %s — booting from initial equity (pre-repair behavior)", spec.bot)
+                continue
+            finally:
+                session.close()
+            realized = state.realized_net
+            running = realized
+            max_realized = realized
+            for (pnl,) in rows:
+                running += pnl
+                if running > max_realized:
+                    max_realized = running
+            state.realized_net = running
+            floor = max(rails.peak_equity, max_realized)
+            if isinstance(kv_peak, (int, float)) and kv_peak > floor:
+                floor = float(kv_peak)
+            rails.peak_equity = floor
+            if rows or floor != rails.last_marked or kv_peak is not None:
+                log.warning(
+                    "%s equity reconstructed from the ledger: realized_net %.2f (%d closed trades, initial %.2f), peak floor %.2f%s",
+                    spec.bot, state.realized_net, len(rows), self.initial_equity, floor,
+                    " [persisted high-water]" if isinstance(kv_peak, (int, float)) and kv_peak == floor else "",
+                )
+
 
     def _make_signal_hook(self, spec: DeskSpec):
         """Every non-None emission the strategy produced — including every
@@ -558,6 +659,7 @@ class DeskNode:
             )
             state.on_veto = self._make_veto_hook(spec)
             state.kill_latch_check = self._make_kill_latch_check(spec)
+            state.on_rail_highwater = self._make_highwater_hook(spec)
             state.on_rail_event = self._make_rail_hook(spec)
             state.on_signal = self._make_signal_hook(spec)
             health = FeedHealth(timeout_s=self.feed_stale_after_s)
@@ -582,12 +684,16 @@ class DeskNode:
             node.trader.add_strategy(strat)
 
         self.node = node
-        # the kill latch re-arm lives INSIDE build, not beside it: every boot
-        # path — runner, load harness, tests — calls build, and a restart
-        # path that could forget to consult the latch would be the silent
-        # un-kill defect 2 measured. Positions re-arm separately because their
-        # repair needs bars flowing; the latch is pure state, armed before
-        # the first bar can possibly evaluate an entry.
+        # boot-time state reconstruction lives INSIDE build, not beside it:
+        # every boot path — runner, load harness, tests — calls build, and a
+        # restart path that could forget it would be the silent risk reset
+        # these repairs exist to kill. Ordering is load-bearing: equity first
+        # (the RailBook's peak floor and the run's realized_net resume from
+        # the ledger), then the kill latch — a tripped boot layers the latch
+        # onto the reconstructed peak, so the trip meta's own peak can only
+        # raise it further, never undo the reconstruction. Positions re-arm
+        # separately because their repair needs bars flowing.
+        self._reconstruct_equity()
         self._rearm_kill_latches()
         return node
 

@@ -1,31 +1,25 @@
 # G/H re-read under the synthetic-path tier — the positive cells examined
 
-Date: 2026-11-28. Companion to `boundary-synthesis-2026-11-27.md`, whose
-"measured dead" verdicts for G and H stand. This note exists because the H
-scoreboard is not uniform: several cells carry positive Sharpe, and the new
-synthetic-path Monte Carlo tier (built the same day, `synthetic-mc-tier-2026-11-28.md`)
-answers the question those cells pose — is the positive reading regime-fragile
-evidence of life, or noise dressed as one? Written after measurement, against
-rows written after the stats repair (2026-11-27 20:04–20:08 UTC, repair landed
-10:33 — the instrument these rows were read on is the corrected one).
+Date: 2026-11-28. Companion to `boundary-synthesis-2026-11-27.md`.
+This note separates the recorded phase-A rejections of G and H from
+the descriptive synthetic stress results for two H configurations.
 
 ## 1. What the H ledger actually contains
 
-| cell | sym | trades | sharpe | mds | reading |
-|---|---|---|---|---|---|
-| h-trend-L63-e1.0-crypto | BTCUSDT | 3 | +1.24 | 1.44 | unresolvable — cannot see its own edge |
-| h-trend-L5-e1.0-crypto | ETHUSDT | 27 | +1.00 | 0.48 | resolvable-positive |
-| h-trend-L63-e0.5-crypto | BTCUSDT | 18 | +0.92 | 0.59 | resolvable-positive |
-| h-trend-L5-e0.5-gld | GLD | 531 | −1.48 | 0.11 | measured dead, decisive n |
-| h-trend-L10-e0.5-gld | GLD | 382 | −0.87 | 0.13 | measured dead, decisive n |
-| h-trend-L21-e0.5-gld | GLD | 259 | −0.61 | 0.16 | measured dead, decisive n |
+| cell | sym | trades | Sharpe | historical MDS heuristic |
+|---|---|---|---|---|
+| h-trend-L63-e1.0-crypto | BTCUSDT | 3 | +1.24 | 1.44 |
+| h-trend-L5-e1.0-crypto | ETHUSDT | 27 | +1.00 | 0.48 |
+| h-trend-L63-e0.5-crypto | BTCUSDT | 18 | +0.92 | 0.59 |
+| h-trend-L5-e0.5-gld | GLD | 531 | −1.48 | 0.11 |
+| h-trend-L10-e0.5-gld | GLD | 382 | −0.87 | 0.13 |
+| h-trend-L21-e0.5-gld | GLD | 259 | −0.61 | 0.16 |
 
-Two structural facts before any statistics: the positives live exclusively
-in the SHORT lookbacks (L5–L21) on crypto — not in the multi-week design the
-family is named for — and GLD, the family's declared prior, is dead with
-large n in every configuration. The family as declared measured nothing. The
-question is only whether the short-lookback readings are a signal or the
-grid's noise floor.
+Positive historical Sharpe was not exclusive to short lookbacks: the
+earlier L63 crypto configurations also had positive readings, with only
+3 and 18 trades. The cited GLD rows were negative. None passed validation.
+The MDS column records the historical independent-trade heuristic; it is
+not a power calculation in the annualized-Sharpe units of the table.
 
 ## 2. The generalization measurement
 
@@ -37,29 +31,21 @@ per path, daily bars:
 | h-trend-L5-e1.0-ETH | +1.00 | +0.35 | −0.97…+1.42 | 0.69 | **0.21** |
 | h-trend-L63-e0.5-BTC | +0.92 | −0.10 | −1.49…+1.00 | 0.50 | **0.12** |
 
-Reading: both cells sit inside their own ensemble's noise. A fifth to a
-tenth of the paths-that-never-happened produce Sharpe as good as the
-observed one — with zero edge by construction. The positives are
-indistinguishable from the distribution's ordinary right tail. Combined with
-the same-tape gates they already failed (min-trades, bootstrap CI below
-zero), the honest verdict is: **not evidence of life — evidence of an
-underpowered grid whose noise floor includes these values**.
+Both observed values fall within the central 90% of the sampled model.
+The 0.21 and 0.12 figures are corrected exceedance fractions, not tests of
+a no-edge null: resampling source blocks can preserve the structure a
+strategy exploits. Both configurations separately failed the minimum-trade
+and bootstrap checks on the original history.
 
 ## 3. What survives, honestly
 
-Not nothing — but what survives is a question, not an edge. The ensemble
-mean for L5-ETH is +0.35: fast crypto trend-following on daily bars is
-positive on average across unseen paths. That is the regime-conditional
-weak signal the persistence measurement (skill peaking early, decaying)
-predicts should exist, and it is exactly the strength the current grid
-cannot resolve. Pursuing it means a NEW declaration — a redesigned family
-with entries frequent enough to beat the 60-trade power bar — not a
-reinterpretation of this one. The program's discipline is explicit: no
-reinterpretations after measurement.
+L5-ETH's +0.35 ensemble mean is descriptive of the fitted resampling
+model, not proof of positive out-of-sample expectancy. It motivated a
+separate declaration, J, without changing the H rows or their verdicts.
 
 ## 4. G-funding-carry — nothing to re-read
 
-Every G cell is deeply negative (Sharpe −2.03…−3.22), 0/5 walk-forward
-windows profitable, all resolvable. Funding carry as designed pays the
-transfer instead of collecting it. No positive cell exists to examine; the
-tier has nothing to add. Death measured, case closed.
+All 16 G rows were rejected, with observed Sharpe −3.22 to −2.03 in
+phase A. No positive cell was selected for synthetic stress. Net returns
+alone do not decompose how much of the loss came from funding, price
+movement or other costs.

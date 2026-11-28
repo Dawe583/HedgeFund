@@ -9,7 +9,7 @@ strategy on price paths that never happened.
 | tier | what it resamples | what it cannot see |
 |---|---|---|
 | permutation MC | trade ordering | entry quality, path-dependence |
-| block bootstrap | trade PnL | feedback between signals and tape |
+| block bootstrap | equity-period returns | feedback between signals and tape |
 | walk-forward | time windows | regimes that never occurred |
 | entries-null | entry timing on the same tape | the tape itself |
 
@@ -73,20 +73,17 @@ baseline run in; the kernel itself is far cheaper per path once warm):
 | observed Sharpe (real tape) | −4.19 |
 | synthetic ensemble mean | −0.74 |
 | synthetic p05 … p95 | −5.06 … +2.61 |
-| fraction of paths positive | 0.50 |
-| generalization p-value | 0.88 |
+| fraction of paths with positive Sharpe | 0.50 |
+| corrected synthetic exceedance estimate | 0.88 |
 
-Reading: 88% of the paths-that-never-happened treat this strategy better
-than the tape-that-did. The loss is not a property of the market ensemble —
-it is a property of the interaction between this signal logic and the
-specific realized path, in the direction the F12 counterfactual established
-independently (anti-predictive entries harvesting mean reversion as
-momentum). The tier discriminates: a noise strategy would sit near the
-middle of its own ensemble; this one sits at its 12th percentile from below.
+Reading: 21 of 24 sampled paths met or exceeded the observed Sharpe;
+the corrected estimate is `(21 + 1) / (24 + 1)`. This is conditional on
+the empirical resampling model. It is not evidence that the realized
+market caused the loss, nor that this process generates zero-alpha paths.
 
 ## 6. What this tier is not
 
-Not a veto. The verdict still stands on the same-tape gates; the
-generalization p-value is evidence about fragility, reported in reasons.
-The doctrine for ever vetoing on it — like entries-null before it — must be
-declared before use, in the program document, with its own budget.
+Not a veto or a test against an independent no-edge null. The sample reuses
+historical blocks with their drift, local structure and associated data.
+The `p_value_generalization` output key is a historical name for a
+corrected exceedance estimate. The same-tape gate verdict is unchanged.

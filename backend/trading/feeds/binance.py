@@ -106,7 +106,7 @@ async def fetch_klines(
     end: dt.datetime | None = None,
     market: str = "spot",
 ) -> list[dict]:
-    """Backfill candles via public REST, paginating 1000 at a time.
+    """Backfill candles that closed before the cutoff, paginating 1000 at a time.
 
     Tries every public mirror until one answers — the primary host can be
     unreachable for minutes on flaky home networks.
@@ -152,7 +152,7 @@ async def fetch_klines(
                     rows = resp.json()
                     if not rows:
                         break
-                    out.extend(c for r in rows if (c := _parse_kline(r)) is not None)
+                    out.extend(c for r in rows if r[6] < end_ms and (c := _parse_kline(r)) is not None)
                     last_close_ms = rows[-1][6]
                     cursor_ms = last_close_ms + 1
                     if len(rows) < 1000:

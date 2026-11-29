@@ -183,6 +183,8 @@ async def fetch_funding_settlements(symbol: str, start_ms: int, end_ms: int) -> 
             rows = r.json()
             if not isinstance(rows, list):
                 raise ValueError(f"invalid funding settlement response for {symbol}")
+            if not rows:
+                break
             for row in rows:
                 try:
                     ts = row["fundingTime"]
@@ -203,6 +205,4 @@ async def fetch_funding_settlements(symbol: str, start_ms: int, end_ms: int) -> 
                     "mark_price": mark if mark is not None else 0.0,
                 })
                 cursor = ts + 1
-            if len(rows) < page_size:
-                break
     return out

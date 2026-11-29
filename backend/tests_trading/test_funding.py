@@ -17,7 +17,8 @@ _HOUR = pd.Timedelta(hours=1)
 
 
 @pytest.mark.asyncio
-async def test_realized_funding_requests_keep_a_fixed_cutoff_and_preserve_precision(monkeypatch):
+@pytest.mark.parametrize("first_page", [999, 1000])
+async def test_realized_funding_requests_keep_a_fixed_cutoff_and_preserve_precision(monkeypatch, first_page):
     from trading.feeds import binance_futures
 
     floor = 1_767_225_600_000
@@ -27,18 +28,18 @@ async def test_realized_funding_requests_keep_a_fixed_cutoff_and_preserve_precis
     def respond(request):
         seen.append(dict(request.url.params))
         start = int(request.url.params["startTime"])
+        count = first_page if start == floor else 1
         return httpx.Response(200, json=[
             {"symbol": "BTCUSDT", "fundingTime": ts,
              "fundingRate": "-0.00001234", "markPrice": "101.23"}
-            for ts in range(start, min(start + 1000, end + 1))
+            for ts in range(start, min(start + count, end + 1))
         ])
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(binance_futures.httpx, "AsyncClient", lambda **_: client)
     rows = await binance_futures.fetch_funding_settlements("btcusdt", floor, end)
-    assert [(p["startTime"], p["endTime"]) for p in seen] == [
-        (str(floor), str(end)), (str(end), str(end)),
-    ]
+    starts = [floor, *range(floor + first_page, end + 1)]
+    assert [(p["startTime"], p["endTime"]) for p in seen] == [(str(start), str(end)) for start in starts]
     assert len(rows) == 1_001
     assert rows[-1]["funding_time"] == dt.datetime.fromtimestamp(end / 1000, dt.UTC)
     assert rows[-1]["rate"] == -0.00001234

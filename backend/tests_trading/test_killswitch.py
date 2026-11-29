@@ -78,6 +78,30 @@ def test_manual_halt_check_reads_the_control_book(session_factory):
     assert desk._manual_halt_check() is True
 
 
+def test_reset_watermarks_only_actually_tripped_latches(session_factory):
+    """A re-arm must not re-floor an already-clear bot's peak: a fresh
+    kill_reset watermark makes the boot reconstruction discard the peak
+    and grants a deeper loss budget. Only latches that were True get one."""
+    from trading.models import get_state, set_state
+    from trading.risk import reset_kill_state
+
+    session = session_factory()
+    try:
+        set_state(session, "kill_tripped/tripped-bot", True)
+        set_state(session, "kill_tripped/already-clear", False)
+    finally:
+        session.close()
+
+    reset_kill_state(session_factory, note="second un-kill")
+
+    session = session_factory()
+    try:
+        assert get_state(session, "kill_reset/tripped-bot") is not None
+        assert get_state(session, "kill_reset/already-clear") is None
+    finally:
+        session.close()
+
+
 def test_reset_kill_state_without_any_trip_is_a_noop(session_factory):
     """A reset against a clean store must not invent latch rows — the latch
     keys exist only where a trip wrote them (the legacy engine reads its

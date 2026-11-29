@@ -128,10 +128,17 @@ def reset_kill_state(session_factory, note: str = "") -> dict:
             _select(BotStatus).where(BotStatus.name.like("__state_kill_tripped%"))
         ).scalars().all()
         cleared = []
+        from trading.models import get_state
+
         for row in rows:
             key = row.name[len("__state_"):]
+            was_tripped = get_state(session, key) is True
             set_state(session, key, False)
-            cleared.append(key)
+            # watermark only a latch that was actually set: a fresh
+            # kill_reset on an already-clear bot would floor the rail peak
+            # at now and grant it a deeper loss budget it never earned.
+            if was_tripped:
+                cleared.append(key)
         # the reset act itself becomes boot-visible evidence (2026-11-29,
         # defect D2): the boot reconstruction floors the rail peak at the
         # realized curve SINCE THE LAST RESET, and a desk that was stopped

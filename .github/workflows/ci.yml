@@ -20,6 +20,10 @@ jobs:
         run: uv sync --locked --dev --group research
       - name: Run pytest
         run: uv run --locked --group research pytest -q
+      - name: Test isolated Alphalens diagnostic
+        run: >-
+          uv run --locked --group research --with alphalens-reloaded==0.5.1
+          pytest -q tests_trading/test_factor_quantiles.py
 
   l2-fill-tests:
     runs-on: ubuntu-latest

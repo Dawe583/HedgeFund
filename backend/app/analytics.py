@@ -190,11 +190,14 @@ def compute_cash_position(
         return result
 
     lo = _parse(anchor.date)
-    income = sum(
-        _flow_sum_in_window(
-            in_base(i.amount, i.currency),
-            i.frequency, _parse(i.start_date), _parse(i.end_date), lo, as_of,
+    def flow_total(flow) -> float:
+        amount = _flow_sum_in_window(
+            flow.amount, flow.frequency, _parse(flow.start_date), _parse(flow.end_date), lo, as_of,
         )
+        return in_base(amount, flow.currency) if amount else 0.0
+
+    income = sum(
+        flow_total(i)
         for i in db.scalars(
             select(models.IncomeSource).where(
                 models.IncomeSource.institution_id == inst.id
@@ -202,10 +205,7 @@ def compute_cash_position(
         )
     )
     expenses = sum(
-        _flow_sum_in_window(
-            in_base(e.amount, e.currency),
-            e.frequency, _parse(e.start_date), _parse(e.end_date), lo, as_of,
-        )
+        flow_total(e)
         for e in db.scalars(
             select(models.Expense).where(models.Expense.institution_id == inst.id)
         )

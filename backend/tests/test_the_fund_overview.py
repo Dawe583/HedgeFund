@@ -208,6 +208,34 @@ def test_future_fx_cannot_make_historical_statement_comparable(client, engine_ta
     assert "statement-unconvertible" in recon["missing"]
 
 
+@pytest.mark.parametrize("outside_value", ["scheduled income", "closed holding"])
+def test_unconvertible_amounts_outside_statement_value_do_not_hide_gap(client, engine_tables, outside_value):
+    day = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+    prior = (datetime.date.today() - datetime.timedelta(days=3)).isoformat()
+    iid = _institution(client)
+    _anchor(client, iid, 500, day)
+    _equity_point(1200, f"{day} 00:19:00")
+    _seed_usd(day=day)
+    if outside_value == "scheduled income":
+        response = client.post("/api/income-sources", json={
+            "name": "Later payday", "amount": 200, "kind": "active", "category": "salary",
+            "frequency": "one_off", "start_date": TODAY, "currency": "JPY", "institution_id": iid,
+        })
+    else:
+        sid = client.post(f"/api/institutions/{iid}/snapshots", json={"date": prior}).json()["id"]
+        made = client.post(f"/api/snapshots/{sid}/holdings", json={
+            "asset_name": "Desk basket", "asset_class": "equity", "value": 1000, "currency": "JPY",
+        })
+        assert made.status_code == 201, made.text
+        response = client.post("/api/transactions", json={
+            "kind": "close", "institution_id": iid, "asset_name": "Desk basket",
+            "date": day, "amount": 500, "currency": "EUR",
+        })
+    assert response.status_code == 201, response.text
+    mapping = client.put("/api/overview/trading-account", json={"institution_id": iid})
+    assert mapping.json()["gap"] == -100
+
+
 def test_no_equity_on_statement_day_means_no_gap(client, engine_tables):
     day = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
     iid = _institution(client)

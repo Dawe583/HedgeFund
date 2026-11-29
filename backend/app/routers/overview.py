@@ -116,11 +116,18 @@ def _reconciliation(db: Session, engine: schemas.OverviewTradingEquity | None = 
             conv = fx.Converter(db, on=day)
             inputs = positions.load_projection_inputs(db, institution_id=inst.id)
             held = positions.project(db, conv, as_of=day, inputs=inputs)
-            cash = analytics.compute_cash_position(db, inst.id, as_of=dt.date.fromisoformat(day), conv=conv)
-            if conv.unconverted:
+            values = [p.current_value for p in held]
+            # Missing rates for closed positions or cost basis need not affect statement equity.
+            missing_value_fx = any(
+                values != [p.current_value for p in positions.project(db, conv.fork(zero=code), as_of=day, inputs=inputs)]
+                for code in conv.unconverted
+            )
+            cash_conv = conv.fork()
+            cash = analytics.compute_cash_position(db, inst.id, as_of=dt.date.fromisoformat(day), conv=cash_conv)
+            if missing_value_fx or cash_conv.unconverted:
                 missing.append("statement-unconvertible")
             else:
-                out.statement_positions = sum(p.current_value for p in held) if snap is not None or held else None
+                out.statement_positions = sum(values) if snap is not None or held else None
                 out.statement_cash = cash["projected"] if cash and cash["anchor_date"] is not None else None
                 out.statement_total = (out.statement_positions or 0.0) + (out.statement_cash or 0.0)
 

@@ -5,6 +5,27 @@ pytest.importorskip("trading.feeds.hyperliquid")
 from trading.feeds.hyperliquid import OrderFlowTracker, book_features, parse_l2
 
 
+@pytest.mark.asyncio
+async def test_hyperliquid_backfill_excludes_the_forming_bar(monkeypatch):
+    import datetime as dt
+    from unittest.mock import AsyncMock, Mock
+
+    from trading.feeds import hyperliquid
+
+    start = dt.datetime.now(dt.UTC).replace(second=0, microsecond=0) - dt.timedelta(minutes=10)
+    bar = {"o": "100", "h": "101", "l": "99", "c": "100", "v": "1"}
+    response = Mock()
+    response.json.return_value = [
+        dict(bar, t=int((start + dt.timedelta(minutes=i)).timestamp() * 1000))
+        for i in range(3)
+    ]
+    monkeypatch.setattr(hyperliquid, "_post_with_retry", AsyncMock(return_value=response))
+    rows = await hyperliquid.fetch_candles(
+        interval="1m", start=start, end=start + dt.timedelta(minutes=2),
+    )
+    assert [row["open_time"] for row in rows] == [start, start + dt.timedelta(minutes=1)]
+
+
 def _msg(bids, asks):
     return {
         "channel": "l2Book",

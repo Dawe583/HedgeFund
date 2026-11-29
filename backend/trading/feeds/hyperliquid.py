@@ -49,10 +49,11 @@ async def fetch_candles(
     start: dt.datetime | None = None,
     end: dt.datetime | None = None,
 ) -> list[dict]:
-    """Candles from Hyperliquid candleSnapshot, paginated. Same row shape as Binance feed."""
+    """Closed candles from Hyperliquid candleSnapshot, paginated."""
     if interval not in TF_MS_HL:
         raise ValueError(f"unsupported interval {interval}")
-    end = end or dt.datetime.now(dt.UTC)
+    now = dt.datetime.now(dt.UTC)
+    end = min(end, now) if end is not None else now
     start = start or end - dt.timedelta(days=days or 30)
     step_ms = TF_MS_HL[interval] * 4000  # ≤5000 candles per call
     out: list[dict] = []
@@ -81,9 +82,12 @@ async def fetch_candles(
                 log.warning("hl candleSnapshot unexpected payload: %s", str(rows)[:200])
                 break
             for r in rows:
+                opened_ms = int(r["t"])
+                if opened_ms + TF_MS_HL[interval] > end_ms:
+                    continue
                 out.append(
                     {
-                        "open_time": dt.datetime.fromtimestamp(int(r["t"]) / 1000, dt.UTC),
+                        "open_time": dt.datetime.fromtimestamp(opened_ms / 1000, dt.UTC),
                         "open": float(r["o"]),
                         "high": float(r["h"]),
                         "low": float(r["l"]),

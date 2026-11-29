@@ -133,9 +133,12 @@ def test_yahoo_snapshot_uses_actual_close_and_observation_time(monkeypatch):
     class Listing:
         info = {"symbol": "ACME", "quoteType": "EQUITY", "currency": "USD", "sector": "Technology",
                 "marketCap": 1000, "regularMarketTime": now.replace(minute=10).timestamp()}
-        history_metadata = {"currentTradingPeriod": {"regular": {
-            "end": pd.Timestamp("2026-11-10T13:00:00", tz=screen.NYSE_TIME),
-        }}}
+        history_metadata = {
+            "currentTradingPeriod": {"regular": {
+                "end": pd.Timestamp("2026-11-10T13:00:00", tz=screen.NYSE_TIME),
+            }},
+            "regularMarketTime": pd.Timestamp("2026-11-10T13:00:01", tz=screen.NYSE_TIME),
+        }
 
         def history(self, **kwargs):
             assert kwargs["auto_adjust"] is True
@@ -148,10 +151,12 @@ def test_yahoo_snapshot_uses_actual_close_and_observation_time(monkeypatch):
     monkeypatch.setattr(screen.yf, "Ticker", lambda _: listing)
     quote = screen.yahoo_snapshot("ACME", now)
     assert quote["price_date"] == "2026-11-10"
-    listing.history_metadata = {}
+    listing.history_metadata["regularMarketTime"] -= pd.Timedelta(minutes=5)
     quote = screen.yahoo_snapshot("ACME", now)
     assert quote["price_date"] == "2026-11-09"
     assert quote["return_126_sessions"] == 0.25
+    listing.history_metadata = {}
+    assert screen.yahoo_snapshot("ACME", now)["price_date"] == "2026-11-09"
     with pytest.raises(ValueError, match="stale"):
         screen.yahoo_snapshot("ACME", AS_OF.replace(day=20))
 

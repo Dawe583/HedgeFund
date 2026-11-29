@@ -7,7 +7,7 @@ import os
 import re
 import sys
 import time
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time as wall_time, timedelta
 from html import unescape
 from zoneinfo import ZoneInfo
 
@@ -188,17 +188,22 @@ def yahoo_snapshot(ticker: str, now: datetime | None = None) -> dict:
     market_cap = number(info.get("marketCap"))
     quote_time = datetime.fromtimestamp(number(info.get("regularMarketTime")), UTC)
     closes = listing.history(period="1y", auto_adjust=True, timeout=10)["Close"].dropna().sort_index()
-    regular = listing.history_metadata.get("currentTradingPeriod", {}).get("regular", {})
+    metadata = listing.history_metadata
     now = now or datetime.now(UTC)
     if market_cap <= 0 or not timedelta() <= now - quote_time <= timedelta(days=5):
         raise ValueError("market cap is invalid or the underlying quote is stale")
-    ny = now.astimezone(NYSE_TIME)
-    close_time = regular.get("end")
-    if not isinstance(close_time, datetime) or close_time.date() != ny.date():
-        close_time = ny.replace(hour=16, minute=0, second=0, microsecond=0)
-    last_complete = ny.date() - timedelta(days=int(ny < close_time))
-    closes = closes[closes.index.date <= last_complete]
-    if len(closes) < 127 or (last_complete - closes.index[-1].date()).days > 5:
+    today = now.astimezone(NYSE_TIME).date()
+    closes = closes[closes.index.date <= today]
+    if not closes.empty:
+        newest_day = closes.index[-1].date()
+        close_time = metadata.get("currentTradingPeriod", {}).get("regular", {}).get("end")
+        if (not isinstance(close_time, datetime) or close_time.tzinfo is None
+                or close_time.astimezone(NYSE_TIME).date() != newest_day):
+            close_time = datetime.combine(newest_day, wall_time(16), NYSE_TIME)
+        chart_time = metadata.get("regularMarketTime")
+        if not isinstance(chart_time, datetime) or chart_time.tzinfo is None or not close_time <= chart_time <= now:
+            closes = closes[closes.index.date < newest_day]
+    if len(closes) < 127 or (today - closes.index[-1].date()).days > 5:
         raise ValueError("insufficient recent adjusted daily closes")
     latest, past = number(closes.iloc[-1]), number(closes.iloc[-127])
     if min(latest, past) <= 0:

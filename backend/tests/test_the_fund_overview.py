@@ -236,6 +236,18 @@ def test_unconvertible_amounts_outside_statement_value_do_not_hide_gap(client, e
     assert mapping.json()["gap"] == -100
 
 
+def test_reconciliation_alert_is_dated_to_the_measured_equity(client, engine_tables):
+    day = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+    iid = _institution(client)
+    _anchor(client, iid, 500, day)
+    _equity_point(1200, f"{day} 08:00:00")
+    _seed_usd(day=day)
+    client.put("/api/overview/trading-account", json={"institution_id": iid})
+    alert, = [a for a in client.get("/api/alerts").json()["items"] if a["kind"] == "reconciliation-gap"]
+    assert alert["ts"].startswith(f"{day}T08:00:00")
+    assert day in alert["detail"]
+
+
 def test_no_equity_on_statement_day_means_no_gap(client, engine_tables):
     day = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
     iid = _institution(client)

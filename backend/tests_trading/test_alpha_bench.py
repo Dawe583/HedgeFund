@@ -3,8 +3,10 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
+from sqlalchemy.orm import Session
 
 from trading import alpha_bench
+from trading.models import Candle, make_engine
 from trading.researcher_agent import bench_results
 
 
@@ -71,6 +73,7 @@ def test_holm_counts_complete_family_before_applying_practical_filters(monkeypat
     assert unavailable["tape"] == {
         "timeframe": "4h", "symbols": list("abcd"), "venues": venues,
         "first_bar": "2025-01-01 00:00:00", "last_bar": "2025-01-01 04:00:00",
+        "phase": "A",
     }
 
 
@@ -78,7 +81,7 @@ def test_bench_refuses_to_silently_shrink_the_declared_universe(monkeypatch):
     frame = pd.DataFrame({s: [1.0, 2.0] for s in "abc"})
     monkeypatch.setattr(alpha_bench, "iter_zoo", lambda: iter([]))
 
-    def load_panel(*args, venue):
+    def load_panel(*args, venue, open_before):
         assert venue == "test-venue"
         return {"close": frame}
 
@@ -98,13 +101,52 @@ def test_bench_rejects_a_gap_shared_by_all_continuous_tapes(monkeypatch):
         alpha_bench.run_bench("db", list("abcd"), "4h", venue="binance-usdm")
 
 
+def test_bench_excludes_boundary_and_later_candles_before_computing_factors(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'research.db'}"
+    engine = make_engine(url)
+    Candle.__table__.create(engine)
+    times = pd.date_range("2025-10-31 04:00", periods=8, freq="4h", tz="UTC")
+    with Session(engine) as session:
+        session.add_all([
+            Candle(symbol=s, venue="binance-usdm", timeframe="4h", instrument_type="perp",
+                   open_time=t.to_pydatetime(), open=1, high=1, low=1, close=1, volume=1)
+            for s in "abcd" for t in times
+        ])
+        session.commit()
+    engine.dispose()
+    seen = []
+
+    def factor(panel):
+        seen.extend(panel["close"].index)
+        return panel["close"]
+
+    monkeypatch.setattr(alpha_bench, "iter_zoo", lambda: iter([("test", factor, {})]))
+    rows = alpha_bench.run_bench(url, list("abcd"), "4h", venue="binance-usdm")
+    assert pd.to_datetime(seen, utc=True).equals(times[:4])
+    assert rows[0]["tape"]["last_bar"].startswith("2025-10-31 16:")
+    assert rows[0]["tape"]["phase"] == "A"
+
+
 def test_researcher_reads_an_explicit_bench_artifact(tmp_path):
     path = tmp_path / "alpha-bench.json"
     path.write_text(json.dumps([{
         "alpha": "example", "verdict": "alive", "mean_ic": 0.08,
         "methodology": alpha_bench.METHODOLOGY, "p_value_adjusted": 0.012,
+        "tape": {"phase": "A", "timeframe": "4h", "last_bar": "2025-10-31 16:00:00"},
     }]))
 
     evidence = bench_results(path)
     assert alpha_bench.METHODOLOGY in evidence
     assert "example | alive | mean_ic 0.0800 | adjusted p 0.012" in evidence
+
+
+@pytest.mark.parametrize("tape", [{}, {"phase": "A", "timeframe": "4h", "last_bar": "2025-10-31 20:00:00"}])
+def test_researcher_ignores_unbounded_alpha_artifacts(tmp_path, tape):
+    path = tmp_path / "alpha-bench.json"
+    path.write_text(json.dumps([{
+        "alpha": "held-out alpha", "verdict": "alive", "mean_ic": 0.08,
+        "methodology": alpha_bench.METHODOLOGY, "tape": tape,
+    }]))
+    evidence = bench_results(path)
+    assert "held-out alpha" not in evidence
+    assert "phase-A" in evidence

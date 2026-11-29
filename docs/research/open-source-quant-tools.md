@@ -33,8 +33,11 @@ To use this specific artifact in a researcher-agent run, pass
 
 Declare the universe, sample and factor family before looking at results.
 The command requires one explicit venue and rejects an incomplete declared
-universe. It runs the full vendored zoo for one universe and horizon. The
-bench refuses a continuous spot/perp tape if a bar is missing across all
+universe. It runs the full vendored zoo for one universe and horizon. Both
+factor inputs and forward-return endpoints use only candles whose scheduled
+close is strictly before the fixed phase-B split. The researcher agent skips
+legacy alpha-bench artifacts without those phase-A bounds; rerun the command
+to replace them. The bench refuses a continuous spot/perp tape if a bar is missing across all
 symbols, rather than compressing time. Equity tapes are measured in
 observed sessions, and per-symbol forward fill is unchanged. The Python API can
 screen a declared subset, but the correction then applies only to that

@@ -28,12 +28,22 @@ import pandas as pd
 
 import trading.factors.zoo.alpha101 as alpha101_pkg
 import trading.factors.zoo.gtja191 as gtja191_pkg
+from trading.search import OOS_SPLIT
 
-METHODOLOGY = "rank-ic-hac-holm-v1"
+METHODOLOGY = "rank-ic-hac-holm-phase-a-v2"
+
+
+def phase_a_open_cutoff(timeframe: str) -> pd.Timestamp:
+    duration = pd.Timedelta(timeframe)
+    if pd.isna(duration) or duration <= pd.Timedelta(0):
+        raise ValueError("timeframe must be a positive fixed bar duration")
+    # A candle that closes at the split is excluded along with later candles.
+    return OOS_SPLIT - duration
 
 
 def load_panel(
     research_db: str, symbols: list[str], timeframe: str, *, venue: str | None = None,
+    open_before: pd.Timestamp | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Wide OHLCV panel: column per symbol, aligned on the union index,
     forward-filled — the zoo's input contract. Rows where fewer than half
@@ -46,7 +56,10 @@ def load_panel(
     frames = {}
     with sf() as session:
         for sym in symbols:
-            df = load_candles_df(session, sym, timeframe, venue=venue)
+            df = load_candles_df(
+                session, sym, timeframe, venue=venue,
+                open_before=open_before.to_pydatetime() if open_before is not None else None,
+            )
             if not df.empty:
                 frames[sym] = df
     engine.dispose()
@@ -139,7 +152,7 @@ def run_bench(
     alpha_ids: list[str] | None = None,
     venue: str | None = None,
 ) -> list[dict]:
-    """Screen one declared factor family on forward `horizon`-bar returns."""
+    """Screen one declared factor family on phase-A forward `horizon`-bar returns."""
     from statsmodels.stats.multitest import multipletests
 
     if horizon < 1:
@@ -151,7 +164,8 @@ def run_bench(
     unknown = wanted - {alpha_id for alpha_id, _, _ in zoo}
     if unknown:
         raise ValueError(f"unknown alphas: {sorted(unknown)}")
-    panel = load_panel(research_db, symbols, timeframe, venue=venue)
+    open_before = phase_a_open_cutoff(timeframe)
+    panel = load_panel(research_db, symbols, timeframe, venue=venue, open_before=open_before)
     close = panel["close"]
     missing = set(symbols) - set(close.columns)
     if missing:
@@ -163,6 +177,7 @@ def run_bench(
     fwd = close.shift(-horizon) / close - 1.0
     tape = {
         "timeframe": timeframe, "symbols": list(close.columns),
+        "phase": "A",
         "venues": close.attrs.get("venues", dict.fromkeys(close.columns, venue)),
         "first_bar": str(close.index[0]), "last_bar": str(close.index[-1]),
     }

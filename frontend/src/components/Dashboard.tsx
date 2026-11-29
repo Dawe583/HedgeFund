@@ -114,20 +114,20 @@ function ChartCard({
     <section className={cardClass + " p-5"}>
       <header className="mb-5 flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h3 className="font-display text-sm font-medium uppercase leading-tight tracking-[0.14em] text-ink">{title}</h3>
+          <h3 className="font-display text-base font-medium leading-tight tracking-tight text-ink">{title}</h3>
           {subtitle && <p className="mt-0.5 text-xs text-ink-soft">{subtitle}</p>}
         </div>
-        <div className="flex shrink-0 gap-3 text-[0.65rem] uppercase tracking-wider">
+        <div className="flex shrink-0 gap-1 rounded-lg bg-tint p-1 text-xs">
           {(["chart", "table"] as const).map((v) => (
             <button
               key={v}
               onClick={() => setView(v)}
               aria-pressed={view === v}
               className={
-                "border-b transition " +
+                "rounded-md px-2.5 py-1 capitalize transition " +
                 (view === v
-                  ? "border-olive font-semibold text-ink"
-                  : "border-transparent text-ink-soft hover:text-ink")
+                  ? "bg-surface font-medium text-ink"
+                  : "text-ink-soft hover:text-ink")
               }
             >
               {v}
@@ -259,7 +259,7 @@ function Meter({ ratio }: { ratio: number | null }) {
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className={cardClass + " p-5"}>
-      <h3 className="mb-4 font-display text-sm font-medium uppercase leading-tight tracking-[0.14em] text-ink">{title}</h3>
+      <h3 className="mb-4 font-display text-base font-medium leading-tight tracking-tight text-ink">{title}</h3>
       {children}
     </section>
   );
@@ -336,19 +336,13 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="space-y-10">
-      {/* The hero, as a terminal header block: the one figure a desk reads
-          first, in the data voice at display size, and underneath it a dense
-          statistical strip — change over the recorded window, the tape's high
-          and low, what the figure is made of — every cell a fact the payloads
-          carry, in mono columns separated by hairlines. Nothing editorial:
-          this is the page's instrument panel, not its headline. */}
-      <section>
-        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
-          <p className="w-full font-mono text-[0.65rem] font-medium uppercase tracking-[0.14em] text-ink-soft sm:w-auto">
+    <div className="space-y-8">
+      <section className="wealth-summary" aria-label="Wealth summary">
+        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-3">
+          <h2 className="w-full text-sm font-medium text-ink-soft">
             Net worth
-          </p>
-          <span className="font-display text-5xl leading-none tracking-tight text-ink sm:text-6xl">
+          </h2>
+          <span className="wealth-value font-display text-ink">
             {inSummary.format(summary.net_worth)}
           </span>
           {delta != null && delta !== 0 && (
@@ -356,7 +350,7 @@ export default function Dashboard() {
               className={"font-mono text-sm tabular-nums " + (delta > 0 ? "text-up" : "text-down")}
               title={`Change over the recorded window, ${fmtFull(first.date)} to ${fmtFull(last.date)}`}
             >
-              {delta > 0 ? "▲ +" : "▼ −"}
+              {delta > 0 ? "+" : "−"}
               {money(last.base_currency).format(Math.abs(delta))}
             </span>
           )}
@@ -366,7 +360,7 @@ export default function Dashboard() {
             hairlines, each figure mono over its label. On a narrow window the
             row folds into two columns, which is what a strip does — it never
             scrolls, because every figure in it is the reader's own money. */}
-        <dl className="mt-5 grid grid-cols-2 border-y border-hair sm:grid-cols-4">
+        <dl className="mt-7 grid grid-cols-2 border-y border-hair sm:grid-cols-4">
           {[
             {
               label: "Window",
@@ -407,7 +401,7 @@ export default function Dashboard() {
                 (i === 2 ? "border-l-0 sm:border-l " : "")
               }
             >
-              <dt className="font-mono text-[0.6rem] uppercase tracking-[0.14em] text-ink-faint">
+              <dt className="text-xs font-medium text-ink-soft">
                 {cell.label}
               </dt>
               <dd className={"mt-0.5 font-mono text-sm tabular-nums " + cell.tone}>{cell.value}</dd>

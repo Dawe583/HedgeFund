@@ -77,11 +77,11 @@ export function StatusLine({
   });
 
   return (
-    <footer className="sticky bottom-0 z-10 mt-auto border-t border-rule bg-surface">
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-0.5 px-4 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-soft">
+    <footer className="sticky bottom-0 z-10 mt-auto border-t border-hair bg-surface">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-5 py-3 text-xs text-ink-soft sm:px-8">
         <span className="text-ink">{section}</span>
         <span className="flex items-center gap-1.5" title={reading.line}>
-          <span className={"inline-block h-2 w-2 " + lamp} aria-hidden="true" />
+          <span className={"inline-block h-1.5 w-1.5 rounded-full " + lamp} aria-hidden="true" />
           <span>ENG</span>
           <span className={tone === "warn" ? "text-warn" : tone === "up" ? "text-up" : "text-ink-soft"}>
             {reading.state}
@@ -89,14 +89,14 @@ export function StatusLine({
         </span>
         <button
           onClick={onOpenSheet}
-          className="ml-auto flex items-center gap-1.5 tracking-[0.14em] text-ink-soft transition hover:text-ink"
+          className="ml-auto flex items-center gap-1.5 text-ink-soft transition hover:text-ink"
           aria-label="Show the keyboard sheet"
         >
-          <kbd className="border border-rule px-1 text-ink">?</kbd>
+          <kbd className="rounded border border-rule px-1.5 py-0.5 text-ink">?</kbd>
           <span className="hidden sm:inline">keys</span>
         </button>
-        <span className="tabular-nums">{day}</span>
-        <span className="tabular-nums text-ink">{clock}</span>
+        <span className="hidden tabular-nums sm:inline">{day}</span>
+        <span className="font-mono tabular-nums text-ink">{clock}</span>
       </div>
     </footer>
   );

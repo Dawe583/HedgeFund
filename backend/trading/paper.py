@@ -364,49 +364,23 @@ class PaperEngine:
     async def _maybe_close_positions(self, session, bot: str, last_candle: dict) -> bool:
         bar_open = last_candle["open_time"]
         bar_open_utc = bar_open.replace(tzinfo=dt.UTC) if bar_open.tzinfo is None else bar_open
+        bar_key = f"pbar_{bot}_{SYMBOL}"
+        bar_time = bar_open_utc.timestamp()
+        if bar_time <= get_state(session, bar_key, float("-inf")):
+            return False
         interval_mins = _TF_MINUTES[BOT_SPECS[bot]["timeframe"]]
         close_at = bar_open_utc + dt.timedelta(minutes=interval_mins)
         positions = session.scalars(select(OpenPosition).where(
             OpenPosition.bot == bot, OpenPosition.symbol == SYMBOL,
         )).all()
         closed: list[Trade] = []
+        processed = False
         trail_mult = float(getattr(self.s, "trailing_stop_atr_mult", 1.0))
         for p in positions:
             entry = p.opened_at.replace(tzinfo=dt.UTC) if p.opened_at.tzinfo is None else p.opened_at
             if bar_open_utc < entry:
                 continue  # An overlapping bar's high and low may predate the fill.
-            # trailing stop: once open profit exceeds trail_mult × risk distance,
-            # ratchet SL to breakeven (+10% of the profit) — locks winners, rides trend.
-            try:
-                risk_d = abs(p.entry_price - p.stop_loss)
-                cur_px = float(last_candle["close"])
-                profit_d = (cur_px - p.entry_price) if p.side == "long" else (p.entry_price - cur_px)
-                if risk_d > 0 and profit_d > trail_mult * risk_d:
-                    new_sl = p.entry_price + (0.1 * profit_d if p.side == "long" else -0.1 * profit_d)
-                    if (p.side == "long" and new_sl > p.stop_loss) or (p.side == "short" and new_sl < p.stop_loss):
-                        p.stop_loss = new_sl
-                        session.commit()
-            except Exception:
-                pass
-            # ATR trailing ratchet (pure helper): re-anchor the stop at the
-            # best favourable extreme; only ever move it toward profit.
-            try:
-                _range = float(last_candle["high"]) - float(last_candle["low"])
-                _atr = _range if _range > 0 else abs(float(p.entry_price)) * 0.0005
-                _ref = p.entry_price
-                if p.side == "long":
-                    _ref = max(_ref, float(last_candle["high"]))
-                else:
-                    _ref = min(_ref, float(last_candle["low"]))
-                _trail = trailing_level(p.side, _ref, _atr, trail_mult)
-                if p.side == "long" and _trail > p.stop_loss:
-                    p.stop_loss = _trail
-                    session.commit()
-                elif p.side == "short" and _trail < p.stop_loss:
-                    p.stop_loss = _trail
-                    session.commit()
-            except Exception:
-                pass
+            processed = True
             # Time stop (pure helper): stale positions exit at market even if
             # neither SL nor TP was touched. Candle close time (not wall clock)
             # so WS gaps/backfills cannot prematurely age positions.
@@ -422,6 +396,7 @@ class PaperEngine:
                 else last_candle["low"] <= p.take_profit
             )
             if not (hit_sl or hit_tp or time_expired):
+                self._ratchet_stop(p, last_candle, trail_mult)
                 continue
             hit_sl_first = hit_sl  # conservative: stop first
             if time_expired and not (hit_sl or hit_tp):
@@ -451,7 +426,9 @@ class PaperEngine:
             session.delete(p)
             closed.append(trade)
             log.info("%s CLOSE @ %.2f pnl=%.4f", p.bot, exit_px, pnl)
-        session.commit()
+        if not processed:
+            return False
+        set_state(session, bar_key, bar_time)
         now_ts = dt.datetime.now(dt.UTC).timestamp()
         for t in closed:
             await self.learning.record_outcome(t)
@@ -464,6 +441,22 @@ class PaperEngine:
             except Exception:
                 log.exception("loss-streak guard record failed")
         return bool(closed)
+
+    @staticmethod
+    def _ratchet_stop(position: OpenPosition, candle: dict, multiplier: float) -> None:
+        # A stop derived from this candle can only activate on a later candle.
+        entry = position.entry_price
+        high, low = float(candle["high"]), float(candle["low"])
+        atr = high - low if high > low else abs(entry) * 0.0005
+        long = position.side == "long"
+        profit = (float(candle["close"]) - entry) * (1 if long else -1)
+        risk = abs(entry - position.stop_loss)
+        levels = [position.stop_loss, trailing_level(
+            position.side, max(entry, high) if long else min(entry, low), atr, multiplier,
+        )]
+        if risk > 0 and profit > multiplier * risk:
+            levels.append(entry + (0.1 * profit if long else -0.1 * profit))
+        position.stop_loss = max(levels) if long else min(levels)
 
     def _tuning(self, session) -> dict:
         """Live kv overrides from the dashboard (SET/autopilot) — no restart needed."""

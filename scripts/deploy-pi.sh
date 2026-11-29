@@ -118,11 +118,17 @@ fi
 
 # --- 3. reachability + rsync ---------------------------------------------------
 say "host: $host"
-ssh_opts="-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new"
+ssh_opts="-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o StrictHostKeyChecking=accept-new"
 # macOS has no `timeout`; coreutils installs it as `gtimeout`. With neither,
-# ConnectTimeout in ssh_opts is the bound.
+# the ConnectTimeout + ServerAlive opts above are the bound.
 TIMEOUT=$(command -v timeout || command -v gtimeout || true)
-if ! ${TIMEOUT:+$TIMEOUT 20} ssh $ssh_opts "$host" true 2>/tmp/deploy-pi-ssh-err; then
+ssh_ok=0
+if [ -n "$TIMEOUT" ]; then
+  "$TIMEOUT" 20 ssh $ssh_opts "$host" true 2>/tmp/deploy-pi-ssh-err || ssh_ok=1
+else
+  ssh $ssh_opts "$host" true 2>/tmp/deploy-pi-ssh-err || ssh_ok=1
+fi
+if [ "$ssh_ok" != 0 ]; then
   fail "$host does not answer SSH with key auth:
 $(cat /tmp/deploy-pi-ssh-err | head -3)
 First contact on a fresh Pi: ssh-copy-id $host  (then re-run).

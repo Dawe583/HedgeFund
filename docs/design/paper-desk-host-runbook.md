@@ -119,10 +119,17 @@ operating order, not the design.
 ### Step 1 — get the tree onto the Pi
 
 From the PC, either `scripts/deploy-pi.sh --host <pi>` (needs the deploy
-gate: clean tree, HEAD == `origin/main`) or a manual rsync with the same
-committed filter:
+gate: clean tree, HEAD == `origin/main`; on macOS it also needs GNU
+coreutils `timeout`/`gtimeout` or it relies on SSH's own connect
+timeout) or a manual rsync with the same committed filter — run it
+**from the directory containing your `HedgeFund/` checkout**, and build
+the dashboard artifact first or the web unit serves the API but no
+frontend (`frontend/dist` is gitignored and travels with the deploy,
+it is never built on the Pi):
 
 ```bash
+# from the directory containing the HedgeFund/ checkout
+(cd HedgeFund/frontend && npm ci && npm run build)
 rsync -a --filter='. scripts/pi-rsync-filter.txt' HedgeFund/ <pi>:HedgeFund/
 ```
 
@@ -144,6 +151,17 @@ list: tailscale auth + key expiry off, ssh keys toward the backup
 destination, `backend/.env` contents (`TRADING_ENGINE_TOKEN`,
 `HEDGEFUND_BACKUP_DEST`), fstab/swap SD-card measures.
 
+Between bootstrap and step 3 the engine runs with an empty roster and
+exits 0 under `Restart=always` — expected noise until the roster is
+seeded. On a re-run where `.env` and a roster already exist, the
+configured desk starts immediately; that is intended for a real
+install, not a scratch rehearsal.
+
+**Tailnet caveat (§4, D18):** until the M5 network-policy middleware
+lands, anything that reaches the dashboard can also write — reads and
+writes share the port. Keep write-capable peers LAN-side, or accept
+that the tailnet view is not read-only yet.
+
 ### Step 3 — seed the roster and verify
 
 Register the scratch roster into the Pi's trading DB (same command as
@@ -152,15 +170,23 @@ then check:
 
 ```bash
 curl -fsS -m 8 http://localhost:5830/api/health
-systemctl is-active hedgefund-engine hedgefund-web
+systemctl is-active hedgefund-engine hedgefund-web   # one line per unit; check each
+curl -fsS -m 8 http://localhost:5830/api/trading/status
 journalctl -u hedgefund-engine -n 30 --no-pager
 journalctl -u hedgefund-ops-check --since today --no-pager
 ```
 
-**Expected:** health 200; engine active with heartbeat rows aging < a
-heartbeat interval on `/api/trading/status`; backup timer producing a
-copy every 15 min under `~/hedgefund-backups` and (once
-`HEDGEFUND_BACKUP_DEST` + ssh keys are set) an off-Pi copy.
+**Expected:** health 200; **each** unit active — `is-active` exits 0
+when any one unit is, so read the lines; a live heartbeat on
+`/api/trading/status` (aging < a heartbeat interval — the same truth
+the dashboard lamp reads); backup timer producing a copy every 15 min
+under `~/hedgefund-backups` and (once `HEDGEFUND_BACKUP_DEST` + ssh
+keys are set) an off-Pi copy.
+
+**Backup scope:** the timer calls `app.backup` and covers the wealth
+DB (`DATABASE_URL`) only. A separate `TRADING_DATABASE_URL` file needs
+its own backup and restore — handoff P3 item 2 is the drill: one
+online-backup copy per file, `PRAGMA quick_check` on each restore.
 
 ### Step 4 — host sheet (fill once, keep beside this file)
 

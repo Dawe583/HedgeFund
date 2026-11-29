@@ -4,8 +4,11 @@ the legacy weights_blob guard, and WS kline parsing
 
 import datetime as dt
 
+import httpx
+import pytest
 from sqlalchemy import inspect, select, text
 
+from trading.feeds import binance
 from trading.feeds.binance import _kline_from_ws
 from trading.models import ModelVersion, init_schema, make_engine, make_session_factory
 
@@ -127,3 +130,24 @@ def test_parse_kline_drops_corrupt_ohlc():
     # valid candle still parses
     ok = _parse_kline([1, "100", "110", "95", "105", "10", 2])
     assert ok is not None and ok["high"] == 110 and ok["low"] == 95
+
+
+@pytest.mark.parametrize("market", ["spot", "perp"])
+@pytest.mark.parametrize("future_cutoff", [False, True])
+async def test_rest_backfill_excludes_the_forming_candle(monkeypatch, market, future_cutoff):
+    monkeypatch.setattr(binance, "_working_host", None)
+    monkeypatch.setattr(binance, "_working_fapi_host", None)
+    hour = 3_600_000
+    start = dt.datetime.now(dt.UTC).replace(microsecond=0) - dt.timedelta(hours=1) if future_cutoff else dt.datetime.fromtimestamp(0, dt.UTC)
+    start_ms = int(start.timestamp() * 1000)
+    end = start + dt.timedelta(minutes=150 if future_cutoff else 90)
+
+    async def fake_get(client, path, params):
+        return httpx.Response(200, request=httpx.Request("GET", f"https://example.test{path}"), json=[
+            [start_ms, "100", "110", "95", "105", "10", start_ms + hour - 1],
+            [start_ms + hour, "100", "110", "95", "105", "10", start_ms + 2 * hour - 1],
+        ])
+
+    monkeypatch.setattr(binance, "_get_with_retry", fake_get)
+    bar, = await binance.fetch_klines("BTCUSDT", "1h", start=start, end=end, market=market)
+    assert bar["open_time"] == start

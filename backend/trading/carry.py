@@ -9,9 +9,9 @@ strategies and a carry book is not one.
 
 Why this module exists instead of a kernel backtest: the hedge truth is a
 two-instrument pair (short perp / long spot or the mirror), and the kernel
-is single-instrument by design. The honest composite is computable exactly:
-funding cash settles at published instants that land on 4h bar opens, the
-basis noise is the measured perp/spot divergence on both venues' real
+is single-instrument by design. The composite assigns funding to its
+scheduled 4h bar open, allowing small timestamp jitter in the venue tape.
+Basis noise is the measured perp/spot divergence on both venues' real
 tapes, and transitions cost production taker fee plus conservative slippage
 on both legs. Nothing in the measurement is a simulation beyond the fill
 assumption at settlement instants — and that assumption is documented:
@@ -34,7 +34,6 @@ Causality invariants (each verified by the G-verdict's decomposition work):
 from __future__ import annotations
 
 import json
-import logging
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -42,15 +41,16 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-log = logging.getLogger(__name__)
-
 # Cost per leg per transition: production taker fee (4.5bp) plus conservative
 # slippage (4bp — twice the production 2bp base, matching the declaration's
 # mining). Both legs pay on every transition.
 LEG_COST = (0.045 + 0.04) / 100
 
 BARS_PER_YEAR = 6 * 365  # 4h grid
-SETTLEMENTS_PER_YEAR = 3 * 365
+BAR_INTERVAL = "4h"
+SETTLEMENT_INTERVAL = "8h"
+SETTLEMENT_JITTER = pd.Timedelta(seconds=1)
+SETTLEMENT_MODEL = "scheduled-8h-v1"
 # The re-specified floor (amendment 2026-11-28): the settlement, not the
 # trade, is the independent unit for accrual books. Both phases clear it
 # by construction; the floor exists so a future data-poor family cannot.
@@ -58,6 +58,10 @@ ACCRUAL_FLOOR = 500
 # Funding marks are venue truth from the first fully-marked settlement
 # (quantitative-audit-2026-11-28): unmarked events are noise, not data.
 CERTIFIABLE_FUNDING_START = pd.Timestamp("2023-11-01", tz="UTC")
+
+
+class CarryTapeError(ValueError):
+    """The tapes cannot certify this book at the declared cadence."""
 
 
 @dataclass
@@ -68,10 +72,56 @@ class CarryBookResult:
     pos_bars: np.ndarray  # position state per bar — phase diagnostics read this
     increments: np.ndarray  # per-bar PnL in units of notional
     transitions: int
-    accrual_events: int  # settlement events inside the run
+    settlement_bars: pd.DatetimeIndex
+    funding_capture: pd.Series  # settlements received or paid by an open position
     active_frac: float
     mean_capture: float  # mean received rate per exposed settlement
     noise_floor_ratio: float  # mean capture / noise of one event
+
+    @property
+    def accrual_events(self) -> int:
+        return len(self.settlement_bars)
+
+
+def _utc_index(values) -> pd.DatetimeIndex:
+    return pd.DatetimeIndex(pd.to_datetime(values, utc=True, format="mixed", errors="coerce"))
+
+
+def _aligned_tapes(funding, perp_close, spot_close):
+    perp_close = perp_close.set_axis(_utc_index(perp_close.index)).sort_index()
+    spot_close = spot_close.set_axis(_utc_index(spot_close.index)).sort_index()
+    if perp_close.index.hasnans or spot_close.index.hasnans:
+        raise CarryTapeError("paired candle timestamps must be valid UTC times")
+    if perp_close.empty or spot_close.empty:
+        raise CarryTapeError("no shared 4h bars between the perp and spot tapes")
+    common = perp_close.index.intersection(spot_close.index)
+    if common.empty:
+        raise CarryTapeError("no shared 4h bars between the perp and spot tapes")
+
+    start = max(perp_close.index[0], spot_close.index[0])
+    end = min(perp_close.index[-1], spot_close.index[-1])
+    expected = pd.date_range(start.ceil(BAR_INTERVAL), end, freq=BAR_INTERVAL)
+    if not (perp_close.index.is_unique and spot_close.index.is_unique and common.equals(expected)):
+        raise CarryTapeError("paired candles must be unique and cover a continuous UTC 4h grid")
+    closes = np.column_stack([
+        pd.to_numeric(leg.loc[common], errors="coerce").to_numpy(dtype=float)
+        for leg in (perp_close, spot_close)
+    ])
+    if not np.isfinite(closes).all() or (closes <= 0).any():
+        raise CarryTapeError("paired closes must be finite and positive")
+
+    raw_times = _utc_index(funding["funding_time"])
+    aligned = raw_times.round(SETTLEMENT_INTERVAL)
+    in_window = (aligned >= start) & (aligned <= end)
+    expected = common[common == common.floor(SETTLEMENT_INTERVAL)]
+    if raw_times.hasnans or (abs(raw_times[in_window] - aligned[in_window]) > SETTLEMENT_JITTER).any():
+        raise CarryTapeError("off-schedule funding timestamp")
+    if expected.empty or not aligned[in_window].equals(expected):
+        raise CarryTapeError("funding must cover each scheduled 8h settlement exactly once and in order")
+    rates = pd.to_numeric(funding.loc[in_window, "rate"], errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(rates).all():
+        raise CarryTapeError("funding rates must be finite")
+    return common, closes, expected, rates
 
 
 def run_carry_book(
@@ -93,16 +143,13 @@ def run_carry_book(
     same capture): exits to flat at regime zero-crossing, re-enters only
     after the trailing mean commits beyond the band.
     """
-    rates = funding["rate"].to_numpy(dtype=float)
-    times_raw = pd.DatetimeIndex(pd.to_datetime(funding["funding_time"], utc=True, format="mixed")).tz_localize(None)
+    times, closes, settlement_bars, rates = _aligned_tapes(funding, perp_close, spot_close)
 
     # position state machine, indexed by settlement
     pos_events = np.zeros(len(rates), dtype=int)
-    transitions = 0
     if regime_n is None:
         # always-on control: short-perp from the first settlement onward
         pos_events[:] = -1
-        transitions = 1
     else:
         regime = pd.Series(rates).rolling(regime_n, min_periods=max(3, regime_n // 3)).mean().shift(1).to_numpy()
         pos = 0
@@ -118,59 +165,32 @@ def run_carry_book(
                 newpos = 0
             elif pos == 1 and reg > 0:
                 newpos = 0
-            if newpos != pos:
-                transitions += 1
-                pos = newpos
+            pos = newpos
             pos_events[i] = pos
 
-    # per-bar decomposition on the shared 4h grid of both venues
-    common = perp_close.index.intersection(spot_close.index).sort_values()
-    if getattr(common, "tz", None) is not None:
-        common = common.tz_localize(None)
-    perp_ret = perp_close.loc[common].pct_change().fillna(0.0).to_numpy()
-    spot_ret = spot_close.loc[common].pct_change().fillna(0.0).to_numpy()
-    n_bars = len(common)
-    if n_bars == 0:
-        raise ValueError("no shared 4h bars between the perp and spot tapes")
-    increments = np.zeros(n_bars)
-    pos_bars = np.zeros(n_bars, dtype=int)
-    event_bar = np.array([int(np.searchsorted(common.values, np.datetime64(t))) for t in times_raw])
+    pos_bars = (pd.Series(pos_events, index=settlement_bars).reindex(times)
+                .ffill().fillna(0).to_numpy(dtype=int))
+    returns = closes[1:] / closes[:-1] - 1.0
+    increments = np.zeros(len(times))
+    increments[1:] = pos_bars[1:] * (returns[:, 0] - returns[:, 1])
 
-    cursor = 0
-    state = 0
-    for b in range(n_bars):
-        while cursor < len(times_raw) and event_bar[cursor] == b:
-            state = pos_events[cursor]
-            cursor += 1
-        pos_bars[b] = state
-
-    # funding cash at settlement bars, credited to the ACCRUING state (the
-    # pre-transition one); transition costs at the same bar, both legs.
-    accrual = 0
-    prev_pos = 0
-    for i in range(len(times_raw)):
-        b = event_bar[i]
-        if b < n_bars:
-            accrual += 1
-            if prev_pos != 0:
-                increments[b] += -prev_pos * rates[i]
-            if pos_events[i] != prev_pos:
-                increments[b] -= 2 * LEG_COST
-        prev_pos = pos_events[i]
-    # hedge noise on every positioned bar: the measured basis divergence
-    increments += pos_bars * (perp_ret - spot_ret)
-
-    active = pos_events != 0
-    received = -pos_events[active] * rates[active]
+    # Credit the position that accrued funding, before charging for any transition.
+    previous = np.r_[0, pos_events[:-1]]
+    changed = pos_events != previous
+    funding_pnl = -previous * rates
+    increments[times.get_indexer(settlement_bars)] += funding_pnl - changed * (2 * LEG_COST)
+    active = previous != 0
+    received = pd.Series(funding_pnl[active], index=settlement_bars[active])
     mean_capture = float(received.mean()) if len(received) else 0.0
-    noise_event = float(received.std()) if len(received) else 0.0
+    noise_event = float(received.std(ddof=0)) if len(received) else 0.0
 
     return CarryBookResult(
-        times=common,
+        times=times,
         pos_bars=pos_bars,
         increments=increments,
-        transitions=transitions,
-        accrual_events=accrual,
+        transitions=int(changed.sum()),
+        settlement_bars=settlement_bars,
+        funding_capture=received,
         active_frac=float((pos_bars != 0).mean()),
         mean_capture=mean_capture,
         noise_floor_ratio=float(mean_capture / noise_event) if noise_event else 0.0,
@@ -186,22 +206,22 @@ def _load_tapes(research_db: str, symbol: str):
             "select funding_time, rate from funding_rates where symbol=?"
             " and funding_time >= ? order by funding_time",
             conn,
-            params=(symbol.upper(), str(CERTIFIABLE_FUNDING_START)),
+            params=(symbol.upper(), CERTIFIABLE_FUNDING_START.date().isoformat()),
         )
         if len(fr) == 0:
-            raise SystemExit(f"no funding events for {symbol} — run ingest first")
+            raise CarryTapeError(f"no funding events for {symbol} — run ingest first")
 
         def closes(venue: str) -> pd.Series:
             df = pd.read_sql(
                 "select open_time, close from candles where symbol=? and timeframe='4h'"
                 " and venue=? and open_time >= ? order by open_time",
                 conn,
-                params=(symbol.upper(), venue, str(CERTIFIABLE_FUNDING_START)),
+                params=(symbol.upper(), venue, CERTIFIABLE_FUNDING_START.date().isoformat()),
             )
             if df.empty:
-                raise SystemExit(f"no 4h candles for {symbol} on {venue} — run ingest first")
-            idx = pd.DatetimeIndex(pd.to_datetime(df["open_time"], utc=True, format="mixed")).tz_localize(None)
-            return pd.Series(df["close"].to_numpy(dtype=float), index=idx)
+                raise CarryTapeError(f"no 4h candles for {symbol} on {venue} — run ingest first")
+            idx = _utc_index(df["open_time"])
+            return pd.Series(df["close"].to_numpy(), index=idx)
 
         return fr, closes("binance-usdm"), closes("binance")
     finally:
@@ -230,28 +250,51 @@ def evaluate_carry_candidate(
     - permutation/MC tiers NULL — no discrete trade ordering exists, and
       the entries-null question is answered by the grid's always-on control.
     """
-    from trading.search import apply_ledger_power, in_sample, ledger_append, out_of_sample
+    from trading.search import OOS_SPLIT, apply_ledger_power, ledger_append, out_of_sample
     from trading.validation import bootstrap_sharpe_ci, walk_forward_analysis
 
     if phase not in ("A", "B"):
         raise ValueError(f"phase must be A or B, got {phase!r}")
     started = time.monotonic()
 
-    fr, perp, spot = _load_tapes(research_db, symbol)
-    result = run_carry_book(
-        fr, perp, spot,
-        regime_n=candidate.params.get("regime_n"),
-        band=float(candidate.params.get("band", 0.0)),
-    )
-
-    # the full causal run first, the phase slice of increments after —
-    # the regime trailing into the first out-of-sample settlement is causal
-    # use of history, never leakage.
-    incr = pd.Series(result.increments, index=result.times)
-    frame = incr.to_frame("increment")
-    sliced = in_sample(frame) if phase == "A" else out_of_sample(frame)
-    if len(sliced) == 0:
-        raise SystemExit(f"no bars in phase {phase} for {symbol}")
+    row = {
+        "ts": pd.Timestamp.now(tz="UTC").isoformat(),
+        "family": candidate.family,
+        "candidate": candidate.name,
+        "symbol": symbol.upper(),
+        "timeframe": candidate.timeframe,
+        "params_json": json.dumps({**candidate.params, "settlement_model": SETTLEMENT_MODEL}, sort_keys=True),
+        "phase": phase,
+        "rails": "n/a — accrual book: permanent positions, no stops, rails do not apply",
+        "seed": seed,
+        "venue": "binance-usdm+binance-spot",
+    }
+    try:
+        fr, perp, spot = _load_tapes(research_db, symbol)
+        if phase == "A":
+            last_bar = OOS_SPLIT - pd.Timedelta(BAR_INTERVAL)
+            perp, spot = perp.loc[perp.index < OOS_SPLIT], spot.loc[spot.index < OOS_SPLIT]
+            if any(not {CERTIFIABLE_FUNDING_START, last_bar}.issubset(leg.index) for leg in (perp, spot)):
+                raise CarryTapeError("paired candles must span the declared phase A window")
+        result = run_carry_book(
+            fr, perp, spot,
+            regime_n=candidate.params.get("regime_n"),
+            band=float(candidate.params.get("band", 0.0)),
+        )
+        # Phase B keeps the earlier bars for causal warm-up, not measurement.
+        frame = pd.DataFrame({
+            "increment": result.increments,
+            "settled": result.times.isin(result.settlement_bars),
+            "position": result.pos_bars,
+            "transition": result.pos_bars != np.r_[0, result.pos_bars[:-1]],
+        }, index=result.times)
+        sliced = frame if phase == "A" else out_of_sample(frame)
+        if sliced.empty:
+            raise CarryTapeError(f"no bars in phase {phase} for {symbol}")
+    except CarryTapeError as exc:
+        row.update(verdict="untestable", reasons_json=json.dumps([str(exc)]),
+                   elapsed_s=round(time.monotonic() - started, 2))
+        return {"id": ledger_append(conn, row), **row}
     incr_phase = sliced["increment"].to_numpy()
     times_phase = sliced.index
 
@@ -265,15 +308,7 @@ def evaluate_carry_candidate(
     bs = bootstrap_sharpe_ci(equity, seed=seed, bars_per_year=BARS_PER_YEAR, initial_capital=initial)
     wf = walk_forward_analysis(equity, [], n_windows=5, bars_per_year=BARS_PER_YEAR, initial_capital=initial)
 
-    # accrual floor counts the phase's own settlement events: events whose
-    # bar falls inside the sliced window
-    event_bars = pd.DatetimeIndex(pd.to_datetime(fr["funding_time"], utc=True, format="mixed")).tz_localize(None)
-    # comparison goes through tz-naive instants: the sliced frame carries
-    # whatever the store's round-trip produced and pandas refuses mixed
-    # awareness — same discipline as validate_core's nanosecond arithmetic.
-    phase_lo = pd.Timestamp(times_phase[0]).tz_localize(None) if getattr(times_phase[0], "tzinfo", None) else times_phase[0]
-    phase_hi = pd.Timestamp(times_phase[-1]).tz_localize(None) if getattr(times_phase[-1], "tzinfo", None) else times_phase[-1]
-    phase_events = int(((event_bars >= phase_lo) & (event_bars <= phase_hi)).sum())
+    phase_events = int(sliced["settled"].sum())
 
     reasons: list[str] = []
     ci_lo = bs.get("ci_lower")
@@ -294,24 +329,14 @@ def evaluate_carry_candidate(
         verdict = "untestable"
         reasons.insert(0, "statistics inconclusive — an empty verdict, not evidence")
 
-    # carry-specific diagnostics — provenance, never gates. Transitions and
-    # exposure are counted over the PHASE's own bars, not the full causal
-    # run: the phase is what the verdict measures, and a number the row
-    # cannot be read against is provenance fiction (same discipline as the
-    # kernel path's data_start/data_end).
-    # the state series' index is tz-naive (the candle store's round-trip
-    # discipline) while the sliced phase index is whatever in_sample
-    # localized — lookup goes through naive instants, same discipline as
-    # every other comparison in this module.
-    state_bars = pd.Series(result.pos_bars, index=result.times)
-    naive_phase = pd.DatetimeIndex(times_phase).tz_localize(None)
-    state_phase = state_bars.loc[naive_phase]
-    phase_transitions = int((state_phase.diff().fillna(0) != 0).sum())
+    phase_transitions = int(sliced["transition"].sum())
+    phase_capture = result.funding_capture[result.funding_capture.index.isin(times_phase)]
+    noise = phase_capture.std(ddof=0)
     ret_stats = {
         "transitions": phase_transitions,
         "accrual_events": phase_events,
-        "active_frac": round(float((state_phase != 0).mean()), 3),
-        "noise_floor_ratio": round(result.noise_floor_ratio, 3),
+        "active_frac": round(float((sliced["position"] != 0).mean()), 3),
+        "noise_floor_ratio": round(float(phase_capture.mean() / noise), 3) if noise > 0 else 0.0,
         "total_return_pct": round(float(equity.iloc[-1] / initial - 1) * 100, 2),
     }
 
@@ -322,14 +347,7 @@ def evaluate_carry_candidate(
     losses = -incr_phase[incr_phase < 0].sum()
     pf = float(gains / losses) if losses > 0 else None
 
-    row = {
-        "ts": pd.Timestamp.now(tz="UTC").isoformat(),
-        "family": candidate.family,
-        "candidate": candidate.name,
-        "symbol": symbol.upper(),
-        "timeframe": candidate.timeframe,
-        "params_json": json.dumps(candidate.params, sort_keys=True),
-        "phase": phase,
+    row.update({
         "verdict": verdict,
         # transitions are the accrual book's trade analogue — few BY DESIGN,
         # and the floor that would reject them is re-specified in writing
@@ -341,11 +359,9 @@ def evaluate_carry_candidate(
         "sharpe": bs.get("observed_sharpe"),
         "profit_factor": pf,
         "max_dd_pct": round(max_dd, 2),
-        "rails": "n/a — accrual book: permanent positions, no stops, rails do not apply",
         "data_start": str(times_phase[0]),
         "data_end": str(times_phase[-1]),
         "data_rows": len(times_phase),
-        "seed": seed,
         "reasons_json": json.dumps(
             reasons + [
                 "accrual book: permutation/MC tiers NULL by amendment 2026-11-28 — no trade ordering exists to permute",
@@ -354,8 +370,7 @@ def evaluate_carry_candidate(
         ),
         "elapsed_s": elapsed,
         "wf_windows_json": json.dumps(wf.get("windows", [])),
-        "venue": "binance-usdm+binance-spot",
-    }
+    })
     apply_ledger_power(conn, row, bs)
     row_id = ledger_append(conn, row)
     return {"id": row_id, **row}

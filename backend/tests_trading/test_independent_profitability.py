@@ -1,8 +1,13 @@
+from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile
+
+import httpx
 import numpy as np
 import pandas as pd
 import pytest
 
-from scripts.independent_profitability import align_funding, carry_pnl, summarize_carry
+from scripts.independent_profitability import align_funding, archive_file, carry_pnl, summarize_carry
 
 
 def test_funding_jitter_lands_on_its_settlement_and_missing_events_fail():
@@ -51,3 +56,28 @@ def test_bootstrap_keeps_round_trip_cost_fixed_when_gross_pnl_is_zero():
 
     assert report["excess_ci_14d"] == pytest.approx([-0.002, -0.002])
     assert report["excess_ci_28d"] == pytest.approx([-0.002, -0.002])
+
+
+def test_invalid_archive_cache_is_refetched_on_next_run(tmp_path):
+    folder, stem, date = "funding", "test", "2026-01"
+    filename = f"{stem}-{date}.zip"
+    path = tmp_path / folder / filename
+    path.parent.mkdir()
+    path.write_bytes(b"corrupt download")
+    blob = BytesIO()
+    with ZipFile(blob, "w") as zipped:
+        zipped.writestr(f"{stem}-{date}.csv", "1,2\n")
+    data = blob.getvalue()
+    digest = sha256(data).hexdigest()
+    checksum = f"{digest}  {filename}\n".encode()
+
+    def serve(request):
+        return httpx.Response(200, content=checksum if request.url.path.endswith(".CHECKSUM") else data)
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        with pytest.raises(ValueError, match="archive checksum mismatch"):
+            archive_file(client, tmp_path, folder, stem, date)
+        frame, (_, verified) = archive_file(client, tmp_path, folder, stem, date)
+
+    assert verified == digest
+    assert frame.values.tolist() == [[1, 2]]

@@ -31,11 +31,15 @@ def fetch(client, url, path):
 
 
 def archive_file(client, cache, folder, stem, date):
-    key = f"{folder}/{stem}-{date}.zip"
-    data = fetch(client, f"{ARCHIVE}/{key}", cache / key)
-    checksum = fetch(client, f"{ARCHIVE}/{key}.CHECKSUM", cache / (key + ".CHECKSUM"))
+    filename = f"{stem}-{date}.zip"
+    key = f"{folder}/{filename}"
+    archive_path, checksum_path = cache / key, cache / (key + ".CHECKSUM")
+    data = fetch(client, f"{ARCHIVE}/{key}", archive_path)
+    checksum = fetch(client, f"{ARCHIVE}/{key}.CHECKSUM", checksum_path)
     digest = sha256(data).hexdigest()
-    if checksum.decode().split() != [digest, key.rsplit("/", 1)[-1]]:
+    if checksum.split() != [digest.encode(), filename.encode()]:
+        archive_path.unlink(missing_ok=True)
+        checksum_path.unlink(missing_ok=True)
         raise ValueError(f"archive checksum mismatch: {key}")
     with ZipFile(BytesIO(data)) as zipped:
         frame = pd.read_csv(BytesIO(zipped.read(f"{stem}-{date}.csv")), header=None)

@@ -20,6 +20,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import asdict
+from pathlib import Path
 
 import pandas as pd
 
@@ -179,7 +181,6 @@ def evaluate_cell(payload: dict) -> dict:
                 cfg=cfg,
                 symbol=payload["symbol"],
             )
-            return {k: row[k] for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
         except BaseException as exc:
             # SystemExit included — load_frame uses it for missing data, and
             # a missing-data evaluation is an evaluation that failed: the
@@ -216,6 +217,16 @@ def evaluate_cell(payload: dict) -> dict:
             row_id = ledger_append(conn, err_row)
             return {"id": row_id, "candidate": candidate.name, "symbol": err_row["symbol"],
                     "verdict": "error", "error": str(exc)}
+        summary = {k: row[k] for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
+        if payload.get("spa"):
+            core = row["core"]
+            summary["_spa"] = {
+                "equity": core["result"].equity,
+                "execution": core["validation_payload"]["execution"],
+                "venue": row["venue"],
+                "config": asdict(cfg),
+            }
+        return summary
     finally:
         conn.close()
 
@@ -232,7 +243,20 @@ def main(argv=None) -> int:
     p.add_argument("--db", default="sqlite:////Users/dawe/Developer/HedgeFund/backend/data/research.db")
     p.add_argument("--venue", default=None, help="tape to measure, e.g. binance-usdm — default: the candidate's declared venue, else store preference (perp truth first)")
     p.add_argument("--snapshot-out", help="ledger snapshot path (default: next to the research database)")
+    p.add_argument("--spa-out", type=Path, help="write a phase-A ARCH strategy comparison to a new JSON file")
+    p.add_argument("--spa-benchmark", help="benchmark for --spa-out: cash (zero return) or a candidate name")
+    p.add_argument("--spa-block-size", type=int, help="expected stationary bootstrap block length in signal bars")
     args = p.parse_args(argv)
+
+    if any(arg is not None for arg in (args.spa_out, args.spa_benchmark, args.spa_block_size)):
+        if not args.spa_out or not args.spa_benchmark or args.spa_block_size is None:
+            p.error("--spa-out, --spa-benchmark and --spa-block-size are required together")
+        if args.phase != "A" or args.candidates is not None or args.basket or not args.venue:
+            p.error("SPA requires phase A, an explicit --venue, and a full non-basket candidate grid")
+        if args.spa_block_size < 2 or args.seed < 0:
+            p.error("SPA needs --spa-block-size of at least 2 and a nonnegative --seed")
+        if args.spa_out.exists():
+            p.error("--spa-out must be a new file")
 
     from trading.candidates import GRIDS
 
@@ -241,6 +265,8 @@ def main(argv=None) -> int:
         raise SystemExit(f"unknown family {args.family!r}; declared families: {sorted(GRIDS)}")
 
     candidates = grid_fn()
+    if args.spa_out and any(c.bot_key in {"alphabasket", "carrybook", "xsbasket"} for c in candidates):
+        p.error("SPA currently supports only single-instrument kernel strategies")
     if args.candidates:
         wanted = set(args.candidates.split(","))
         candidates = [c for c in candidates if c.name in wanted]
@@ -249,6 +275,8 @@ def main(argv=None) -> int:
             raise SystemExit(f"unknown candidates: {sorted(missing)}")
     if args.symbols:
         override = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
+        if args.spa_out and any(not set(override).issubset(c.symbols) for c in candidates):
+            p.error("SPA needs a symbol declared by every candidate in the grid")
         for c in candidates:
             c.symbols = override
     if not candidates:
@@ -258,6 +286,10 @@ def main(argv=None) -> int:
     # read from, deliberate: the search's diary is a research artifact, and
     # one file means one backup carries both
     ledger_path = args.db.split("///")[-1] if "///" in args.db else args.db.removeprefix("sqlite:///")
+    if args.spa_out:
+        snapshot_path = Path(args.snapshot_out) if args.snapshot_out else Path(ledger_path).with_name("ledger_snapshot.json")
+        if args.spa_out.resolve() == snapshot_path.resolve():
+            p.error("--spa-out must be separate from the ledger snapshot path")
 
     basket_syms = None
     if args.basket:
@@ -303,14 +335,33 @@ def main(argv=None) -> int:
                 "venue": args.venue or cand.venue,
             })
 
+    if args.spa_out:
+        if len(cells) != len(candidates) or len({(c["symbol"], c["timeframe"]) for c in cells}) != 1:
+            p.error("SPA needs a single symbol and timeframe (use --symbols SYMBOL)")
+        if any(c.venue not in (None, args.venue) for c in candidates):
+            p.error("SPA needs a venue compatible with every declared candidate")
+        names = {c.name for c in candidates}
+        if len(names) != len(candidates) or "cash" in names:
+            p.error("SPA requires unique candidate names other than the reserved 'cash'")
+        if args.spa_benchmark != "cash" and args.spa_benchmark not in names:
+            p.error("SPA benchmark must be cash or a declared candidate in this grid")
+        if len(names - {args.spa_benchmark}) < 2:
+            p.error("SPA needs at least two alternative candidates")
+        for cell in cells:
+            cell["spa"] = True
+
     print(json.dumps({"event": "sweep_start", "cells": len(cells), "candidates": len(candidates),
                       "phase": args.phase, "jobs": args.jobs}), flush=True)
 
     results = []
+
+    def record_result(row: dict) -> None:
+        results.append(row)
+        print(json.dumps({"event": "cell", **{k: v for k, v in row.items() if k != "_spa"}}, default=str), flush=True)
+
     if args.jobs <= 1:
         for cell in cells:
-            results.append(evaluate_cell(cell))
-            print(json.dumps({"event": "cell", **results[-1]}), flush=True)
+            record_result(evaluate_cell(cell))
     else:
         from concurrent.futures import ProcessPoolExecutor, as_completed
 
@@ -324,8 +375,7 @@ def main(argv=None) -> int:
                     row = {"candidate": cell["candidate"],
                            "symbol": cell.get("symbol") or "+".join(cell.get("basket") or []),
                            "verdict": "error", "error": str(exc)}
-                results.append(row)
-                print(json.dumps({"event": "cell", **row}, default=str), flush=True)
+                record_result(row)
 
     validated = sum(1 for r in results if r.get("verdict") == "validated")
     errors = sum(1 for r in results if r.get("verdict") == "error")
@@ -340,6 +390,21 @@ def main(argv=None) -> int:
         export_ledger_snapshot(ledger_path, out_path=args.snapshot_out)
     except Exception:
         pass  # the sweep's own output is primary; the snapshot is a mirror
+    if args.spa_out:
+        from trading.spa_bench import strategy_comparison
+
+        try:
+            report = strategy_comparison(
+                results, family=args.family, timeframe=cells[0]["timeframe"], venue=args.venue,
+                benchmark=args.spa_benchmark, block_size=args.spa_block_size, seed=args.seed,
+            )
+            encoded = json.dumps(report, indent=2, allow_nan=False)
+            with args.spa_out.open("x") as output:
+                output.write(encoded + "\n")
+        except (ValueError, OSError) as exc:
+            print(json.dumps({"event": "spa_error", "error": str(exc)}), flush=True)
+            return 1
+        print(json.dumps({"event": "spa_report", "path": str(args.spa_out)}), flush=True)
     return 0 if errors == 0 else 1
 
 

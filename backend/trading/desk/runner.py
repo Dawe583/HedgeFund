@@ -147,11 +147,20 @@ def build_desk(args):
     if hyperliquid:
         from trading.desk.hyperliquid import build_hyperliquid_desk
 
+        # The HL book is isolated; the control plane is not — the
+        # dashboard's kill-switch row and heartbeat lamp live in the
+        # configured database_url, so the desk reads halts from it and the
+        # runner writes heartbeats to it as well.
+        control_engine = make_engine(get_settings().database_url)
+        init_schema(control_engine)
+        control_factory = make_session_factory(control_engine)
+
         return build_hyperliquid_desk(
             specs=specs,
             session_factory=session_factory,
             feed_stale_after_s=args.stale_after,
             halt_sentinel_path=paper_dir / "HALT",
+            control_session_factory=control_factory,
         )
     from trading.desk.live import build_production_desk, seed_drop_forming_bar
 
@@ -257,24 +266,30 @@ def write_heartbeats(desk, running: bool) -> None:
 
     from trading.models import BotStatus
 
-    session = desk.session_factory()
-    try:
-        for spec in desk.specs:
-            row = session.get(BotStatus, spec.bot)
-            if row is None:
-                row = BotStatus(name=spec.bot, mode="paper")
-                session.add(row)
-            row.running = running
-            row.last_heartbeat = dt.datetime.now(dt.UTC)
-            row.note = f"desk kernel | {len(desk.states[spec.bot].positions)} positions"
-        session.commit()
-        desk.heartbeat_failures = 0
-    except Exception:
-        session.rollback()
-        desk.heartbeat_failures = getattr(desk, "heartbeat_failures", 0) + 1
-        log.exception("heartbeat write failed — engine lamp will read offline")
-    finally:
-        session.close()
+    factories = [desk.session_factory]
+    control_factory = getattr(desk, "control_session_factory", None)
+    if control_factory is not None:
+        factories.append(control_factory)
+    failures = 0
+    for factory in factories:
+        session = factory()
+        try:
+            for spec in desk.specs:
+                row = session.get(BotStatus, spec.bot)
+                if row is None:
+                    row = BotStatus(name=spec.bot, mode="paper")
+                    session.add(row)
+                row.running = running
+                row.last_heartbeat = dt.datetime.now(dt.UTC)
+                row.note = f"desk kernel | {len(desk.states[spec.bot].positions)} positions"
+            session.commit()
+        except Exception:
+            session.rollback()
+            failures += 1
+            log.exception("heartbeat write failed — engine lamp will read offline")
+        finally:
+            session.close()
+    desk.heartbeat_failures = getattr(desk, "heartbeat_failures", 0) + failures if failures else 0
 
 
 

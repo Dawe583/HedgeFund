@@ -55,6 +55,29 @@ def test_reset_kill_state_clears_every_trip_latch(session_factory):
         session.close()
 
 
+def test_manual_halt_check_reads_the_control_book(session_factory):
+    """A venue with a separate book (Hyperliquid) must still answer the
+    dashboard's kill-switch: the desk's halt check reads its own book AND
+    the control db the API writes, so a row tripped only in the control
+    db halts entries."""
+    from trading.desk.node import DeskNode, DeskSpec
+    from trading.bots.random_control_bot import RandomControl
+    from trading.models import init_schema, make_engine, make_session_factory
+
+    control_factory = session_factory
+    book_engine = make_engine("sqlite://")
+    init_schema(book_engine)
+    book_factory = make_session_factory(book_engine)
+
+    spec = DeskSpec(bot="randomctl-v1", symbol="XYZ", timeframe="1h", strategy_cls=RandomControl)
+    desk = DeskNode(specs=[spec], session_factory=book_factory,
+                    seed_history=lambda s, t: [], control_session_factory=control_factory)
+
+    assert desk._manual_halt_check() is False
+    set_killswitch(control_factory, True, note="test")
+    assert desk._manual_halt_check() is True
+
+
 def test_reset_kill_state_without_any_trip_is_a_noop(session_factory):
     """A reset against a clean store must not invent latch rows — the latch
     keys exist only where a trip wrote them (the legacy engine reads its

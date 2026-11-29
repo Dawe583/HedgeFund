@@ -46,17 +46,17 @@ def load_symbol(conn: sqlite3.Connection, symbol: str) -> dict:
         conn, params=(symbol, WINDOW_START, WINDOW_END),
     )
 
-    def closes(venue: str) -> pd.Series:
+    def candles(venue: str) -> pd.DataFrame:
         df = pd.read_sql(
-            "select open_time, close from candles where symbol=? and timeframe='4h' and venue=?"
+            "select open_time, open, close from candles where symbol=? and timeframe='4h' and venue=?"
             " and open_time >= ? and open_time < ? order by open_time",
             conn, params=(symbol, venue, WINDOW_START, WINDOW_END),
             parse_dates={"open_time": {"utc": True, "format": "mixed"}},
         )
-        return df.set_index("open_time")["close"]
-    perp, spot = closes("binance-usdm"), closes("binance")
+        return df.set_index("open_time")
+    perp, spot = candles("binance-usdm"), candles("binance")
     common = perp.index.intersection(spot.index)
-    basis = (perp.loc[common] / spot.loc[common] - 1.0)
+    basis = perp.loc[common, "close"] / spot.loc[common, "close"] - 1.0
     return {"funding": fr, "perp": perp, "spot": spot, "basis": basis}
 
 

@@ -11,21 +11,18 @@ Why this module exists instead of a kernel backtest: the hedge truth is a
 two-instrument pair (short perp / long spot or the mirror), and the kernel
 is single-instrument by design. The composite assigns funding to its
 scheduled 4h bar open, allowing small timestamp jitter in the venue tape.
-Basis noise is the measured perp/spot divergence on both venues' real
-tapes, and transitions cost production taker fee plus conservative slippage
-on both legs. Nothing in the measurement is a simulation beyond the fill
-assumption at settlement instants — and that assumption is documented:
-predicted funding is published before the settlement instant and the
-trailing regime uses only completed settlements, so entry-at-settlement is
-operationally real, not a backtest convenience.
+Basis noise is the observed perp/spot divergence on both venue tapes,
+measured at equal normalized leg notionals. Settlement opens proxy fills;
+they are not evidence that the two legs can execute at those prices.
+Transitions charge taker fees and estimated slippage on both legs.
 
 Causality invariants (each verified by the G-verdict's decomposition work):
 
 - the trailing regime mean shifts one event — no settlement decides itself;
 - funding cash is credited to the position that ACCRUED it — the state
   before the settlement's transition, never the new one;
-- state changes apply from the settlement bar's own increment onward, so
-  a book entering at the settlement open is exposed for exactly that bar;
+- on a transition, the prior position marks to the settlement open and
+  the new position earns the open-to-close move, not the preceding gap;
 - phase slicing happens on increments AFTER the full causal run — the
   trailing regime at any boundary uses only settlements strictly before it,
   which is causal use of history, the same shape as the kernel's warm-up.
@@ -50,7 +47,7 @@ BARS_PER_YEAR = 6 * 365  # 4h grid
 BAR_INTERVAL = "4h"
 SETTLEMENT_INTERVAL = "8h"
 SETTLEMENT_JITTER = pd.Timedelta(seconds=1)
-SETTLEMENT_MODEL = "scheduled-8h-v1"
+SETTLEMENT_MODEL = "scheduled-8h-open-fills-v2"
 # The re-specified floor (amendment 2026-11-28): the settlement, not the
 # trade, is the independent unit for accrual books. Both phases clear it
 # by construction; the floor exists so a future data-poor family cannot.
@@ -87,28 +84,30 @@ def _utc_index(values) -> pd.DatetimeIndex:
     return pd.DatetimeIndex(pd.to_datetime(values, utc=True, format="mixed", errors="coerce"))
 
 
-def _aligned_tapes(funding, perp_close, spot_close):
-    perp_close = perp_close.set_axis(_utc_index(perp_close.index)).sort_index()
-    spot_close = spot_close.set_axis(_utc_index(spot_close.index)).sort_index()
-    if perp_close.index.hasnans or spot_close.index.hasnans:
+def _aligned_tapes(funding, perp, spot):
+    perp = perp.set_axis(_utc_index(perp.index)).sort_index()
+    spot = spot.set_axis(_utc_index(spot.index)).sort_index()
+    if perp.index.hasnans or spot.index.hasnans:
         raise CarryTapeError("paired candle timestamps must be valid UTC times")
-    if perp_close.empty or spot_close.empty:
-        raise CarryTapeError("no shared 4h bars between the perp and spot tapes")
-    common = perp_close.index.intersection(spot_close.index)
+    common = perp.index.intersection(spot.index)
     if common.empty:
         raise CarryTapeError("no shared 4h bars between the perp and spot tapes")
 
-    start = max(perp_close.index[0], spot_close.index[0])
-    end = min(perp_close.index[-1], spot_close.index[-1])
+    start = max(perp.index[0], spot.index[0])
+    end = min(perp.index[-1], spot.index[-1])
     expected = pd.date_range(start.ceil(BAR_INTERVAL), end, freq=BAR_INTERVAL)
-    if not (perp_close.index.is_unique and spot_close.index.is_unique and common.equals(expected)):
+    if not (perp.index.is_unique and spot.index.is_unique and common.equals(expected)):
         raise CarryTapeError("paired candles must be unique and cover a continuous UTC 4h grid")
-    closes = np.column_stack([
-        pd.to_numeric(leg.loc[common], errors="coerce").to_numpy(dtype=float)
-        for leg in (perp_close, spot_close)
-    ])
-    if not np.isfinite(closes).all() or (closes <= 0).any():
-        raise CarryTapeError("paired closes must be finite and positive")
+    if any(not {"open", "close"}.issubset(leg.columns) for leg in (perp, spot)):
+        raise CarryTapeError("paired candles must include opens and closes")
+    prices = [
+        leg.loc[common, ["open", "close"]].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+        for leg in (perp, spot)
+    ]
+    if any(not np.isfinite(leg).all() or (leg <= 0).any() for leg in prices):
+        raise CarryTapeError("paired opens and closes must be finite and positive")
+    opens = np.column_stack([leg[:, 0] for leg in prices])
+    closes = np.column_stack([leg[:, 1] for leg in prices])
 
     raw_times = _utc_index(funding["funding_time"])
     aligned = raw_times.round(SETTLEMENT_INTERVAL)
@@ -121,13 +120,18 @@ def _aligned_tapes(funding, perp_close, spot_close):
     rates = pd.to_numeric(funding.loc[in_window, "rate"], errors="coerce").to_numpy(dtype=float)
     if not np.isfinite(rates).all():
         raise CarryTapeError("funding rates must be finite")
-    return common, closes, expected, rates
+    return common, opens, closes, expected, rates
+
+
+def _spread_return(start: np.ndarray, end: np.ndarray) -> np.ndarray:
+    relative = end / start
+    return relative[:, 0] - relative[:, 1]
 
 
 def run_carry_book(
     funding: pd.DataFrame,
-    perp_close: pd.Series,
-    spot_close: pd.Series,
+    perp: pd.DataFrame,
+    spot: pd.DataFrame,
     *,
     regime_n: int | None,
     band: float,
@@ -143,7 +147,7 @@ def run_carry_book(
     same capture): exits to flat at regime zero-crossing, re-enters only
     after the trailing mean commits beyond the band.
     """
-    times, closes, settlement_bars, rates = _aligned_tapes(funding, perp_close, spot_close)
+    times, opens, closes, settlement_bars, rates = _aligned_tapes(funding, perp, spot)
 
     # position state machine, indexed by settlement
     pos_events = np.zeros(len(rates), dtype=int)
@@ -170,15 +174,25 @@ def run_carry_book(
 
     pos_bars = (pd.Series(pos_events, index=settlement_bars).reindex(times)
                 .ffill().fillna(0).to_numpy(dtype=int))
-    returns = closes[1:] / closes[:-1] - 1.0
     increments = np.zeros(len(times))
-    increments[1:] = pos_bars[1:] * (returns[:, 0] - returns[:, 1])
+    increments[1:] = pos_bars[1:] * _spread_return(closes[:-1], closes[1:])
 
-    # Credit the position that accrued funding, before charging for any transition.
     previous = np.r_[0, pos_events[:-1]]
     changed = pos_events != previous
+    settlement_idx = times.get_indexer(settlement_bars)
+    transition_idx = settlement_idx[changed]
+    increments[transition_idx] = (
+        pos_events[changed] * _spread_return(opens[transition_idx], closes[transition_idx])
+    )
+    exiting = changed & (previous != 0)
+    exit_idx = settlement_idx[exiting]
+    increments[exit_idx] += (
+        previous[exiting] * _spread_return(closes[exit_idx - 1], opens[exit_idx])
+    )
+
+    # Credit the position that accrued funding, before charging for any transition.
     funding_pnl = -previous * rates
-    increments[times.get_indexer(settlement_bars)] += funding_pnl - changed * (2 * LEG_COST)
+    increments[settlement_idx] += funding_pnl - changed * (2 * LEG_COST)
     active = previous != 0
     received = pd.Series(funding_pnl[active], index=settlement_bars[active])
     mean_capture = float(received.mean()) if len(received) else 0.0
@@ -198,7 +212,7 @@ def run_carry_book(
 
 
 def _load_tapes(research_db: str, symbol: str):
-    """Funding events and both venues' 4h closes from the research store —
+    """Funding events and both venues' 4h candle prices from the research store —
     restricted to the certifiable window (marked settlements only)."""
     conn = sqlite3.connect(f"file:{research_db.removeprefix('sqlite:///')}?mode=ro", uri=True)
     try:
@@ -211,19 +225,18 @@ def _load_tapes(research_db: str, symbol: str):
         if len(fr) == 0:
             raise CarryTapeError(f"no funding events for {symbol} — run ingest first")
 
-        def closes(venue: str) -> pd.Series:
+        def candles(venue: str) -> pd.DataFrame:
             df = pd.read_sql(
-                "select open_time, close from candles where symbol=? and timeframe='4h'"
+                "select open_time, open, close from candles where symbol=? and timeframe='4h'"
                 " and venue=? and open_time >= ? order by open_time",
                 conn,
                 params=(symbol.upper(), venue, CERTIFIABLE_FUNDING_START.date().isoformat()),
             )
             if df.empty:
                 raise CarryTapeError(f"no 4h candles for {symbol} on {venue} — run ingest first")
-            idx = _utc_index(df["open_time"])
-            return pd.Series(df["close"].to_numpy(), index=idx)
+            return df.drop(columns="open_time").set_axis(_utc_index(df["open_time"]))
 
-        return fr, closes("binance-usdm"), closes("binance")
+        return fr, candles("binance-usdm"), candles("binance")
     finally:
         conn.close()
 

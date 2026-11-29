@@ -119,7 +119,9 @@ def test_failed_hl_sweep_leaves_the_shared_halt_on(tmp_path, monkeypatch):
     from trading.risk import killswitch_state, set_killswitch
 
     monkeypatch.setenv("TRADING_ENGINE_TOKEN", "test-write-token")
-    engine = make_engine("sqlite://")
+    # file-backed: an in-memory engine gives the client thread a different
+    # database, so the schema check would 503 before the sweep runs
+    engine = make_engine(f"sqlite:///{tmp_path}/trading.db")
     init_schema(engine)
     sf = make_session_factory(engine)
 

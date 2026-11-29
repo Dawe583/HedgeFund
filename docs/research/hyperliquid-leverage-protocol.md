@@ -51,3 +51,12 @@ return; the comparison also reports compounding, drawdown, and modeled ruin.
 Sources: [public candle and funding API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint),
 [Hyperliquid fees](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees),
 [liquidations](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/liquidations).
+
+## Development lock (before holdout replay)
+
+Selected **trend at 1×**: +0.16% geometric monthly under stress,
+7.81% adverse drawdown, and zero wiped sleeves. The canonical development
+JSON SHA-256 is
+`d9bf7e92e600356f6711086861a77aafb74dcf6e2d01be5118c4170c7e584567`.
+The replay script SHA-256 is
+`f73b0537da9bf682a8ba3751c4bce05779d8feb54842a8b0eedd79885531a01b`.

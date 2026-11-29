@@ -163,3 +163,19 @@ def test_sweep_rejects_noncomparable_declared_grids(tmp_path, capsys, family, me
         ])
     assert exc.value.code == 2
     assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_report_cannot_claim_snapshot_path(tmp_path, capsys, explicit):
+    db = tmp_path / "research.db"
+    target = tmp_path / ("custom.json" if explicit else "ledger_snapshot.json")
+    snapshot_args = ["--snapshot-out", str(target)] if explicit else []
+    with pytest.raises(SystemExit) as exc:
+        sweep.main([
+            "--family", "F1", "--phase", "A", "--symbols", "BTCUSDT", "--venue", "binance-usdm",
+            "--db", f"sqlite:///{db}", "--spa-benchmark", "cash", "--spa-block-size", "6",
+            "--spa-out", str(target), *snapshot_args,
+        ])
+    assert exc.value.code == 2
+    assert "separate from the ledger snapshot" in capsys.readouterr().err
+    assert not db.exists() and not target.exists()

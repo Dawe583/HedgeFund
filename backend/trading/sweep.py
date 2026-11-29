@@ -286,6 +286,10 @@ def main(argv=None) -> int:
     # read from, deliberate: the search's diary is a research artifact, and
     # one file means one backup carries both
     ledger_path = args.db.split("///")[-1] if "///" in args.db else args.db.removeprefix("sqlite:///")
+    if args.spa_out:
+        snapshot_path = Path(args.snapshot_out) if args.snapshot_out else Path(ledger_path).with_name("ledger_snapshot.json")
+        if args.spa_out.resolve() == snapshot_path.resolve():
+            p.error("--spa-out must be separate from the ledger snapshot path")
 
     basket_syms = None
     if args.basket:

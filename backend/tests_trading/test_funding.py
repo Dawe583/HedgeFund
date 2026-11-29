@@ -140,7 +140,9 @@ def test_pre_certification_funding_cannot_break_the_marked_window(tmp_path, mark
             join_funding(frame.loc[cutoff:], db_url, "BTCUSDT", "1d")
         return
 
-    joined, clipped = clip_certifiable_window(join_funding(frame, db_url, "BTCUSDT", "1d"))
+    attached = join_funding(frame, db_url, "BTCUSDT", "1d")
+    assert [event[0] for event in funding_schedule(attached)] == [t.value for t in times if t >= cutoff]
+    joined, clipped = clip_certifiable_window(attached)
     assert clipped and joined.index[0] == cutoff
     schedule = funding_schedule(joined)
     assert [event[0] for event in schedule] == [t.value for t in times if t > cutoff]

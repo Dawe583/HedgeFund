@@ -10,7 +10,9 @@ funded orders, no venue credentials anywhere in this document.
 crypto secondary), per the owner's 2026-11-29 direction. The desk keeps an
 isolated book under `<TRADING_DATA_DIR>/hyperliquid-paper/` — its own
 registry, trades, worker lock and `HALT` file regardless of
-`TRADING_DATABASE_URL`. Binance remains an optional venue
+`TRADING_DATABASE_URL` — while the control plane (heartbeats, the
+dashboard kill-switch) still reads the configured `TRADING_DATABASE_URL`.
+Binance remains an optional venue
 (`--venue binance`, default), but Binance USD-M REST returns **HTTP 451**
 from cloud egress (re-measured 2026-11-29 — both the probe and the runner
 fail cleanly), so that path can only run from the owner's host. The
@@ -61,6 +63,7 @@ not yet prove a fill — the runner's STATUS lines are the evidence.
   umask 077
   export HF_RUN="$(mktemp -d -t hedgefund-p2.XXXXXX)"
   export TRADING_DATA_DIR="$HF_RUN"
+  export TRADING_DATABASE_URL="sqlite:///$HF_RUN/trading.db"
   export TRADING_LIVE_TRADING=false TRADING_AGENTS_ENABLED=false
   printf 'Scratch: %s\n' "$HF_RUN"
   mkdir -p "$HF_RUN/hyperliquid-paper"
@@ -81,9 +84,12 @@ perpetual symbols; these are derivatives, not shares or bullion.
 `randomctl-v1` with ~1500 warm-up bars per symbol; 60-second STATUS
 lines carrying `"venue": "HYPERLIQUID"`. Bare
 `DATABASE_URL`/`DATA_DIR` are ignored — the trading settings read only
-the `TRADING_*` names. The Hyperliquid book is **not** the dashboard's
-book: `/api/trading/status` and the heartbeat lamp do not read it, so
-the desk.log STATUS lines are the health signal for this desk.
+the `TRADING_*` names. The book (registry, trades, positions) is
+isolated, the control plane is not: the runner writes heartbeats into
+`TRADING_DATABASE_URL` and the desk reads the dashboard's kill-switch
+row from it — in this scratch both point at the scratch file, so a
+loopback API would see the lamp and a `POST /api/trading/kill-switch`
+would halt the desk.
 
 Watch until a **new closed 1h bar** advances `bars_processed`; a live
 quote or seeded history is not a processed bar. Exit codes: 0 = clean
@@ -114,12 +120,22 @@ cadence), and the probe is Binance's klines endpoint, which returns
 **HTTP 451** from ineligible egress — a hard stop, no proxy workarounds:
 
 ```bash
-curl --fail --show-error --silent --max-time 15 \
-  'https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1h&limit=2'
-export TRADING_DATABASE_URL="sqlite:///$HF_RUN/trading.db"
-uv run --locked python ../scripts/register_negative_control.py \
-  --db "$TRADING_DATABASE_URL" --symbol BTCUSDT --seed 42
-uv run --locked python -m trading.desk.runner   # --venue binance is the default
+(
+  set -eu
+  umask 077
+  export HF_RUN="$(mktemp -d -t hedgefund-p2.XXXXXX)"
+  export TRADING_DATABASE_URL="sqlite:///$HF_RUN/trading.db"
+  export TRADING_DATA_DIR="$HF_RUN"
+  export TRADING_LIVE_TRADING=false TRADING_AGENTS_ENABLED=false
+  printf 'Scratch: %s\n' "$HF_RUN"
+  curl --fail --show-error --silent --max-time 15 \
+    'https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1h&limit=2' \
+    || { echo 'BLOCKED: Binance ineligible from this host'; exit 1; }
+  cd backend
+  uv run --locked python ../scripts/register_negative_control.py \
+    --db "$TRADING_DATABASE_URL" --symbol BTCUSDT --seed 42
+  uv run --locked python -m trading.desk.runner   # --venue binance is the default
+)
 ```
 
 ---
@@ -198,9 +214,10 @@ shape as Part A step 2, pointed at the desk's real data dir
 
 ```bash
 cd ~/HedgeFund/backend
-mkdir -p data/hyperliquid-paper
+data_dir="${TRADING_DATA_DIR:-$PWD/data}"   # .env's override wins, same as the runner's
+mkdir -p "$data_dir/hyperliquid-paper"
 uv run --locked python ../scripts/register_negative_control.py \
-  --db "sqlite:///$PWD/data/hyperliquid-paper/desk.db" \
+  --db "sqlite:///$data_dir/hyperliquid-paper/desk.db" \
   --symbol xyz:SP500 --symbol xyz:NVDA --symbol xyz:GOLD
 sudo systemctl restart hedgefund-engine
 ```
@@ -215,13 +232,14 @@ journalctl -u hedgefund-ops-check --since today --no-pager
 ```
 
 **Expected:** health 200; **each** unit active — `is-active` exits 0
-when any one unit is, so read the lines; fresh STATUS lines in the
-engine journal (60-second cadence, `"venue": "HYPERLIQUID"`, warm-up
-bars seeded); backup timer producing a copy every 15 min
+when any one unit is, so read the lines; a live heartbeat on
+`/api/trading/status` (fresh within 120 s — the runner writes
+heartbeats into the app DB for the Hyperliquid desk too, so the lamp
+is honest); fresh STATUS lines in the engine journal (60-second
+cadence, `"venue": "HYPERLIQUID"`, warm-up bars seeded); backup
+timer producing a copy every 15 min
 under `~/hedgefund-backups` and (once `HEDGEFUND_BACKUP_DEST` + ssh
-keys are set) an off-Pi copy. `/api/trading/status` reads the Binance
-book only — it is not the Hyperliquid desk's health signal; the
-journal is.
+keys are set) an off-Pi copy.
 
 **Backup scope:** the timer calls `app.backup` and covers the wealth
 DB (`DATABASE_URL`) only. `hyperliquid-paper/desk.db` (and any
@@ -241,7 +259,7 @@ restore-drill time.
 
 One restart (`sudo systemctl restart hedgefund-engine` — the flock guard
 is inside the runner, a second book cannot form), one HALT drill
-(`touch ~/HedgeFund/backend/data/hyperliquid-paper/HALT`), and one
+(`touch "${TRADING_DATA_DIR:-$HOME/HedgeFund/backend/data}/hyperliquid-paper/HALT"`), and one
 restore drill per the handoff P3 block — restore each taken backup
 into a fresh scratch file through the online-backup API and run
 `PRAGMA quick_check` (verified above). Rehearse the backup timer only in
@@ -266,10 +284,10 @@ run (Part A) remains the fallback. A bad deploy is `git revert` + push +
 | symptom | likely cause | resolution |
 |---|---|---|
 | `HTTP 451` on Binance probe or runner start | Binance ineligible from this host/egress | the optional venue only — run from the owner's network or run the Hyperliquid desk; no workarounds |
-| `feed_stale: true` persisting past the first hour on the HL desk | symbol not trading that period or feed interruption | check the journal's seed lines; watchdog exits 3 on a stale feed |
+| `feed_stale: true` persisting past the first hour on the HL desk | symbol not trading that period, subscription death, or a full feed interruption | check the journal's seed lines; exit 3 only fires on prolonged bar silence while quotes still arrive — a dead wire leaves the desk running with `feed_stale`, the restart changes nothing there |
 | runner exit 2 | another worker holds `desk-worker.lock` | stop the other unit/process; the lock is the single-book guarantee (per venue: `hyperliquid-paper/` has its own lock) |
 | runner exit 3 | feed watchdog fired | on the Pi systemd restarts it; foreground it ended the soak — check `desk.log` staleness lines |
-| HL desk healthy but dashboard shows no heartbeat | expected — `/api/trading/status` reads the Binance book only | read `journalctl -u hedgefund-engine` STATUS lines |
+| HL desk healthy but heartbeat lamp dark | heartbeat writes into the configured `TRADING_DATABASE_URL` failed | `journalctl -u hedgefund-engine` shows heartbeat-write errors; check the app DB path |
 | `is-active` fails after bootstrap | `.env` keys empty or uv path | `journalctl -u <unit> -n 30`; fill `.env`, `systemctl restart` |
 | ops check flags stale backup stamp | sleeping backup destination | expected if the Mac is asleep — the push is best-effort by design; check `~/hedgefund-backups` stamp |
 

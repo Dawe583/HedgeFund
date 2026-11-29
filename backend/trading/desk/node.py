@@ -101,6 +101,7 @@ class DeskNode:
         venue: str = PAPER_VENUE,
         instrument_ids: dict[str, str] | None = None,
         frame_backfills: dict[str, object] | None = None,
+        halt_sentinel_path: Path | None = None,
     ):
         """
         seed_history: fn(symbol, timeframe) -> list of candle dicts, newest-last,
@@ -149,7 +150,7 @@ class DeskNode:
         # an operator creates it when everything else is wrong.
         from trading.config import get_settings as _gs
 
-        self.halt_sentinel_path = str(Path(_gs().data_dir) / "HALT")
+        self.halt_sentinel_path = str(halt_sentinel_path or Path(_gs().data_dir) / "HALT")
 
         def _manual_halt_check() -> bool:
             from trading.risk import killswitch_state

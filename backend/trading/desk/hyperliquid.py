@@ -1,0 +1,109 @@
+"""Hyperliquid public market data, with execution only in the local sandbox."""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta
+from math import isfinite
+
+import httpx
+
+from trading.desk.live import QuoteFeedBridge, make_exec_config
+from trading.desk.node import DeskNode, DeskSpec
+from trading.feeds.hyperliquid import TF_MS_HL
+
+VENUE = "HYPERLIQUID"
+INFO_URL = "https://api.hyperliquid.xyz/info"
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+MS = timedelta(milliseconds=1)
+MIN_WARMUP_BARS = 130
+
+
+def instrument_id(symbol: str) -> str:
+    # XYZ and native perps settle in USDC. Other HIP-3 dexes may not.
+    if not re.fullmatch(r"(xyz:)?[A-Z0-9]+", symbol):
+        raise ValueError(f"expected a native Hyperliquid coin or an exact xyz:COIN, got {symbol!r}")
+    return f"{symbol}-USD-PERP.{VENUE}"
+
+
+def closed_candles(symbol: str, timeframe: str, start_ms: int, end_ms: int) -> list[dict]:
+    """Return only complete cells in [start, end); never substitute another market."""
+    interval_ms = TF_MS_HL[timeframe]
+    response = httpx.post(
+        INFO_URL,
+        json={"type": "candleSnapshot", "req": {
+            "coin": symbol, "interval": timeframe, "startTime": start_ms, "endTime": end_ms,
+        }},
+        timeout=httpx.Timeout(10, connect=5),
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, list):
+        raise ValueError(f"unexpected Hyperliquid candle response for {symbol}")
+    rows = {}
+    for row in payload:
+        opened = int(row["t"])
+        if row["s"] != symbol or row["i"] != timeframe or opened % interval_ms:
+            raise ValueError(f"unexpected Hyperliquid candle identity or grid for {symbol} {timeframe}")
+        if start_ms <= opened and opened + interval_ms <= end_ms:
+            prices = {key: float(row[field]) for key, field in (
+                ("open", "o"), ("high", "h"), ("low", "l"), ("close", "c"), ("volume", "v"),
+            )}
+            if not all(isfinite(value) for value in prices.values()):
+                raise ValueError(f"non-finite Hyperliquid candle for {symbol} {timeframe}")
+            rows[opened] = {"open_time": EPOCH + opened * MS, **prices}
+    return [rows[opened] for opened in sorted(rows)]
+
+
+def seed_history(symbol: str, timeframe: str) -> list[dict]:
+    interval_ms = TF_MS_HL[timeframe]
+    end_ms = ((datetime.now(UTC) - EPOCH) // MS) // interval_ms * interval_ms
+    rows = closed_candles(symbol, timeframe, end_ms - 1500 * interval_ms, end_ms)
+    if len(rows) < MIN_WARMUP_BARS:
+        raise ValueError(f"{symbol} {timeframe}: need at least {MIN_WARMUP_BARS} closed Hyperliquid candles for warm-up")
+    return rows
+
+
+def make_backfill(symbol: str, timeframe: str):
+    def backfill(after_open_ns: int, before_open_ns: int) -> list[dict]:
+        interval_ms = TF_MS_HL[timeframe]
+        return closed_candles(
+            symbol, timeframe, after_open_ns // 1_000_000 + interval_ms, before_open_ns // 1_000_000,
+        )
+
+    return backfill
+
+
+def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs) -> DeskNode:
+    from nautilus_trader.adapters.hyperliquid.config import HyperliquidDataClientConfig
+    from nautilus_trader.adapters.hyperliquid.enums import HyperliquidProductType
+    from nautilus_trader.adapters.hyperliquid.factories import HyperliquidLiveDataClientFactory
+    from nautilus_trader.config import InstrumentProviderConfig
+    from nautilus_trader.model.identifiers import InstrumentId
+
+    instrument_ids = {spec.bot: instrument_id(spec.symbol) for spec in specs}
+    data_config = HyperliquidDataClientConfig(
+        instrument_provider=InstrumentProviderConfig(
+            load_ids=frozenset(InstrumentId.from_str(value) for value in instrument_ids.values()),
+        ),
+        product_types=(HyperliquidProductType.PERP_HIP3, HyperliquidProductType.PERP),
+    )
+    desk = DeskNode(
+        specs=specs,
+        session_factory=session_factory,
+        seed_history=seed_history,
+        venue=VENUE,
+        instrument_ids=instrument_ids,
+        frame_backfills={spec.bot: make_backfill(spec.symbol, spec.timeframe) for spec in specs},
+        **desk_kwargs,
+    )
+    desk.build(
+        # A Hyperliquid candle arrives after the first print of the next period.
+        # Do not replay that candle's already elapsed price path into the order book.
+        exec_config=make_exec_config(desk.initial_equity, venue=VENUE, currency="USDC", bar_execution=False),
+        data_config={VENUE: data_config},
+        data_factories={VENUE: HyperliquidLiveDataClientFactory},
+    )
+    desk.quote_beats = {}
+    desk.node.trader.add_actor(QuoteFeedBridge.make(sorted(set(instrument_ids.values())), desk.quote_beats))
+    return desk

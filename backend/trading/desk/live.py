@@ -131,20 +131,23 @@ def make_data_config(symbols: list[str], proxy_url: str | None = None):
     )
 
 
-def make_exec_config(initial_equity: float):
-    """The sandbox exchange wearing the BINANCE venue label — decision
-    note 2. High leverage keeps the margin arithmetic non-binding against
-    harness sizing — decision note 3."""
+def make_exec_config(
+    initial_equity: float, *, venue: str = BINANCE_VENUE, currency: str = "USDT",
+    bar_execution: bool = True,
+):
+    """Local sandbox wearing the data venue's label. Strategy rails govern
+    sizing; the sandbox's high leverage keeps margin non-binding."""
     from nautilus_trader.adapters.sandbox.config import SandboxExecutionClientConfig
 
     return {
-        BINANCE_VENUE: SandboxExecutionClientConfig(
-            venue=BINANCE_VENUE,
-            starting_balances=[f"{initial_equity:.2f} USDT"],
-            base_currency="USDT",
+        venue: SandboxExecutionClientConfig(
+            venue=venue,
+            starting_balances=[f"{initial_equity:.2f} {currency}"],
+            base_currency=currency,
             oms_type="NETTING",
             account_type="MARGIN",
             default_leverage=SANDBOX_LEVERAGE,
+            bar_execution=bar_execution,
         )
     }
 

@@ -189,7 +189,7 @@ def test_runner_roster_specs_empty_on_fresh_registry(tmp_path):
     """The runner's own resolution path: a fresh registry resolves to zero
     specs, and build_desk returns None — the ready-and-empty end state at
     the seam the runner actually uses."""
-    from trading.desk.runner import build_desk, resolve_roster_specs
+    from trading.desk.runner import build_desk, parse_args, resolve_roster_specs
 
     engine = make_engine(f"sqlite:///{tmp_path}/runner.db")
     init_schema(engine)
@@ -204,10 +204,7 @@ def test_runner_roster_specs_empty_on_fresh_registry(tmp_path):
 
         get_settings.cache_clear()
 
-        class Args:
-            stale_after = None
-
-        assert build_desk(Args(), seed_history=lambda s, t: []) is None
+        assert build_desk(parse_args([])) is None
     finally:
         del os.environ["TRADING_DATABASE_URL"]
         from trading.config import get_settings

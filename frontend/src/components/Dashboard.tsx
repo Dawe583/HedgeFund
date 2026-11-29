@@ -342,7 +342,7 @@ export default function Dashboard() {
           <h2 className="w-full text-sm font-medium text-ink-soft">
             Net worth
           </h2>
-          <span className="wealth-value font-display text-ink">
+          <span tabIndex={0} className="wealth-value font-display text-ink">
             {inSummary.format(summary.net_worth)}
           </span>
           {delta != null && delta !== 0 && (
@@ -356,7 +356,7 @@ export default function Dashboard() {
           )}
         </div>
 
-        <dl className="mt-7 grid grid-cols-1 border-y border-hair sm:grid-cols-4">
+        <dl className="mt-7 grid grid-cols-1 border-y border-hair sm:grid-cols-2 xl:grid-cols-4">
           {[
             {
               label: "Window",
@@ -396,7 +396,7 @@ export default function Dashboard() {
               <dt className="text-xs font-medium text-ink-soft">
                 {cell.label}
               </dt>
-              <dd className={"mt-0.5 min-w-0 overflow-x-auto whitespace-nowrap font-mono text-sm tabular-nums " + cell.tone}>{cell.value}</dd>
+              <dd tabIndex={0} className={"mt-0.5 min-w-0 overflow-x-auto whitespace-nowrap font-mono text-sm tabular-nums " + cell.tone}>{cell.value}</dd>
             </div>
           ))}
         </dl>

@@ -490,6 +490,7 @@ export function StatCard({
       {/* Proportional figures on purpose: tabular digits make a standalone
           value look loose at display sizes. Tabular belongs in columns. */}
       <div
+        tabIndex={0}
         className={"mt-2 overflow-x-auto whitespace-nowrap font-display text-2xl leading-tight tracking-tight sm:text-3xl " + (valueClass ?? "text-ink")}
       >
         {value}

@@ -53,7 +53,10 @@ def fetch_perp_rates(client, symbol, start, end):
 
 
 def load(client, symbol):
-    rows = closed_candles(symbol, "4h", START, END)
+    try:
+        rows = closed_candles(symbol, "4h", START, END)
+    except ValueError as error:
+        raise CoverageError(str(error)) from error
     timestamps = [int(row["open_time"].timestamp() * 1000) for row in rows]
     if timestamps != list(range(START, END, BAR)):
         raise CoverageError(f"{symbol}: {len(timestamps)} of {(END - START) // BAR} expected 4h bars")

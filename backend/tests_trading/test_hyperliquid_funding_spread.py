@@ -1,3 +1,4 @@
+import httpx
 import numpy as np
 import pytest
 
@@ -9,6 +10,15 @@ def tape():
     prices = np.tile([100., 100., 100., 100., 1.], (2, bars, 1))
     rates = np.zeros((2, (2 * model.WEEK + model.BAR) // model.HOUR))
     return prices, rates
+
+
+def test_off_grid_candle_is_a_pair_coverage_failure(monkeypatch):
+    symbol = "xyz:NVDA"
+    response = httpx.Response(200, json=[{"s": symbol, "i": "4h", "t": model.START + 1}],
+                              request=httpx.Request("POST", model.INFO_URL))
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: response)
+    with pytest.raises(model.CoverageError, match="unexpected Hyperliquid candle identity or grid"):
+        model.load(None, symbol)
 
 
 def test_constant_prices_and_funding_reconcile_to_terminal_round_trip():

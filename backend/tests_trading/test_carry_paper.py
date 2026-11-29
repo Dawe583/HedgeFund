@@ -75,11 +75,18 @@ def test_unusable_leg_cannot_leave_a_half_open_pair(book, defect):
         book.enter(OPEN, spot, bad_perp)
     totals = book.totals()
     assert (totals.state, totals.net) == ("flat", D("0"))
+
+
+def test_missing_leg_at_exit_leaves_the_hedge_intact_across_restart(book):
     _open(book)
+    at = OPEN + timedelta(seconds=1)
     with pytest.raises(ValueError):
-        book.exit(OPEN + timedelta(seconds=1), spot, None)
-    assert book.totals().state == "open"
-    assert book.totals().fees == D("0.604")
+        book.exit(at, _quote("binance", at, "105", "106"), None)
+    resumed = carry_paper.PaperCarryBook.resume(book.path)
+    totals = resumed.totals()
+    assert (totals.state, totals.spot_pnl, totals.perp_pnl, totals.fees) == ("open", 0, 0, D("0.604"))
+    _close(resumed, at)
+    assert resumed.totals().net == D("4.774")
 
 
 def test_missing_invalid_or_conflicting_settlement_cannot_advance_cash_or_close(book):
@@ -114,6 +121,18 @@ def test_entry_on_settlement_boundary_does_not_earn_that_settlement(book):
         book.settle(SETTLE, _funding())
     _close(book)
     assert book.totals().funding == 0
+
+
+def test_restart_preserves_the_schedule_for_consecutive_settlements(book):
+    _open(book)
+    assert book.settle(SETTLE, _funding())
+    resumed = carry_paper.PaperCarryBook.resume(book.path)
+    second = SETTLE + timedelta(hours=8)
+    event = _funding(rate="-0.002", mark="120", at=second - timedelta(milliseconds=25))
+    assert resumed.settle(second, event)
+    _close(resumed, second + timedelta(minutes=1))
+    assert resumed.totals().funding == D("-0.26")
+    assert resumed.totals().net == D("4.514")
 
 
 def test_restarted_concurrent_writers_book_the_settlement_once(book):

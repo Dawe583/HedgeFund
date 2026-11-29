@@ -380,6 +380,7 @@ def prediction_to_dict(p) -> dict:
         "symbol": p.symbol,
         "timeframe": p.timeframe,
         "artifact_kind": p.artifact_kind,
+        "artifact_file": p.artifact_file,
         "horizon_bars": p.horizon_bars,
         "predicted_return": p.predicted_return,
         "noise": p.noise,
@@ -396,7 +397,7 @@ def prediction_to_dict(p) -> dict:
 
 
 def latest_predictions(session) -> list[dict]:
-    """The newest committed prediction per (symbol, artifact_kind) — one
+    """The newest committed prediction per (symbol, timeframe, artifact_kind) — one
     row per series per model family, the instrument strip's data. Empty
     when no scanner has ever run: absence is the honest answer, never a
     fabricated zero."""
@@ -405,7 +406,7 @@ def latest_predictions(session) -> list[dict]:
     rows = session.execute(select(Prediction).order_by(Prediction.bar_close_time.desc())).scalars().all()
     seen: dict[tuple, object] = {}
     for p in rows:
-        key = (p.symbol, p.artifact_kind)
+        key = (p.symbol, p.timeframe, p.artifact_kind)
         if key not in seen:
             seen[key] = p
     return [prediction_to_dict(p) for p in seen.values()]
@@ -419,7 +420,7 @@ SMALL_SAMPLE_N = 10
 
 
 def track_record(session) -> dict:
-    """The scored history, aggregated per (symbol, artifact_kind): hit rate
+    """The scored history, aggregated per (symbol, timeframe, artifact_kind): hit rate
     over decided outcomes only, mean predicted vs mean realized, and the
     pending/scored split. Every aggregate carries its sample size — a hit
     rate without n is a horoscope."""
@@ -428,9 +429,9 @@ def track_record(session) -> dict:
     rows = session.execute(select(Prediction)).scalars().all()
     groups: dict[tuple, list] = {}
     for p in rows:
-        groups.setdefault((p.symbol, p.artifact_kind), []).append(p)
+        groups.setdefault((p.symbol, p.timeframe, p.artifact_kind), []).append(p)
     out = []
-    for (symbol, kind), preds in sorted(groups.items()):
+    for (symbol, timeframe, kind), preds in sorted(groups.items()):
         scored = [p for p in preds if p.scored_at is not None]
         decided = [p for p in scored if p.correct_direction is not None]
         hits = sum(1 for p in decided if p.correct_direction)
@@ -438,7 +439,7 @@ def track_record(session) -> dict:
         entry = {
             "symbol": symbol,
             "artifact_kind": kind,
-            "timeframe": preds[0].timeframe,
+            "timeframe": timeframe,
             "total": len(preds),
             "pending": len(preds) - len(scored),
             "scored": len(scored),

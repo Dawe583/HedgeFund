@@ -1718,7 +1718,7 @@ def _predictions_table_present(db: Session) -> bool:
 @router.get("/predictions/latest", response_model=MLPredictionsLatest)
 def predictions_latest(db: Session = Depends(get_trading_db)) -> dict:
     """The ML track record's current state: one prediction per (symbol,
-    artifact_kind), each carrying its noise scale, noise basis, training
+    timeframe, artifact_kind), each carrying its noise scale, noise basis, training
     boundary and caveat — never a bare number. Empty when no scanner has
     ever run: absence is the answer, not an error."""
     if not _predictions_table_present(db):

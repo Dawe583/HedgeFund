@@ -1570,7 +1570,9 @@ export function PredictionsStrip({
     );
   }
   const recordByKey = new Map<string, MLPredictionSeriesRecord>();
-  for (const s of trackRecord?.series ?? []) recordByKey.set(`${s.symbol}:${s.artifact_kind}`, s);
+  const seriesKey = (s: Pick<MLPredictionSeriesRecord, "symbol" | "timeframe" | "artifact_kind">) =>
+    `${s.symbol}:${s.timeframe}:${s.artifact_kind}`;
+  for (const s of trackRecord?.series ?? []) recordByKey.set(seriesKey(s), s);
   return (
     <div className={cardClass + " overflow-x-auto"}>
       <table className="w-full border-collapse font-mono text-xs">
@@ -1587,14 +1589,15 @@ export function PredictionsStrip({
         </thead>
         <tbody>
           {predictions.map((p) => {
-            const rec = recordByKey.get(`${p.symbol}:${p.artifact_kind}`);
+            const key = seriesKey(p);
+            const rec = recordByKey.get(key);
             const zAbs = Math.abs(p.z_score);
             const provenance =
               `${p.caveat} · noise basis: ${p.noise_basis} · trained through: ${p.trained_through}` +
               (p.oof_corr !== null ? ` · out-of-fold corr ${p.oof_corr.toFixed(3)}` : "") +
               ` · horizon ${p.horizon_bars} bars`;
             return (
-              <tr key={`${p.symbol}:${p.artifact_kind}`} className="border-b border-hair last:border-b-0" title={provenance}>
+              <tr key={key} className="border-b border-hair last:border-b-0" title={provenance}>
                 <td className="px-3 py-1 text-ink">
                   {p.symbol} <span className="text-ink-faint">{p.timeframe}</span>
                 </td>

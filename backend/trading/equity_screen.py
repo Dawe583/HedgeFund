@@ -33,11 +33,14 @@ def stock_universe(spec: str, meta: list) -> dict:
         if len(cells) < 4 or coin not in assets or assets[coin][0].get("isDelisted", False):
             continue
         description, in_usd, notes = unescape(cells[2]).partition("quoted in USD.")
-        match = re.search(r"\b(?:common stock|ordinary share) \((?:NYSE|Nasdaq): ([A-Z0-9]+)\)", description)
+        match = re.search(
+            r"\b(?:common stock|ordinary share)(?: of [^()]+)? \((?:NYSE|Nasdaq): ([A-Z0-9]+)\)",
+            description,
+        )
         if not in_usd or not match or "closed-end investment" in notes.lower():
             continue
         ticker = match[1]
-        if cells[3].strip() != f"{ticker} / USD":
+        if cells[3].strip() not in {f"{ticker} / USD", f"{coin.removeprefix('xyz:')} / USD"}:
             continue
         stocks[coin] = (ticker, assets[coin][1])
     if not stocks:

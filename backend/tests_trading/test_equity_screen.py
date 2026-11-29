@@ -54,16 +54,19 @@ def venue(*coins, delisted=()):
 def test_universe_requires_documented_underlying_and_active_contract():
     spec = (
         contract("ACME", "Acme common stock (Nasdaq: ACME)", "ACME / USD")
-        + contract("ALIAS", "Class A common stock (NYSE: REAL)", "REAL / USD")
+        + contract("ALIAS", "Class A common stock (NYSE: REAL)", "ALIAS / USD")
+        + contract("ASML", "registered ordinary share of ASML Holding N.V. (Nasdaq: ASML)", "ASML / USD")
         + contract("OLD", "Old Inc. common stock (NYSE: OLD)", "OLD / USD")
         + contract("GOLD", "ounce of gold", "GOLD / USD")
         + contract("FUND", "sector ETF (NYSE: FUND)", "FUND / USD")
         + contract("NOPE", "ETF (Nasdaq: NOPE)", "NOPE / USD", "Tracks common stock (NYSE: ACME)")
         + contract("DOCONLY", "common stock (NYSE: DOCONLY)", "DOCONLY / USD")
-        + contract("AMBIGUOUS", "common stock (NYSE: WRONG)", "AMBIGUOUS / USD")
+        + contract("AMBIGUOUS", "common stock (NYSE: WRONG)", "NEITHER / USD")
     )
-    meta = venue("ACME", "ALIAS", "OLD", "GOLD", "FUND", "NOPE", "AMBIGUOUS", "LIVEONLY", delisted=("OLD",))
-    assert screen.stock_universe(spec, meta) == {"xyz:ACME": ("ACME", CONTEXT), "xyz:ALIAS": ("REAL", CONTEXT)}
+    meta = venue("ACME", "ALIAS", "ASML", "OLD", "GOLD", "FUND", "NOPE", "AMBIGUOUS", "LIVEONLY", delisted=("OLD",))
+    assert screen.stock_universe(spec, meta) == {
+        "xyz:ACME": ("ACME", CONTEXT), "xyz:ALIAS": ("REAL", CONTEXT), "xyz:ASML": ("ASML", CONTEXT),
+    }
     with pytest.raises(ValueError, match="no documented"):
         screen.stock_universe("<html>changed upstream</html>", meta)
     with pytest.raises(ValueError, match="shorter"):

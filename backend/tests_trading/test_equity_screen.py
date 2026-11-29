@@ -4,6 +4,7 @@ import httpx
 import pandas as pd
 import pytest
 
+from tests.yahoo_chart import Listing as ChartListing, install as install_yahoo
 from trading import equity_screen as screen
 
 AS_OF = datetime(2026, 11, 10, 23, tzinfo=UTC)
@@ -127,36 +128,42 @@ def test_invalid_fundamentals_do_not_rank(facts, defect):
         screen.trailing_fundamentals(1, recent(reports), facts, as_of)
 
 
-def test_yahoo_snapshot_uses_actual_close_and_observation_time(monkeypatch):
+def test_yahoo_snapshot_uses_actual_close_and_observation_time(monkeypatch, tmp_path):
     now = AS_OF.replace(hour=18, minute=30)
 
-    class Listing:
-        info = {"symbol": "ACME", "quoteType": "EQUITY", "currency": "USD", "sector": "Technology",
-                "marketCap": 1000, "regularMarketTime": now.replace(minute=10).timestamp()}
-        history_metadata = {
-            "currentTradingPeriod": {"regular": {
-                "end": pd.Timestamp("2026-11-10T13:00:00", tz=screen.NYSE_TIME),
-            }},
-            "regularMarketTime": pd.Timestamp("2026-11-10T13:00:01", tz=screen.NYSE_TIME),
-        }
+    class Listing(ChartListing):
+        session_close = now.replace(minute=0)
+        last_trade = now.replace(minute=0, second=1)
 
-        def history(self, **kwargs):
-            assert kwargs["auto_adjust"] is True
-            prices = [100] * 126 + [125, 999]
-            dates = pd.bdate_range(end=AS_OF.date(), periods=len(prices), tz=screen.NYSE_TIME)
-            return pd.DataFrame({"Close": prices}, index=dates)
+        def chart(self, symbol, params):
+            payload = super().chart(symbol, params)
+            meta = payload["chart"]["result"][0]["meta"]
+            meta["regularMarketTime"] = int(self.last_trade.timestamp())
+            meta["currentTradingPeriod"] = {"regular": {
+                "start": int(self.session_close.replace(hour=14, minute=30).timestamp()),
+                "end": int(self.session_close.timestamp()),
+                "gmtoffset": -18000, "timezone": "EST",
+            }}
+            return payload
 
-    monkeypatch.setattr(screen.yf, "Ticker", lambda _: Listing())
-    listing = Listing()
-    monkeypatch.setattr(screen.yf, "Ticker", lambda _: listing)
+    info = {"symbol": "ACME", "quoteType": "EQUITY", "currency": "USD", "sector": "Technology",
+            "marketCap": 1000, "regularMarketTime": now.replace(minute=0, second=2).timestamp()}
+    monkeypatch.setattr(screen.yf.Ticker, "info", property(lambda _: info))
+    yahoo = install_yahoo(monkeypatch, tmp_path)
+    days = pd.bdate_range(end=now.date(), periods=128).strftime("%Y-%m-%d")
+    listing = yahoo.listings["ACME"] = Listing(
+        closes=dict(zip(days, [100] * 128, strict=True)),
+        adjusted={days[-2]: 125, days[-1]: 999}, currency="USD", timezone="America/New_York",
+    )
     quote = screen.yahoo_snapshot("ACME", now)
     assert quote["price_date"] == "2026-11-10"
-    listing.history_metadata["regularMarketTime"] -= pd.Timedelta(minutes=5)
+    listing.last_trade -= pd.Timedelta(minutes=5)
     quote = screen.yahoo_snapshot("ACME", now)
     assert quote["price_date"] == "2026-11-09"
     assert quote["return_126_sessions"] == 0.25
-    listing.history_metadata = {}
-    assert screen.yahoo_snapshot("ACME", now)["price_date"] == "2026-11-09"
+    listing.last_trade += pd.Timedelta(minutes=5)
+    listing.session_close += pd.Timedelta(days=1)
+    assert screen.yahoo_snapshot("ACME", now.replace(day=11, hour=12))["price_date"] == "2026-11-10"
     with pytest.raises(ValueError, match="stale"):
         screen.yahoo_snapshot("ACME", AS_OF.replace(day=20))
 

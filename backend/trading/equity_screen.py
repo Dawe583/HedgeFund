@@ -197,12 +197,15 @@ def yahoo_snapshot(ticker: str, now: datetime | None = None) -> dict:
     if not closes.empty:
         newest_day = closes.index[-1].date()
         close_time = metadata.get("currentTradingPeriod", {}).get("regular", {}).get("end")
-        if (not isinstance(close_time, datetime) or close_time.tzinfo is None
-                or close_time.astimezone(NYSE_TIME).date() != newest_day):
-            close_time = datetime.combine(newest_day, wall_time(16), NYSE_TIME)
-        chart_time = metadata.get("regularMarketTime")
-        if not isinstance(chart_time, datetime) or chart_time.tzinfo is None or not close_time <= chart_time <= now:
-            closes = closes[closes.index.date < newest_day]
+        schedule_matches = (isinstance(close_time, datetime) and close_time.tzinfo is not None
+                            and close_time.astimezone(NYSE_TIME).date() == newest_day)
+        # Without a schedule for a historical bar, don't assume that it closed at 16:00.
+        if schedule_matches or newest_day == today:
+            if not schedule_matches:
+                close_time = datetime.combine(today, wall_time(16), NYSE_TIME)
+            chart_time = metadata.get("regularMarketTime")
+            if not isinstance(chart_time, datetime) or chart_time.tzinfo is None or not close_time <= chart_time <= now:
+                closes = closes[closes.index.date < newest_day]
     if len(closes) < 127 or (today - closes.index[-1].date()).days > 5:
         raise ValueError("insufficient recent adjusted daily closes")
     latest, past = number(closes.iloc[-1]), number(closes.iloc[-127])

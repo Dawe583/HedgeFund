@@ -214,7 +214,8 @@ shape as Part A step 2, pointed at the desk's real data dir
 
 ```bash
 cd ~/HedgeFund/backend
-data_dir="${TRADING_DATA_DIR:-$PWD/data}"   # .env's override wins, same as the runner's
+set -a; . ./.env; set +a                    # the same env the engine unit reads
+data_dir="${TRADING_DATA_DIR:-$PWD/data}"
 mkdir -p "$data_dir/hyperliquid-paper"
 uv run --locked python ../scripts/register_negative_control.py \
   --db "sqlite:///$data_dir/hyperliquid-paper/desk.db" \
@@ -259,7 +260,8 @@ restore-drill time.
 
 One restart (`sudo systemctl restart hedgefund-engine` — the flock guard
 is inside the runner, a second book cannot form), one HALT drill
-(`touch "${TRADING_DATA_DIR:-$HOME/HedgeFund/backend/data}/hyperliquid-paper/HALT"`), and one
+(`touch "${TRADING_DATA_DIR:-$HOME/HedgeFund/backend/data}/hyperliquid-paper/HALT"`
+after exporting `.env` as in step 3), and one
 restore drill per the handoff P3 block — restore each taken backup
 into a fresh scratch file through the online-backup API and run
 `PRAGMA quick_check` (verified above). Rehearse the backup timer only in
@@ -272,6 +274,12 @@ One book at a time is a per-host guarantee (the flock is per data dir);
 two hosts each running their own scratch desk is allowed while soaking,
 but once the Pi is the paper host, stop the PC runner and keep exactly
 one desk per book.
+
+On a Pi already running the Binance desk: seed the Hyperliquid roster
+(step 3) **before** the deploy — the new book is independent, so the
+seed lands while the old engine still runs, and a desk switch that
+restarts into an empty roster exits 0 (expected noise, but the desk is
+stopped until the roster exists).
 
 ## Rollback
 

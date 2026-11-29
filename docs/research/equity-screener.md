@@ -27,9 +27,10 @@ failed refresh does not replace the last successful report.
 - **Fundamentals:** SEC EDGAR company facts and filing metadata. Earnings and
   cash flow are from the latest full fiscal year, plus current year-to-date
   minus comparable prior year-to-date if there is a newer 10-Q. Free cash flow
-  is operating cash flow less purchases of PP&E (or productive assets when
-  consistently tagged that way). The report links the filings, identifies the
-  capex tag, and links a newer 8-K when available for manual event review.
+  is operating cash flow less purchases of PP&E, productive assets, or other
+  PP&E, using one tag consistently across the window. The report links the
+  filings, shows the earnings and capex tags so their scope can be checked,
+  and links a recent 8-K when available for manual event review.
 - **Market data:** Yahoo supplies underlying USD market cap, sector and
   split/dividend-adjusted closes. Hyperliquid funding, daily notional volume
   and mark/oracle difference are execution context, not stock valuation inputs.

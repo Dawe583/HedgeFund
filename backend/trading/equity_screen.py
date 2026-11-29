@@ -150,7 +150,11 @@ def trailing_fundamentals(cik: int, recent: dict, facts: dict, as_of: date) -> d
         capex = trailing(capex_tag)
     except ValueError:
         capex_tag = "PaymentsToAcquireProductiveAssets"
-        capex = trailing(capex_tag)
+        try:
+            capex = trailing(capex_tag)
+        except ValueError:
+            capex_tag = "PaymentsToAcquireOtherPropertyPlantAndEquipment"
+            capex = trailing(capex_tag)
     if capex < 0:
         raise ValueError("reported capital expenditure has unexpected sign")
     current_event = next((row for row in reports if row["form"] == "8-K"

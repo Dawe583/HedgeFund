@@ -97,6 +97,17 @@ def test_consolidated_earnings_require_no_reported_minority_interest(facts):
         screen.trailing_fundamentals(1, recent(), facts, AS_OF.date())
 
 
+def test_other_ppe_capex_tag_requires_complete_periods(facts):
+    other = "PaymentsToAcquireOtherPropertyPlantAndEquipment"
+    facts[other] = facts.pop("PaymentsToAcquireProductiveAssets")
+    report = screen.trailing_fundamentals(1, recent(), facts, AS_OF.date())
+    assert report["capex_tag"] == other
+    assert report["free_cash_flow_usd"] == 70
+    facts[other]["units"]["USD"].pop(2)
+    with pytest.raises(ValueError, match=f"no comparable USD facts for {other}"):
+        screen.trailing_fundamentals(1, recent(), facts, AS_OF.date())
+
+
 @pytest.mark.parametrize("defect", ["missing", "conflicting", "amended", "stale"])
 def test_invalid_fundamentals_do_not_rank(facts, defect):
     reports, as_of = PERIODIC, AS_OF.date()

@@ -21,7 +21,7 @@ for one does not verify another.
 ## Read first: handoff baseline
 
 **Status: living roadmap, not a final handoff.** Source baseline is
-[`3e1af7a`](https://github.com/Dawe583/HedgeFund/commit/3e1af7a1dacd8347d490801bf40bb979136c3287).
+[`1567ad6`](https://github.com/Dawe583/HedgeFund/commit/1567ad66b6112e353883ac947226214b42b9d5f9).
 Refresh this table when an engine change lands or a soak verdict is recorded.
 David decides when to start the local handoff. Use this document, rather than
 the historical [90-day plan](plan-90day-2026-11-27.md), to choose what to execute next.
@@ -32,7 +32,7 @@ the historical [90-day plan](plan-90day-2026-11-27.md), to choose what to execut
 | [Trading perimeter](https://github.com/Dawe583/HedgeFund/pull/11), [statement-date reconciliation](https://github.com/Dawe583/HedgeFund/pull/14), [cold-start rails](https://github.com/Dawe583/HedgeFund/pull/20) | Fail-closed writes and release gate, same-date valuation, and readable empty rails. | No real statement reconciliation or audited live venue path. |
 | [Carry accounting](https://github.com/Dawe583/HedgeFund/pull/8), [realized funding ingest](https://github.com/Dawe583/HedgeFund/pull/19), [unmarked settlements](https://github.com/Dawe583/HedgeFund/pull/21) | Repairs landed for historical measurement; raw rates are not a substitute for certified marks. | No streaming two-leg carry desk. |
 | [Cutoff join](https://github.com/Dawe583/HedgeFund/pull/23), [desk gap grid](https://github.com/Dawe583/HedgeFund/pull/24) | Landed: pre-certification rates stay out of the backtest join; paper catch-up honors each candle grid. | The older soak SHA does not include either fix. |
-| [Old carry verdicts](https://github.com/Dawe583/HedgeFund/pull/25) | Pending on `main` at this baseline. | Use the corrected report; an old green row is not authority for promotion. |
+| [Old carry verdicts](https://github.com/Dawe583/HedgeFund/pull/25) | The research API projects superseded carry rows as `void` and preserves the recorded verdict and budget spend. | The original rows are historical; an old pass is not authority for promotion. |
 | 24h Hyperliquid-fed paper soak | Started on [`de7a83d`](https://github.com/Dawe583/HedgeFund/commit/de7a83d990da95bd08037d83d48c211f62c0be9c) with four kernel strategies, RandomControl, and five legacy variants. Planned end: 2026-11-30 16:11 UTC. Final verdict pending. | Not a stock Binance desk validation, not an L-carry run, not a verification of later fixes. Recorded funding rates are not booked funding. |
 | [Independent profit replay](../research/independent-profitability-2026-11-29.md) and [corrected carry replay](../research/corrected-l-carry-2026-11-29.md) | The corrected same-era research gate passed 8/15 carry cells on one-leg notional; the independent two-leg net returns on committed capital all trailed cash. | No fresh holdout or capital case. The declared and registered carry bands differ. |
 | [Trading dashboard](https://github.com/Dawe583/HedgeFund/pull/12), [candle-store benchmark](../research/candle-storage-comparison.md), [L2 fill comparison](../research/l2-fill-comparison.md), [factor quantiles](../research/factor-quantiles.md) | Dashboard refresh and scoped quant tools are already available. | Benchmarks/diagnostics are not grounds for a storage migration, fill certification, or strategy adoption. |

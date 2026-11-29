@@ -364,6 +364,8 @@ class PaperEngine:
     async def _maybe_close_positions(self, session, bot: str, last_candle: dict):
         bar_open = last_candle["open_time"]
         bar_open_utc = bar_open.replace(tzinfo=dt.UTC) if bar_open.tzinfo is None else bar_open
+        interval_mins = _TF_MINUTES[BOT_SPECS[bot]["timeframe"]]
+        close_at = bar_open_utc + dt.timedelta(minutes=interval_mins)
         positions = session.scalars(select(OpenPosition).where(
             OpenPosition.bot == bot, OpenPosition.symbol == SYMBOL,
         )).all()
@@ -406,15 +408,9 @@ class PaperEngine:
             except Exception:
                 pass
             # Time stop (pure helper): stale positions exit at market even if
-            # neither SL nor TP was touched. Candle open_time (not wall clock)
+            # neither SL nor TP was touched. Candle close time (not wall clock)
             # so WS gaps/backfills cannot prematurely age positions.
-            try:
-                _tfm = _TF_MINUTES[BOT_SPECS[bot]["timeframe"]]
-                time_expired = time_stop_bars(
-                    last_candle.get("open_time"), p.opened_at, _tfm, _TIME_STOP_BARS
-                )
-            except Exception:
-                time_expired = False
+            time_expired = time_stop_bars(close_at, entry, interval_mins, _TIME_STOP_BARS)
             hit_sl = (
                 last_candle["low"] <= p.stop_loss
                 if p.side == "long"
@@ -776,6 +772,7 @@ class PaperEngine:
                 log.warning("stale feed: newest 1m candle older than %ds", STALE_CANDLE_S)
             now = dt.datetime.now(dt.UTC)
             latest_close_at = None
+            entry_frames = []
             for bot, spec in BOT_SPECS.items():
                 # per-bot isolation: one DB/feed hiccup must not kill the
                 # whole tick — other bots keep evaluating (118 dead ticks
@@ -823,10 +820,16 @@ class PaperEngine:
                     status.note = note
                     session.commit()
 
-                    if not self.killed:
-                        await self._maybe_open_position(session, bot, feats, last["close"])
+                    entry_frames.append((bot, feats, last["close"]))
                 except Exception:
                     log.exception("evaluate %s failed — bot skipped this tick", bot)
+            for bot, feats, price in entry_frames:
+                if self.killed:
+                    break
+                try:
+                    await self._maybe_open_position(session, bot, feats, price)
+                except Exception:
+                    log.exception("entry %s failed — bot skipped this tick", bot)
 
             try:
                 eq, _ = self._equity_now(session)

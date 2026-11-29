@@ -150,9 +150,9 @@ def test_exit_price_gap_through():
     assert px2 >= 104.0
 
 
-@pytest.mark.parametrize("fully_post_entry_high", [None, 101, 110])
+@pytest.mark.parametrize(("fully_post_entry_high", "timed"), [(None, False), (101, False), (110, False), (101, True)])
 def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
-    session_factory, monkeypatch, fully_post_entry_high,
+    session_factory, monkeypatch, fully_post_entry_high, timed,
 ):
     import asyncio
 
@@ -177,6 +177,15 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
     desk.peak_equity = desk.s.paper_equity_start
     desk._last_equity_point = desk._last_close_seen = None
     desk._maybe_open_position = AsyncMock()
+    hft_entry_counts = []
+    if timed:
+        monkeypatch.setattr(paper, "_TIME_STOP_BARS", 1)
+
+        async def observe_entry(session, bot, *_):
+            if bot == "hft":
+                hft_entry_counts.append(len(list(session.scalars(select(OpenPosition)))))
+
+        desk._maybe_open_position.side_effect = observe_entry
 
     def bar(minutes, high):
         return {
@@ -197,6 +206,8 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
                        [bar(n, 101) for n in range(-1000, -5, 5)] + [dict(bar(-5, 110), close=101)],
                        venue="hyperliquid", instrument_type="perp")
         one_minute = [bar(2, 110), bar(4, 110)]
+        if timed:
+            one_minute.extend(bar(n, 101) for n in range(-200, 2))
         if fully_post_entry_high is not None:
             one_minute.append(bar(3, fully_post_entry_high))
         upsert_candles(session, "BTCUSDT", "1m",
@@ -205,12 +216,15 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
 
     asyncio.run(desk._evaluate())
     with session_factory() as session:
-        closed = set(session.scalars(select(Trade.bot)))
+        closed = {t.bot: t.exit_price for t in session.scalars(select(Trade))}
         still_open = set(session.scalars(select(OpenPosition.bot)))
-    expect_hft_exit = fully_post_entry_high == 110
-    assert closed == ({"hft", "hft_5m"} if expect_hft_exit else {"hft_5m"})
+    expect_hft_exit = fully_post_entry_high == 110 or timed
+    assert set(closed) == ({"hft", "hft_5m"} if expect_hft_exit else {"hft_5m"})
     assert still_open == (set() if expect_hft_exit else {"hft"})
     assert desk._last_close_seen == 100
+    if timed:
+        assert closed["hft"] == 100
+        assert hft_entry_counts == [0]
 
 
 def test_worker_lock_single_instance(tmp_path, session_factory, monkeypatch):

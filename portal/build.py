@@ -185,6 +185,10 @@ def voided_ids(rows: list[dict]) -> set[int]:
     out = set()
     for cutoff, _doc in VOIDED_CUTOFFS:
         out |= {r.get("id", 0) for r in rows if r.get("id", 0) <= cutoff and str(r.get("family", "")).startswith("F7")}
+    out |= {
+        r["id"] for r in rows
+        if r["family"] == "L-carry" and not json.loads(r.get("params_json") or "{}").get("settlement_model")
+    }
     return out
 
 
@@ -198,12 +202,12 @@ def ledger_rows() -> list[dict]:
     conn = sqlite3.connect(f"file:{LEDGER_DB}?mode=ro", uri=True)
     try:
         rows = conn.execute(
-            "select id, family, candidate, symbol, phase, verdict, trades_n, sharpe, permutation_p, sharpe_ci_lo, wf_positive, wf_total, ts, power_label, min_detectable_sharpe "
+            "select id, family, candidate, symbol, phase, verdict, trades_n, sharpe, permutation_p, sharpe_ci_lo, wf_positive, wf_total, ts, power_label, min_detectable_sharpe, params_json "
             "from search_ledger order by id"
         ).fetchall()
     finally:
         conn.close()
-    cols = ["id", "family", "candidate", "symbol", "phase", "verdict", "trades_n", "sharpe", "permutation_p", "sharpe_ci_lo", "wf_positive", "wf_total", "ts", "power_label", "min_detectable_sharpe"]
+    cols = ["id", "family", "candidate", "symbol", "phase", "verdict", "trades_n", "sharpe", "permutation_p", "sharpe_ci_lo", "wf_positive", "wf_total", "ts", "power_label", "min_detectable_sharpe", "params_json"]
     return [dict(zip(cols, r)) for r in rows]
 
 
@@ -222,6 +226,7 @@ def build() -> None:
         pages.append((slug, doc.name))
 
     rows = ledger_rows()
+    voids = voided_ids(rows)
     families = {}
     for r in rows:
         families.setdefault(r["family"], []).append(r)
@@ -237,7 +242,7 @@ def build() -> None:
     )
     ev.append("<table><tr><th>family</th><th>candidate</th><th>symbol</th><th>phase</th><th>verdict</th><th>trades</th><th>sharpe</th><th>perm p</th><th>wf</th><th>resolution</th></tr>")
     for r in rows[-500:]:
-        if r.get("id") in voided_ids(rows):
+        if r.get("id") in voids:
             cls = "warn"
             verdict_txt = "VOID*"
         else:
@@ -263,11 +268,11 @@ def build() -> None:
     (OUT / "ledger.html").write_text(page("search ledger", "\n".join(ev)))
 
     # family summary + index
-    voids = voided_ids(rows)
     fam_summary = []
     for fam, rs in sorted(families.items()):
-        val = sum(1 for r in rs if r["verdict"] == "validated" and r.get("id") not in voids)
-        fam_summary.append((fam, len(rs), val))
+        current = [r for r in rs if r.get("id") not in voids]
+        val = sum(r["verdict"] == "validated" for r in current)
+        fam_summary.append((fam, len(rs), val, bool(current)))
 
     idx = ["<h1>HEDGEFUND — the evidence room</h1>"]
     idx.append(
@@ -280,12 +285,15 @@ def build() -> None:
     idx.append("<h2>the research program — family scoreboard</h2>")
     idx.append("<table><tr><th>family</th><th>cells measured</th><th>validated</th><th>verdict</th></tr>")
     verdict_doc = {}
-    for fam, n, val in fam_summary:
-        status = '<span class="alive">SURVIVOR</span>' if val else '<span class="dead">closed — no survivors</span>'
+    for fam, n, val, has_current in fam_summary:
+        if not has_current:
+            status = '<span class="warn">corrected run pending</span>'
+        else:
+            status = '<span class="alive">SURVIVOR</span>' if val else '<span class="dead">closed — no survivors</span>'
         idx.append(f"<tr><td>{html.escape(fam)}</td><td>{n}</td><td>{val}</td><td>{status}</td></tr>")
     idx.append("</table>")
-    total_val = sum(v for _, _, v in fam_summary)
-    total_cells = sum(n for _, n, _ in fam_summary)
+    total_val = sum(v for _, _, v, _ in fam_summary)
+    total_cells = sum(n for _, n, _, _ in fam_summary)
     if total_val:
         idx.append(f'<p class="dim">{total_val} validated cells across {total_cells} measured — '
                    'each survivor earned lifecycle state "paper" and the right to be distrusted further. '

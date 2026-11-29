@@ -150,3 +150,28 @@ def test_runner_leaves_existing_binance_database_alone(tmp_path, monkeypatch):
     assert runner.build_desk(runner.parse_args(["--venue", "hyperliquid"])) is None
     assert (lock_dir / "desk.db").is_file()
     assert default_db.read_text() == "must not open existing Binance book"
+
+
+def test_rail_snapshot_keeps_exact_mixed_case_instrument_exposure(tmp_path):
+    from trading.desk.node import DeskSpec
+    from trading.kernel import ExposureBook
+    from trading.models import get_state, init_schema, make_engine, make_session_factory
+
+    engine = make_engine(f"sqlite:///{tmp_path}/desk.db")
+    init_schema(engine)
+    session_factory = make_session_factory(engine)
+    book = ExposureBook()
+    book.add(hl.instrument_id("kPEPE"), "own", 120)
+    book.add(hl.instrument_id("kPEPE2"), "other", 80)
+    spec = DeskSpec(bot="control", symbol="kPEPE", timeframe="1m", strategy_cls=Mock)
+    desk = SimpleNamespace(
+        session_factory=session_factory, specs=[spec],
+        _instrument_id_strs={spec.bot: hl.instrument_id(spec.symbol)},
+        states={spec.bot: SimpleNamespace(rails=Mock(snapshot=lambda _: {}), exposure_book=book, vetoes=[])},
+        frames={spec.bot: SimpleNamespace(missed_bars=0, backfilled_bars=0)},
+    )
+    runner.write_rail_snapshots(desk)
+    with session_factory() as session:
+        exposure = get_state(session, f"rails/{spec.bot}")["exposure"]
+        assert exposure["instrument_notional"] == 120
+        assert exposure["gross_notional"] == 200

@@ -298,13 +298,7 @@ def write_rail_snapshots(desk) -> None:
             if rails is None:
                 continue
             book = state.exposure_book
-            # per-bot instrument notional: key the book by the instrument
-            # prefix this bot trades — the book is desk-wide by design, and
-            # the per-bot slice of it is what belongs in the bot's row
-            prefix = spec.symbol.upper()
-            bot_notional = sum(
-                book.instrument_notional(iid) for iid in list(book._by_instrument) if iid.startswith(prefix)
-            )
+            bot_notional = book.instrument_notional(desk._instrument_id_strs[spec.bot])
             snap = rails.snapshot(now_s)
             snap["exposure"] = {
                 "instrument_notional": round(bot_notional, 6),

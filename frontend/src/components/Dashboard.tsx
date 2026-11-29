@@ -404,7 +404,7 @@ export default function Dashboard() {
               <dt className="text-xs font-medium text-ink-soft">
                 {cell.label}
               </dt>
-              <dd className={"mt-0.5 font-mono text-sm tabular-nums " + cell.tone}>{cell.value}</dd>
+              <dd className={"mt-0.5 break-words font-mono text-sm tabular-nums " + cell.tone}>{cell.value}</dd>
             </div>
           ))}
         </dl>

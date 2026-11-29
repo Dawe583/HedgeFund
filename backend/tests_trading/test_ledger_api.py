@@ -50,6 +50,15 @@ def test_missing_ledger_reports_unspent_declarations(client_and_store):
     assert not path.exists()
 
 
+def test_ingest_only_database_reports_unspent_declarations(client_and_store):
+    client, path = client_and_store
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE candles (id INTEGER PRIMARY KEY)")
+    payload = client.get("/api/ledger/budgets").json()
+    assert "no ledger yet" in payload["note"]
+    assert payload["rows"] and all(row["spent"] == 0 for row in payload["rows"])
+
+
 def test_broken_ledger_does_not_report_zero_spend(client_and_store):
     client, path = client_and_store
     with closing(sqlite3.connect(path)) as db:

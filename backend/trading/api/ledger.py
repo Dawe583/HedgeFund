@@ -104,7 +104,10 @@ def ledger_budgets() -> dict:
 
     conn = _connect_readonly()
     try:
-        spent = ledger_phase_a_spend(conn) if conn is not None else {}
+        has_ledger = conn is not None and conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name = 'search_ledger' AND type = 'table'"
+        ).fetchone() is not None
+        spent = ledger_phase_a_spend(conn) if has_ledger else {}
     except sqlite3.OperationalError as exc:
         return {"rows": [], "note": f"ledger schema mismatch: {exc}"}
     finally:
@@ -114,4 +117,4 @@ def ledger_budgets() -> dict:
         {"family": family, "declared": FAMILY_BUDGETS.get(family), "spent": spent.get(family, 0)}
         for family in sorted(FAMILY_BUDGETS.keys() | spent.keys())
     ]
-    return {"rows": rows} if conn is not None else {"rows": rows, "note": "no ledger yet"}
+    return {"rows": rows} if has_ledger else {"rows": rows, "note": "no ledger yet"}

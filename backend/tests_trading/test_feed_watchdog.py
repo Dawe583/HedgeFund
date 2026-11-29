@@ -150,18 +150,23 @@ def test_quote_liveness_window_boundary():
 
 
 def test_mixed_timeframes_do_not_restart_a_healthy_slower_stream(monkeypatch):
-    now = 10_000.0
+    now = 20_000.0
     monkeypatch.setattr("trading.desk.runner.time.monotonic", lambda: now)
     fast = FeedHealth(timeout_s=120.0, clock=lambda: now)
     slow = FeedHealth(timeout_s=5_400.0, clock=lambda: now)
     fast.beat()
     instrument = "BTCUSDT-PERP.BINANCE"
     desk = _desk(
-        stale_after=120.0, feed_health={"fast": fast, "slow": slow},
+        feed_health={"fast": fast, "slow": slow},
         instrument_ids={"fast": instrument, "slow": instrument}, quote_beats={instrument: now},
     )
     desk.specs = [_spec("fast"), _spec("slow")]
     assert feed_watchdog_verdict(desk, started_monotonic=now - 900) is None
+    assert feed_watchdog_verdict(desk, started_monotonic=now - 8_000) is None
+
+    verdict = feed_watchdog_verdict(desk, started_monotonic=now - 11_000)
+    assert verdict and verdict["bot"] == "slow"
+    assert verdict["stale_after_s"] == 5_400.0
 
     fast._last_beat = now - 300
     verdict = feed_watchdog_verdict(desk, started_monotonic=now - 900)

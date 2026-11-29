@@ -97,7 +97,7 @@ class DeskNode:
         seed_history,
         trader_id: str = "DESK-001",
         initial_equity: float | None = None,
-        feed_stale_after_s: float = 900.0,
+        feed_stale_after_s: float | None = None,
         venue: str = PAPER_VENUE,
         instrument_ids: dict[str, str] | None = None,
         frame_backfills: dict[str, object] | None = None,
@@ -824,7 +824,10 @@ class DeskNode:
             state.on_rail_highwater = self._make_highwater_hook(spec)
             state.on_rail_event = self._make_rail_hook(spec)
             state.on_signal = self._make_signal_hook(spec)
-            health = FeedHealth(timeout_s=self.feed_stale_after_s)
+            timeout_s = self.feed_stale_after_s
+            if timeout_s is None:
+                timeout_s = max(120.0, 1.5 * TIMEFRAME_NS[spec.timeframe] / 1e9)
+            health = FeedHealth(timeout_s=timeout_s)
             state.on_bar_processed = self._make_bar_watch(spec, health)
             self.feed_health[spec.bot] = health
             self.states[spec.bot] = state

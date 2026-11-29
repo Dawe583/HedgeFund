@@ -110,7 +110,7 @@ line saying so: the gate working, not a failure.
 | exit 1 | desk build failure, or node thread died unordered | same |
 | exit 2 | flock held — a second desk process is double sizing, refused | `desk/worker.py` |
 | exit 3 | feed watchdog: quotes alive while bars silent past 2× the staleness timeout — subscription-death shape, the first soak's core finding, now the remediation path | `runner.py::feed_watchdog_verdict` |
-| `--stale-after` default | 1.5× the tightest roster bar interval, floor 120 s — the first soak's launch defect (900 s against a 4h bar) is closed by construction | `runner.py::build_desk` |
+| `--stale-after` default | 1.5× each bot's own bar interval, floor 120 s. An explicit value overrides all bots. | `node.py::DeskNode` |
 | STATUS cadence | 60 s, one JSON line per bot: `bars_processed, frame_rows, missed_bars, backfilled_bars, feed_stale, fills, positions, open_position, instrument` | `runner.py::status_line` |
 | heartbeats | `bot_status` rows at boot, every cadence, `running=0` at shutdown; failures counted in `heartbeat_failures` | `runner.py::write_heartbeats` |
 | rail snapshots | `__state_rails/<bot>` kv rows at the same cadence: equity, drawdown, kill/daily/streak state, exposure vs caps, vetoes total, declared budget + feed counters | `runner.py::write_rail_snapshots` |

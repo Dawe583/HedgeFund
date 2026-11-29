@@ -28,7 +28,6 @@ import threading
 import time
 
 from trading.config import get_settings
-from trading.kernel import TIMEFRAME_NS
 from trading.models import init_schema, make_engine, make_session_factory
 
 log = logging.getLogger("trading.desk.runner")
@@ -149,16 +148,11 @@ def build_desk(args, seed_history):
             "(trading.research register) to make the roster non-empty."
         )
         return None
-    # mixed-timeframe rosters use the tightest interval for the staleness
-    # floor — a loose timeout on the fastest bot hides its death
-    interval_s = min(TIMEFRAME_NS[s.timeframe] for s in specs) / 1e9
-    stale_after = args.stale_after if args.stale_after is not None else max(120.0, 1.5 * interval_s)
-
     return build_production_desk(
         specs=specs,
         session_factory=session_factory,
         seed_history=seed_history,
-        feed_stale_after_s=stale_after,
+        feed_stale_after_s=args.stale_after,
     )
 
 
@@ -227,14 +221,14 @@ def feed_watchdog_verdict(desk, started_monotonic: float) -> dict | None:
     if not quote_beats:
         return None  # replay/test wiring or pre-tick boot — nothing to judge by
     now = time.monotonic()
-    if now - started_monotonic < desk.feed_stale_after_s:
-        return None
     for spec in desk.specs:
         health = desk.feed_health[spec.bot]
+        if now - started_monotonic < health.timeout_s:
+            continue
         silent = health.stale_for()
         if silent == float("inf"):
             silent = now - started_monotonic
-        if silent <= 2 * desk.feed_stale_after_s:
+        if silent <= 2 * health.timeout_s:
             continue
         instrument_id = desk.instrument_ids.get(spec.bot)
         beat = quote_beats.get(instrument_id)
@@ -243,7 +237,7 @@ def feed_watchdog_verdict(desk, started_monotonic: float) -> dict | None:
                 "bot": spec.bot,
                 "bars_silent_s": round(silent, 1),
                 "last_quote_s": round(now - beat, 1),
-                "stale_after_s": desk.feed_stale_after_s,
+                "stale_after_s": health.timeout_s,
             }
     return None
 

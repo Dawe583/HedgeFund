@@ -38,11 +38,14 @@ test('only the authenticated same-origin dashboard can relay API requests', asyn
     })
   })
 
-  const browser = (path, init) => dashboard.fetch(new Request(`https://dashboard.example${path}`, init))
+  const browser = (path, init) => dashboard.fetch(new Request(`http://dashboard.example${path}`, init))
   const service = (path, init) => api.fetch(new Request(`https://service.example${path}`, init))
   const privateHeaders = { authorization: 'Bearer service-test-token' }
   assert.equal((await service('/api/health')).status, 401)
   assert.equal((await browser('/api/holdings', { method: 'POST' })).status, 403)
+  assert.equal((await browser('/api/holdings', {
+    method: 'POST', headers: { Origin: 'https://other.example' },
+  })).status, 403)
   for (const path of ['/api/trading/kill-switch', '/api/relay?__hedgefund_path=trading%2Fkill-switch']) {
     assert.equal((await service(path, { method: 'POST', headers: privateHeaders })).status, 405)
   }

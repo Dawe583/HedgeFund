@@ -23,7 +23,8 @@ export async function relay(request, origin, credentials, { browser = false } = 
     if (!WRITE_METHODS.has(method) || /^\/api\/trading(?:\/|$)/.test(path)) {
       return problem(405, 'Trading controls are read-only on Vercel. Use the private Pi dashboard.')
     }
-    if (browser && request.headers.get('origin') !== url.origin) {
+    // Vercel can report the internal HTTP scheme; the browser origin is HTTPS.
+    if (browser && request.headers.get('origin') !== new URL(`https://${url.host}`).origin) {
       return problem(403, 'Requests that change data must come from this dashboard.')
     }
   }

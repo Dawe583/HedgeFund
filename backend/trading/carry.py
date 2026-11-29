@@ -47,7 +47,7 @@ BARS_PER_YEAR = 6 * 365  # 4h grid
 BAR_INTERVAL = "4h"
 SETTLEMENT_INTERVAL = "8h"
 SETTLEMENT_JITTER = pd.Timedelta(seconds=1)
-SETTLEMENT_MODEL = "scheduled-8h-open-fills-v2"
+SETTLEMENT_MODEL = "scheduled-8h-open-fills-marked-v3"
 # The re-specified floor (amendment 2026-11-28): the settlement, not the
 # trade, is the independent unit for accrual books. Both phases clear it
 # by construction; the floor exists so a future data-poor family cannot.

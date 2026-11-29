@@ -128,9 +128,10 @@ def test_phase_uses_aligned_settlements_and_requires_a_matching_model(monkeypatc
         "seed": 42, "rails": "n/a", "reasons_json": "[]",
     }
     ledger_append(conn, legacy)
-    ledger_append(conn, {**legacy, "params_json": json.dumps({
-        **candidate.params, "settlement_model": "scheduled-8h-v1",
-    }, sort_keys=True)})
+    for pre_mark_model in ("scheduled-8h-v1", "scheduled-8h-open-fills-v2"):
+        ledger_append(conn, {**legacy, "params_json": json.dumps({
+            **candidate.params, "settlement_model": pre_mark_model,
+        }, sort_keys=True)})
 
     def run_phase():
         return carry.evaluate_carry_candidate(conn, candidate, phase="B", research_db="unused",

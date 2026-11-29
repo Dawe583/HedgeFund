@@ -325,8 +325,13 @@ RESEARCH_COPY=/absolute/path/to/research-copy.db
    not pooled across timeframes.
 2. Propose a single hourly job after completed ingestion, with explicit DB
    URLs, checkout path, and captured exit/status. David approves and installs
-   it. Check two consecutive scheduled scans include the expected completed
-   candles; roll back by disabling only that job. See
+   it. For two consecutive runs, compare candle completeness and each
+   expected series' latest prediction timestamp. Frozen inference can
+   advance on new candles; rolling predictions only advance when the
+   offline producer refreshes the rolling artifact. An unchanged rolling
+   timestamp after new candles is stale, not a passed freshness check.
+   Record the producer cadence or leave rolling freshness unverified; do
+   not add retraining to the scanner. Roll back by disabling only the job. See
    [scanner docs](../../scripts/scan_predictions.py) for macOS and cron options.
 3. The [budget API](https://github.com/Dawe583/HedgeFund/pull/10) is already
    implemented; don't rebuild it. If David still needs equity drill-down,

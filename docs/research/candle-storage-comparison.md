@@ -27,10 +27,16 @@ and including Python result fetches.
 
 | Workload | SQLite 3.54.1 | DuckDB/Parquet |
 |---|---:|---:|
-| All-symbol OHLC bounds, coverage, and counts | 213 ms | 29 ms |
+| All-symbol OHLC bounds, coverage, and counts | 211 ms | 29 ms |
 | Last seven days of BTCUSDT OHLCV | 10 ms | 15 ms |
 
-Export took 1.78 s and produced three files totaling 6.06 MB. The input
+SQLite used `ix_candles_open_time` with a temporary B-tree for the
+broad `GROUP BY`. The narrow replay used
+`ix_candles_sym_tf_venue_time` for the symbol and time range without
+a sort. The script includes both plans in its JSON output; these
+timings compare the chosen query plans, not just the storage formats.
+
+Export took 1.77 s and produced three files totaling 6.06 MB. The input
 row fingerprint was
 `270e84b6829cd2e32941db1b3ecabb92b34c69633ab038117ac5e3710bf53b42`.
 These are one cloud VM's warm medians, not Pi results, cold-start results,

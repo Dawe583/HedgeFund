@@ -97,18 +97,26 @@ def benchmark(db: Path, venue: str, timeframe: str, start: date, end: date, symb
         )
         aggregate = "SELECT symbol, count(*), min(open_time), max(open_time), min(low), max(high)"
         summary = "GROUP BY symbol ORDER BY symbol"
+        broad_old = f"{aggregate} {old_from} {summary}"
         broad = _timings(
-            lambda: source.execute(f"{aggregate} {old_from} {summary}", old_params).fetchall(),
+            lambda: source.execute(broad_old, old_params).fetchall(),
             lambda: duck.execute(f"{aggregate} {new_from} {summary}", new_params).fetchall(),
             repeats,
         )
         narrow_old = f"SELECT {COLUMNS} {old_from} AND symbol = ? {ORDER}"
+        narrow_params = [venue, timeframe, narrow, b, symbol]
         narrow_new = f"SELECT {COLUMNS} {new_from} AND symbol = ? {ORDER}"
         replay = _timings(
-            lambda: source.execute(narrow_old, [venue, timeframe, narrow, b, symbol]).fetchall(),
+            lambda: source.execute(narrow_old, narrow_params).fetchall(),
             lambda: duck.execute(narrow_new, [glob, narrow[:7], last_month, narrow, b, symbol]).fetchall(),
             repeats,
         )
+        plans = {
+            name: [row[3] for row in source.execute(f"EXPLAIN QUERY PLAN {query}", params)]
+            for name, query, params in (
+                ("broad_summary", broad_old, old_params), ("narrow_replay", narrow_old, narrow_params),
+            )
+        }
         files = list(partition.rglob("*.parquet"))
         return {
             "venue": venue, "timeframe": timeframe, "start_inclusive": a, "end_exclusive": b,
@@ -116,6 +124,7 @@ def benchmark(db: Path, venue: str, timeframe: str, start: date, end: date, symb
             "rows_sha256": digest, "parquet_files": len(files), "parquet_bytes": sum(p.stat().st_size for p in files),
             "export_seconds": export_seconds, "duckdb_version": duckdb.__version__,
             "sqlite_version": sqlite3.sqlite_version, "warm_median_ms": {"broad_summary": broad, "narrow_replay": replay},
+            "sqlite_query_plan": plans,
         }
 
 

@@ -37,6 +37,8 @@ class CandleBenchmarkTests(unittest.TestCase):
         report = self.run_benchmark()
         self.assertEqual(report["rows"], 3)
         self.assertEqual(report["parquet_files"], 2)
+        self.assertTrue(report["sqlite_query_plan"]["broad_summary"])
+        self.assertTrue(report["sqlite_query_plan"]["narrow_replay"])
         self.assertEqual(report["rows_sha256"], self.run_benchmark()["rows_sha256"])
         self.assertEqual(self.db.read_bytes(), original)
 

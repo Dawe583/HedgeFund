@@ -361,7 +361,7 @@ class PaperEngine:
             return gap_fill * (1 + slip)
         return take * (1 - slip) if side == "long" else take * (1 + slip)
 
-    async def _maybe_close_positions(self, session, bot: str, last_candle: dict):
+    async def _maybe_close_positions(self, session, bot: str, last_candle: dict) -> bool:
         bar_open = last_candle["open_time"]
         bar_open_utc = bar_open.replace(tzinfo=dt.UTC) if bar_open.tzinfo is None else bar_open
         interval_mins = _TF_MINUTES[BOT_SPECS[bot]["timeframe"]]
@@ -452,7 +452,6 @@ class PaperEngine:
             closed.append(trade)
             log.info("%s CLOSE @ %.2f pnl=%.4f", p.bot, exit_px, pnl)
         session.commit()
-        # self-learning loop: store outcomes/lessons, reflect every N trades
         now_ts = dt.datetime.now(dt.UTC).timestamp()
         for t in closed:
             await self.learning.record_outcome(t)
@@ -464,8 +463,7 @@ class PaperEngine:
                 )
             except Exception:
                 log.exception("loss-streak guard record failed")
-        if closed:
-            await self.learning.maybe_extended_reflect()
+        return bool(closed)
 
     def _tuning(self, session) -> dict:
         """Live kv overrides from the dashboard (SET/autopilot) — no restart needed."""
@@ -773,6 +771,7 @@ class PaperEngine:
             now = dt.datetime.now(dt.UTC)
             latest_close_at = None
             entry_frames = []
+            any_closed = False
             for bot, spec in BOT_SPECS.items():
                 # per-bot isolation: one DB/feed hiccup must not kill the
                 # whole tick — other bots keep evaluating (118 dead ticks
@@ -807,7 +806,8 @@ class PaperEngine:
                     if latest_close_at is None or close_at > latest_close_at:
                         latest_close_at = close_at
                         self._last_close_seen = float(last["close"])
-                    await self._maybe_close_positions(session, bot, last)
+                    if await self._maybe_close_positions(session, bot, last):
+                        any_closed = True
                     if len(candles) < 200:
                         continue
                     feats = build_features(candles_to_df(rows))
@@ -857,6 +857,8 @@ class PaperEngine:
             except Exception:
                 log.exception("equity point write failed")
                 session.rollback()
+            if any_closed:
+                await self.learning.maybe_extended_reflect()
         finally:
             session.close()
 

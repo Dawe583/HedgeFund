@@ -178,14 +178,17 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
     desk._last_equity_point = desk._last_close_seen = None
     desk._maybe_open_position = AsyncMock()
     hft_entry_counts = []
+    phase_order = []
     if timed:
         monkeypatch.setattr(paper, "_TIME_STOP_BARS", 1)
 
         async def observe_entry(session, bot, *_):
             if bot == "hft":
+                phase_order.append("entry")
                 hft_entry_counts.append(len(list(session.scalars(select(OpenPosition)))))
 
         desk._maybe_open_position.side_effect = observe_entry
+        desk.learning.maybe_extended_reflect.side_effect = lambda: phase_order.append("reflect")
 
     def bar(minutes, high):
         return {
@@ -225,6 +228,7 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
     if timed:
         assert closed["hft"] == 100
         assert hft_entry_counts == [0]
+        assert phase_order == ["entry", "reflect"]
 
 
 def test_worker_lock_single_instance(tmp_path, session_factory, monkeypatch):

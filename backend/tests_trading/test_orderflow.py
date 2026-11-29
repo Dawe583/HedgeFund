@@ -6,13 +6,22 @@ from trading.feeds.hyperliquid import OrderFlowTracker, book_features, parse_l2
 
 
 @pytest.mark.asyncio
-async def test_hyperliquid_backfill_excludes_the_forming_bar(monkeypatch):
+@pytest.mark.parametrize("end_minutes", [2, None, 10])
+async def test_hyperliquid_backfill_excludes_the_forming_bar(monkeypatch, end_minutes):
     import datetime as dt
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 
     from trading.feeds import hyperliquid
 
-    start = dt.datetime.now(dt.UTC).replace(second=0, microsecond=0) - dt.timedelta(minutes=10)
+    start = dt.datetime(2026, 1, 1, 15, 40, tzinfo=dt.UTC)
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return (start + dt.timedelta(minutes=2, seconds=30)).astimezone(tz)
+
+    monkeypatch.setattr(hyperliquid, "dt", SimpleNamespace(datetime=Clock, timedelta=dt.timedelta, UTC=dt.UTC))
     bar = {"o": "100", "h": "101", "l": "99", "c": "100", "v": "1"}
     response = Mock()
     response.json.return_value = [
@@ -21,7 +30,7 @@ async def test_hyperliquid_backfill_excludes_the_forming_bar(monkeypatch):
     ]
     monkeypatch.setattr(hyperliquid, "_post_with_retry", AsyncMock(return_value=response))
     rows = await hyperliquid.fetch_candles(
-        interval="1m", start=start, end=start + dt.timedelta(minutes=2),
+        interval="1m", start=start, end=start + dt.timedelta(minutes=end_minutes) if end_minutes else None,
     )
     assert [row["open_time"] for row in rows] == [start, start + dt.timedelta(minutes=1)]
 

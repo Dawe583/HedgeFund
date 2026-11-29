@@ -5,6 +5,9 @@ research ledger. Prioritize reliable measurements over more strategies or
 another execution stack. These are recommendations, not measured speed or
 performance improvements.
 
+The [HftBacktest fill comparison](l2-fill-comparison.md) now compares both
+simulators on recorded L2 events; it does not test latency.
+
 | Priority | Tool and provenance | Fit and acceptance test |
 |---|---|---|
 | Integrated | [Statsmodels](https://github.com/statsmodels/statsmodels) (BSD), inspired by [ML4T Diagnostic](https://github.com/ml4t/diagnostic) (MIT) | Repair significance in the existing alpha screen without importing another factor stack. The test suite checks overlapping and missing bars and family-wide correction. |

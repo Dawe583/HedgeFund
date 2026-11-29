@@ -244,15 +244,47 @@ operation. A model can inspect and prepare; David installs on his host.
    paths on copies and run `systemd-analyze verify` on the rendered units
    before installing or enabling anything. Do not combine cron and systemd
    restarters for the same runner.
-2. Before touching the owner DB, take a consistent SQLite backup via the
-   configured backup process, restore to a **different** scratch path and
-   run `PRAGMA quick_check;` on the restored copy. Record SHA, UTC backup
-   time, restore path, and the read checks from P0. Never copy only a running
-   WAL-mode DB's main file.
+2. Inventory the actual `DATABASE_URL` and `TRADING_DATABASE_URL` paths
+   without logging environment contents. If both point to the same SQLite
+   file, test one restore; otherwise David needs a backup and restore for
+   **each** file. The shipped backup service calls `app.backup` for the
+   wealth DB only. Restore each taken backup into a fresh scratch file
+   via SQLite's online backup API and run `PRAGMA quick_check;` there:
+
+   ```bash
+   # Pass the absolute path to a completed backup; rerun for the second DB.
+   umask 077
+   mkdir -p "$RESTORE_DIR"
+   (cd backend && uv run --locked python - "$BACKUP_FILE" "$RESTORE_DIR/restored.db" <<'PY'
+   import sqlite3
+   import sys
+   from pathlib import Path
+
+   source = Path(sys.argv[1]).resolve(strict=True)
+   with Path(sys.argv[2]).open("xb"):
+       pass
+   with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as src:
+       with sqlite3.connect(sys.argv[2]) as dst:
+           src.backup(dst)
+           assert dst.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+   PY
+   )
+   ```
+
+   Set `BACKUP_FILE` to the backup and `RESTORE_DIR` to an unused scratch
+   subdirectory per file before running. Point the P0 read checks at the
+   restored copies; record SHA, UTC backup time and results. Never copy
+   only a running WAL-mode DB's main file.
 3. On the chosen host with the scratch roster, score one restart, one HALT
-   drill, an exit-code-3 response if actually reproduced, and a backup timer
-   run. If anything fails, stop the test unit, confirm the desk lock is no
-   longer held, preserve evidence and do not start or restore over the real DB.
+   drill and an exit-code-3 response if actually reproduced. Rehearse the
+   backup timer only in a disposable service account or VM with its own
+   `$HOME/HedgeFund` checkout, scratch DB, no production `.env` and no
+   `HEDGEFUND_BACKUP_DEST`. The script writes to
+   `$HOME/hedgefund-backups` even with a scratch DB URL; never run the
+   rehearsal under the owner account. Verify that the disposable archive
+   gets a backup and stamp and passes restore; otherwise mark the timer
+   untested. If anything fails, stop the test unit, confirm the desk lock
+   is no longer held, and do not start or restore over the real DB.
 
 **Done:** Host responsibilities, exit behavior, and tested restore are
 recorded. Without a provisioned host this package stays `BLOCKED`; do not

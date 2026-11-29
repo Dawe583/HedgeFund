@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from contextlib import closing
 
 import pandas as pd
 import pytest
@@ -11,13 +13,13 @@ from trading.search import OOS_SPLIT, ledger_append, open_ledger
 def _tapes(rates, *, first=OOS_SPLIT):
     times = pd.date_range(first, periods=2 * len(rates) - 1, freq="4h")
     funding = pd.DataFrame({"funding_time": times[::2] + pd.Timedelta(milliseconds=5), "rate": rates})
-    closes = pd.Series(100.0, index=times)
-    return funding, closes.copy(), closes
+    candles = pd.DataFrame({"open": 100.0, "close": 100.0}, index=times)
+    return funding, candles.copy(), candles
 
 
 def test_venue_jitter_does_not_defer_entry_or_last_settlement():
     funding, perp, spot = _tapes([0.01, 0.002, -0.003])
-    perp.iloc[1:] = 110.0
+    perp.loc[perp.index[1:], "close"] = 110.0
     result = carry.run_carry_book(funding, perp, spot.tz_convert("America/New_York"),
                                   regime_n=None, band=0.0)
 
@@ -27,17 +29,47 @@ def test_venue_jitter_does_not_defer_entry_or_last_settlement():
     assert result.funding_capture.tolist() == [0.002, -0.003]
 
 
+def test_evaluator_counts_first_candle_from_both_venue_opens(tmp_path):
+    funding, perp, _ = _tapes([0.0] * 3)
+    db = tmp_path / "research.db"
+    with closing(sqlite3.connect(db)) as tapes, tapes:
+        tapes.execute("CREATE TABLE candles (symbol, timeframe, venue, open_time, open, close)")
+        tapes.execute("CREATE TABLE funding_rates (symbol, funding_time, rate)")
+        tapes.executemany("INSERT INTO funding_rates VALUES (?, ?, ?)",
+                          [("BTCUSDT", str(t), r) for t, r in zip(funding["funding_time"], funding["rate"])])
+        for venue, close in [("binance-usdm", 115.0), ("binance", 105.0)]:
+            tapes.executemany(
+                "INSERT INTO candles VALUES (?, ?, ?, ?, ?, ?)",
+                [("BTCUSDT", "4h", venue, str(t), 100.0 if i == 0 else close, close)
+                 for i, t in enumerate(perp.index)],
+            )
+    ledger = open_ledger(":memory:")
+    row = carry.evaluate_carry_candidate(ledger, carry_candidates()[-1], phase="B",
+                                         research_db=str(db), seed=42, symbol="BTCUSDT")
+    ledger.close()
+
+    diagnostics = next(reason for reason in json.loads(row["reasons_json"]) if reason.startswith("diagnostics: "))
+    assert json.loads(diagnostics.removeprefix("diagnostics: "))["total_return_pct"] == pytest.approx(-10.17)
+
+
 def test_regime_acts_on_previous_rates_and_exit_still_accrues_funding():
     funding, perp, spot = _tapes([0.002, 0.002, 0.002, -0.020, 0.030])
+    perp.loc[perp.index[6:], ["open", "close"]] = [[110, 121], [121, 121], [133.1, 150]]
+    spot.loc[spot.index[6:], ["open", "close"]] = [[90, 94.5], [94.5, 94.5], [94.5, 80]]
     result = carry.run_carry_book(funding, perp, spot, regime_n=3, band=0.001)
 
     assert result.pos_bars.tolist() == [0, 0, 0, 0, 0, 0, -1, -1, 0]
-    assert result.increments[6:] == pytest.approx([-2 * carry.LEG_COST, 0, 0.03 - 2 * carry.LEG_COST])
+    # No exposure to the gap before entry; no exposure to the candle after exit.
+    assert result.increments[6:] == pytest.approx([
+        -0.05 - 2 * carry.LEG_COST, 0, -0.1 + 0.03 - 2 * carry.LEG_COST,
+    ])
     assert result.funding_capture.tolist() == [0.03]
     assert result.transitions == 2
 
 
-@pytest.mark.parametrize("issue", ["missing", "duplicate", "off-schedule", "unordered", "invalid-rate", "candle-gap"])
+@pytest.mark.parametrize("issue", [
+    "missing", "duplicate", "off-schedule", "unordered", "invalid-rate", "candle-gap", "invalid-open", "missing-open",
+])
 def test_uncertifiable_tape_never_invents_settlements_or_bars(issue):
     funding, perp, spot = _tapes([0.001] * 3)
     if issue == "missing":
@@ -53,6 +85,10 @@ def test_uncertifiable_tape_never_invents_settlements_or_bars(issue):
         funding.loc[1, "rate"] = float("nan")
     elif issue == "candle-gap":
         spot = spot.drop(index=spot.index[1])
+    elif issue == "invalid-open":
+        spot.loc[spot.index[0], "open"] = float("nan")
+    elif issue == "missing-open":
+        spot = spot.drop(columns="open")
 
     with pytest.raises(carry.CarryTapeError):
         carry.run_carry_book(funding, perp, spot, regime_n=None, band=0.0)
@@ -78,6 +114,9 @@ def test_phase_uses_aligned_settlements_and_requires_a_matching_model(monkeypatc
         "seed": 42, "rails": "n/a", "reasons_json": "[]",
     }
     ledger_append(conn, legacy)
+    ledger_append(conn, {**legacy, "params_json": json.dumps({
+        **candidate.params, "settlement_model": "scheduled-8h-v1",
+    }, sort_keys=True)})
 
     def run_phase():
         return carry.evaluate_carry_candidate(conn, candidate, phase="B", research_db="unused",

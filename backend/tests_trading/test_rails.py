@@ -871,16 +871,24 @@ def test_reset_act_record_written_for_slashed_latches(session_factory):
 # ------------------------------------------------------------ api endpoint
 
 
-def test_rails_endpoint_empty_is_honest(tmp_path):
+@pytest.mark.parametrize("migrated", [False, True])
+@pytest.mark.parametrize("halted", [False, True])
+def test_rails_endpoint_empty_is_honest(tmp_path, monkeypatch, migrated, halted):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+    from sqlalchemy import inspect
 
-    from app.routers.trading import get_trading_db, router
+    from app.routers import trading
+    from trading.config import Settings
     from trading.models import init_schema, make_engine, make_session_factory
 
     engine = make_engine(f"sqlite:///{tmp_path}/t.db")
-    init_schema(engine)
+    if migrated:
+        init_schema(engine)
     sf = make_session_factory(engine)
+    monkeypatch.setattr(trading, "get_settings", lambda: Settings(data_dir=str(tmp_path)))
+    if halted:
+        (tmp_path / "HALT").touch()
 
     def override():
         db = sf()
@@ -890,8 +898,8 @@ def test_rails_endpoint_empty_is_honest(tmp_path):
             db.close()
 
     app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_trading_db] = override
+    app.include_router(trading.router)
+    app.dependency_overrides[trading.get_trading_db] = override
     c = TestClient(app)
     res = c.get("/api/trading/status")
     assert res.status_code == 200
@@ -902,8 +910,11 @@ def test_rails_endpoint_empty_is_honest(tmp_path):
     body = res.json()
     assert body["bots"] == []
     assert body["recent_events"] == []
+    assert body["vetoes_today"] == []
     assert body["manual_killswitch"] is False
-    assert body["halt_sentinel"] is False
+    assert body["halt_sentinel"] is halted
+    if not migrated:
+        assert inspect(engine).get_table_names() == []
     app.dependency_overrides.clear()
     engine.dispose()
 

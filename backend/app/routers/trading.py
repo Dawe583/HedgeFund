@@ -77,9 +77,8 @@ HEARTBEAT_ALIVE_S = 120
 def _session_factory() -> sessionmaker:
     """Sessions against the trading database, created once per process.
 
-    make_engine is idempotent-safe: on a database Alembic already migrated
-    its create_all is a no-op, and the legacy column guard only ever adds
-    what is missing — reads here change nothing either way.
+    The read path does not create trading tables; migrations or the worker
+    own schema initialization.
     """
     engine = make_engine(get_settings().database_url)
     return sessionmaker(bind=engine, expire_on_commit=False)
@@ -137,21 +136,18 @@ def trading_rails(db: Session = Depends(get_trading_db)) -> dict:
 
     from trading.models import RiskEvent, get_state
 
+    schema = inspect(db.connection())
+    has_status = schema.has_table(BotStatus.__tablename__)
     # external halts, live — never cached
-    ks_row = db.get(BotStatus, "__killswitch")
+    ks_row = db.get(BotStatus, "__killswitch") if has_status else None
     manual_tripped = bool(ks_row and ks_row.running is False)
     manual_note = ks_row.note if ks_row else ""
     sentinel_path = str(Path(get_settings().data_dir) / "HALT")
 
     bots: list[dict] = []
-    try:
-        names = [
-            row.name
-            for row in db.execute(select(BotStatus)).scalars()
-            if row.name.startswith("__state_rails/")
-        ]
-    except (OperationalError, SQLAlchemyError):
-        names = []
+    names = []
+    if has_status:
+        names = [name for name in db.scalars(select(BotStatus.name)) if name.startswith("__state_rails/")]
     for name in sorted(names):
         bot = name[len("__state_rails/"):]
         snap = get_state(db, f"rails/{bot}", None)
@@ -180,12 +176,13 @@ def trading_rails(db: Session = Depends(get_trading_db)) -> dict:
         )
 
     events: list[dict] = []
+    has_events = schema.has_table(RiskEvent.__tablename__)
     try:
         rows = (
             db.execute(select(RiskEvent).order_by(RiskEvent.id.desc()).limit(25))
             .scalars()
             .all()
-        )
+        ) if has_events else []
         events = [
             {
                 "id": r.id,
@@ -208,7 +205,7 @@ def trading_rails(db: Session = Depends(get_trading_db)) -> dict:
         "halt_sentinel_path": sentinel_path,
         "bots": bots,
         "recent_events": events,
-        "vetoes_today": _vetoes_today(db),
+        "vetoes_today": _vetoes_today(db) if has_events else [],
     }
 
 

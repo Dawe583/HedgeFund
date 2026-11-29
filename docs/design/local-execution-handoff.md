@@ -150,7 +150,9 @@ as an offline test (it fetches Binance Futures history).
 
 ## P2 — Verify the stock Binance paper desk from the intended host
 
-**Owner:** David or a local model in an authorized host/session. **Requires:**
+**Owner:** David or a local model in an authorized host/session. The
+executable host path for P2+P3 is
+[paper-desk-host-runbook.md](paper-desk-host-runbook.md). **Requires:**
 P1 green, a fresh private scratch DB, no existing runner on that scratch
 directory. Read [the soak runbook](../research/paper-soak-runbook-2026-11-28.md)
 sections 5–7 for drills and scoring; use the isolation steps below instead of

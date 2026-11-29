@@ -35,6 +35,8 @@ YAHOO_US_DAILY = {"SPY", "QQQ", "IWM", "DIA", "GLD", "SLV"}
 
 
 def phase_a_open_cutoff(timeframe: str, venues: dict[str, str | None]) -> pd.Timestamp:
+    if not isinstance(timeframe, str):
+        raise ValueError("timeframe must be a positive fixed bar duration")
     duration = pd.Timedelta(timeframe.removesuffix("d") + "D" if timeframe.endswith("d") else timeframe)
     if pd.isna(duration) or duration <= pd.Timedelta(0):
         raise ValueError("timeframe must be a positive fixed bar duration")

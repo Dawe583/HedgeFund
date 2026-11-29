@@ -162,10 +162,13 @@ def test_researcher_reads_an_explicit_bench_artifact(tmp_path):
     assert "example | alive | mean_ic 0.0800 | adjusted p 0.012" in evidence
 
 
-@pytest.mark.parametrize("tape", [{}, {
-    "phase": "A", "timeframe": "4h", "last_bar": "2025-10-31 20:00:00",
-    "venues": {"BTCUSDT": "binance-usdm"}, "symbols": ["BTCUSDT"],
-}])
+@pytest.mark.parametrize("tape", [
+    {},
+    {"phase": "A", "timeframe": "4h", "last_bar": "2025-10-31 20:00:00",
+     "venues": {"BTCUSDT": "binance-usdm"}, "symbols": ["BTCUSDT"]},
+    {"phase": "A", "timeframe": 4, "last_bar": "2025-10-31 16:00:00",
+     "venues": {"BTCUSDT": "binance-usdm"}, "symbols": ["BTCUSDT"]},
+])
 def test_researcher_ignores_unbounded_alpha_artifacts(tmp_path, tape):
     path = tmp_path / "alpha-bench.json"
     path.write_text(json.dumps([{

@@ -34,5 +34,11 @@ class FillComparisonTests(unittest.TestCase):
         report = compare(self.events, lots=2)
         for venue in ("nautilus", "hftbacktest"):
             self.assertEqual(report["resting"][venue], {
-                "filled_lots": 0, "average_price_usdt": None, "fill_count": 0,
+                "filled_lots": 0, "average_price_usdt": None,
             })
+
+    def test_counts_hft_partials_even_without_a_terminal_fill(self):
+        self.events[2] = Event(self.before + 1_000_000, "trade", "sell", 99999, 4)
+        resting = compare(self.events, lots=2)["resting"]["hftbacktest"]
+        self.assertEqual(resting["filled_lots"], 1)
+        self.assertEqual(resting["average_price_usdt"], 9999.9)

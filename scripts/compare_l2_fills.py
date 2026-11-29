@@ -104,10 +104,14 @@ def _hft_fill(events, ticks, lots, resting):
         order = engine.orders(0).get(1)
         if order is None or order.status not in (NEW, PARTIALLY_FILLED, FILLED, EXPIRED):
             raise ValueError("HftBacktest did not accept or expire the probe order")
+        if resting:
+            # Local account totals miss partial responses; maker fills occur at the limit.
+            filled = lots - round(order.leaves_qty / float(LOT))
+            return _result(filled, float(ticks * TICK))
         account = engine.state_values(0)
         filled = round(account.position / float(LOT))
         average = account.trading_value / account.position if filled else None
-        return _result(filled, average, account.num_trades)
+        return _result(filled, average)
     finally:
         engine.close()
 
@@ -143,7 +147,6 @@ def _nautilus_fill(events, ticks, lots, resting):
         order = None
         filled = 0
         value = 0.0
-        fills = 0
 
         def on_start(self):
             self.subscribe_order_book_deltas(instrument.id)
@@ -165,7 +168,6 @@ def _nautilus_fill(events, ticks, lots, resting):
             count = round(float(event.last_qty) / float(LOT))
             self.filled += count
             self.value += count * float(event.last_px)
-            self.fills += 1
 
     engine = BacktestEngine(BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
     try:
@@ -183,13 +185,13 @@ def _nautilus_fill(events, ticks, lots, resting):
             OrderStatus.ACCEPTED, OrderStatus.PARTIALLY_FILLED, OrderStatus.FILLED, OrderStatus.CANCELED, OrderStatus.EXPIRED,
         ):
             raise ValueError("Nautilus did not accept or expire the probe order")
-        return _result(probe.filled, probe.value / probe.filled if probe.filled else None, probe.fills)
+        return _result(probe.filled, probe.value / probe.filled if probe.filled else None)
     finally:
         engine.dispose()
 
 
-def _result(lots, average, fills):
-    return {"filled_lots": lots, "average_price_usdt": round(average, 8) if lots else None, "fill_count": fills}
+def _result(lots, average):
+    return {"filled_lots": lots, "average_price_usdt": round(average, 8) if lots else None}
 
 
 def compare(events: list[Event], *, lots: int) -> dict:

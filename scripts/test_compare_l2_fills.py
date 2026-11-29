@@ -1,4 +1,6 @@
 import unittest
+from dataclasses import replace
+from decimal import Decimal
 
 from scripts.compare_l2_fills import Event, compare
 
@@ -46,3 +48,10 @@ class FillComparisonTests(unittest.TestCase):
     def test_ignores_empty_snapshot_levels_instead_of_using_them_as_quotes(self):
         self.events.insert(1, Event(self.before, "snapshot", "bid", 100010, 0))
         self.assertEqual(compare(self.events, lots=2)["resting"]["limit_usdt"], 9999.9)
+
+    def test_runs_both_simulators_on_declared_cent_ticks(self):
+        events = [replace(row, ticks=row.ticks + 900_000) for row in self.events]
+        report = compare(events, lots=2, tick=Decimal("0.01"))
+        for venue in ("nautilus", "hftbacktest"):
+            self.assertEqual(report["marketable"][venue]["average_price_usdt"], 10000.01)
+            self.assertEqual(report["resting"][venue]["average_price_usdt"], 9999.99)

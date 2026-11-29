@@ -16,7 +16,10 @@ uv run --script scripts/compare_l2_fills.py \
 ```
 
 The depth file must start with one two-sided snapshot. Both files must cover
-the requested window. Both engines use the recorded receiver timestamps as
+the requested window. Use daily exports starting at their original capture
+start: a trade CSV alone cannot prove that its beginning was not clipped.
+Use the venue's price tick for that capture (`--tick-size 0.01` for a
+cent-tick capture; the default is `0.1`). Both engines use the recorded receiver timestamps as
 their only clock, with zero simulated latency. Trades precede depth
 updates on receiver-time ties. The JSON hashes the ordered normalized rows
 `timestamp_ns,kind,side,price_ticks,quantity_lots`, one per line.
@@ -40,8 +43,8 @@ actual execution. L2 does not reveal individual queue positions. Neither
 the receive-time approximation nor simulated fill agreement measures
 exchange or order latency, fees, market impact, or profitability.
 
-Synthetic checks cover both filled probes, an unfilled resting bid, and
-invalid timing or size:
+Synthetic checks cover both filled probes, partial and unfilled resting
+bids, empty snapshot levels, alternate ticks, and invalid timing or size:
 
 ```sh
 uv run --python 3.12 --with hftbacktest==2.4.4 --with nautilus-trader==1.231.0 \

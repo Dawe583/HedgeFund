@@ -49,6 +49,16 @@ def test_midnight_settlement_goes_in_new_quarter_but_exit_cost_stays_in_sample()
     assert report["quarterly_net"] == pytest.approx([-0.001, 0.009])
 
 
+def test_midnight_basis_move_belongs_to_the_interval_that_just_ended():
+    t = pd.date_range("2025-11-01", "2026-02-02", freq="D", tz="UTC")
+    perp = pd.Series(100.0, index=t)
+    spot = perp.copy()
+    spot.iloc[-2] = 102.0
+    report = summarize_carry(spot, perp, pd.Series(0.0, index=t), np.zeros(len(t) - 1), 10, 10)
+
+    assert report["quarterly_net"] == pytest.approx([0.009, -0.011])
+
+
 def test_bootstrap_keeps_round_trip_cost_fixed_when_gross_pnl_is_zero():
     t = pd.date_range("2025-11-01", periods=31, freq="D", tz="UTC")
     price = pd.Series(100.0, index=t)

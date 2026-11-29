@@ -137,15 +137,19 @@ def summarize_carry(spot, perp, funding, cash, spot_bps, perp_bps):
     # All returns are on the entry spot purchase plus a separate 1x perp collateral allocation.
     capital = spot.iloc[0] + perp.iloc[0]
     equity = np.r_[1.0, 1.0 + pnl.net.cumsum() / capital]
-    times = pnl.index.where(pnl.index != pnl.index[-1], pnl.index[-1] - pd.Timedelta("1ns"))
-    daily = pnl.groupby(times.floor("D")).sum() / capital
-    gross_excess = daily.funding + daily.basis - cash
-    fixed_cost = daily.cost.sum()
+    prior = pnl.index - pd.Timedelta("1ns")
+    event_day = pnl.index.where(pnl.index != pnl.index[-1], prior[-1]).floor("D")
+    events = pnl[["funding", "cost"]].groupby(event_day).sum() / capital
+    basis = pnl.basis.iloc[1:].groupby(prior[1:].floor("D")).sum() / capital
+    gross = events.funding.add(basis, fill_value=0.0)
+    daily_net = gross - events.cost
+    gross_excess = gross - cash
+    fixed_cost = events.cost.sum()
     return {
         **(pnl.sum() / capital).to_dict(),
-        "excess_cash": daily.net.sum() - cash.sum(),
+        "excess_cash": daily_net.sum() - cash.sum(),
         "max_drawdown": (equity / np.maximum.accumulate(equity) - 1).min(),
-        "quarterly_net": daily.net.resample("QS-NOV").sum().tolist(),
+        "quarterly_net": daily_net.resample("QS-NOV").sum().tolist(),
         "excess_ci_14d": (np.array(block_interval(gross_excess, 14)) - fixed_cost).tolist(),
         "excess_ci_28d": (np.array(block_interval(gross_excess, 28)) - fixed_cost).tolist(),
     }

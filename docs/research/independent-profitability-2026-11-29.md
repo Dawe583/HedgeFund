@@ -39,10 +39,10 @@ It is a USD opportunity-cost reference, not an executable bill total-return
 series or an assertion of USD/USDT risk equivalence. Base carry was positive
 in only three of four quarters for BTC and ETH. Paired 28-day circular-block
 bootstrap intervals (5,000 draws; 95%, descriptive, in percentage points)
-for base carry minus cash were BTC **[−3.42, −2.28]**, ETH **[−3.70, −2.74]**,
-and SOL **[−4.68, −3.49]**. Using 14-day blocks did not change the sign.
-Midnight settlements belong to their own UTC day. Each bootstrap draw keeps
-the observed round-trip trading cost fixed.
+for base carry minus cash were BTC **[−3.42, −2.29]**, ETH **[−3.71, −2.74]**,
+and SOL **[−4.67, −3.49]**. Using 14-day blocks did not change the sign.
+Midnight funding belongs to the new UTC day; basis P&L goes to the interval
+that ended at midnight. Bootstrap draws keep the observed round-trip cost fixed.
 This cannot quantify rare losses or future regimes.
 
 The independent book opens one base unit on each leg at the first bar open,

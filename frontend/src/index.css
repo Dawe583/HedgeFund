@@ -10,7 +10,7 @@
   input, textarea { caret-color: var(--color-olive); }
   ::selection { background: var(--color-olive); color: var(--color-on-accent); }
   a { text-underline-offset: 0.2em; }
-  * { scrollbar-width: thin; scrollbar-color: var(--color-rule) transparent; }
+  * { scrollbar-width: thin; scrollbar-color: var(--color-ink-faint) transparent; }
 }
 
 @layer components {

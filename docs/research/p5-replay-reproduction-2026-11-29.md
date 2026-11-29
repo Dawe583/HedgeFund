@@ -4,7 +4,7 @@
 [local-execution-handoff.md](../design/local-execution-handoff.md) package P5
 reproduced the published
 [independent profitability check](independent-profitability-2026-11-29.md)
-bit-for-bit on checksum-verified Binance Public Data at commit
+to its reported precision on checksum-verified Binance Public Data at commit
 [`f25f4f3`](https://github.com/Dawe583/HedgeFund/commit/f25f4f31dd0b5d4d0949950b9458651bad34519d).
 This record confirms the published numbers, not new evidence: the window is not
 a fresh holdout and this changes no verdict.
@@ -18,6 +18,11 @@ a fresh holdout and this changes no verdict.
 - `uv run --locked python -m scripts.independent_profitability --cache <scratch>`
   in a fresh `mktemp` scratch archive; no API keys. Raw archive cache and JSON
   kept out of Git per the work contract.
+- Artifacts (on the executing session's VM): scratch dir
+  `/tmp/hedgefund-p5.PXhNor/` — `replay.json` (full JSON output),
+  `replay.err` (stderr log), `archive/` (159 checksummed zips + FRED CSV).
+  Scratch paths are ephemeral; the committed evidence is the fingerprints and
+  tables below, which any re-run can regenerate.
 
 ## Fingerprints and window
 
@@ -58,7 +63,7 @@ reported. BTC spot buy-and-hold reproduced at −29.22% gross.
 ## Verdict
 
 `P5 / PASS` for the fixed-replay portion. Every published number, fingerprint,
-count and interval reproduced exactly. Per the roadmap, the prospective
+count and interval reproduced at the precision the report publishes. Per the roadmap, the prospective
 frozen-protocol decision note is **not** part of this package execution: it
 needs David's sign-off (and resolution of the declared 3/5 bp vs coded
 0.3/0.5 bp cost-band mismatch) before any prospective observation is collected.

@@ -731,7 +731,7 @@ class DeskNode:
             len(self.states) - 1
         )
 
-    def build(self, exec_config=None, data_config=None, data_factories: dict | None = None):
+    def build(self, exec_config=None, data_config=None, data_factories: dict | None = None, *, sandbox_factory=None):
         """Assemble the node. `exec_config`/`data_config` are the venue
         client configs; `data_factories` registers adapter factories BEFORE
         node.build (the live wiring passes the binance data factory here).
@@ -766,7 +766,7 @@ class DeskNode:
             data_clients=data_config or {},
         )
         node = TradingNode(cfg)
-        node.add_exec_client_factory(self.venue, SandboxLiveExecClientFactory)
+        node.add_exec_client_factory(self.venue, sandbox_factory or SandboxLiveExecClientFactory)
         for name, factory in (data_factories or {}).items():
             node.add_data_client_factory(name, factory)
         node.build()

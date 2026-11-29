@@ -61,6 +61,7 @@ def test_hyperliquid_boot_has_only_public_data_and_usd_sandbox(monkeypatch):
     assert list(ids.values()) == [f"{spec.symbol}-USD-PERP.HYPERLIQUID" for spec in specs]
     config = calls.desk.return_value.build.call_args.kwargs
     assert config["data_factories"] == {"HYPERLIQUID": HyperliquidLiveDataClientFactory}
+    assert config["sandbox_factory"] is hl.HyperliquidSandboxFactory
     data = config["data_config"]["HYPERLIQUID"]
     assert {str(instrument) for instrument in data.instrument_provider.load_ids} == set(ids.values())
     assert set(config["exec_config"]) == {"HYPERLIQUID"}
@@ -69,6 +70,62 @@ def test_hyperliquid_boot_has_only_public_data_and_usd_sandbox(monkeypatch):
     assert execution.starting_balances == ["1000.00 USD"]
     assert execution.base_currency == "USD"
     assert not execution.bar_execution
+
+
+def test_paper_round_trip_fills_once_at_each_crossing_and_books_usd_pnl():
+    from nautilus_trader.backtest.engine import BacktestEngine
+    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
+    from nautilus_trader.model.currencies import USD
+    from nautilus_trader.model.data import QuoteTick
+    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide
+    from nautilus_trader.model.instruments import CryptoPerpetual
+    from nautilus_trader.model.objects import Money
+    from nautilus_trader.trading.strategy import Strategy
+
+    from trading.kernel import make_sim_instrument
+
+    instrument = CryptoPerpetual.from_dict(CryptoPerpetual.to_dict(make_sim_instrument()) | {
+        "id": hl.instrument_id("xyz:NVDA"), "quote_currency": "USD",
+        "settlement_currency": "USD", "min_notional": "1.00 USD",
+    })
+    quantity = instrument.make_qty(2)
+    display_size = instrument.make_qty(0.1)
+    fills = []
+
+    class RoundTrip(Strategy):
+        def on_start(self):
+            self.subscribe_quote_ticks(instrument.id)
+
+        def on_quote_tick(self, tick):
+            if tick.ts_event == 1:
+                self.submit_order(self.order_factory.market(instrument.id, OrderSide.BUY, quantity))
+
+        def on_order_filled(self, event):
+            fills.append((event.ts_event, float(event.last_qty), float(event.last_px)))
+            if event.order_side == OrderSide.BUY:
+                self.submit_order(self.order_factory.limit(
+                    instrument.id, OrderSide.SELL, quantity, instrument.make_price(102), reduce_only=True,
+                ))
+
+    engine = BacktestEngine(BacktestEngineConfig(logging=LoggingConfig(log_level="ERROR")))
+    engine.add_venue(
+        venue=instrument.id.venue, oms_type=OmsType.NETTING, account_type=AccountType.MARGIN,
+        base_currency=USD, starting_balances=[Money(1000, USD)], fill_model=hl.QuoteFillModel(),
+        bar_execution=False,
+    )
+    engine.add_instrument(instrument)
+    engine.add_strategy(RoundTrip())
+    engine.add_data([
+        QuoteTick(instrument.id, instrument.make_price(bid), instrument.make_price(ask),
+                  display_size, display_size, ts, ts)
+        for ts, (bid, ask) in enumerate([(99, 100), (101, 102), (102, 103)], start=1)
+    ])
+    try:
+        engine.run()
+        assert fills == [(1, 2, 100), (3, 2, 102)]
+        assert engine.portfolio.account(instrument.id.venue).balance_total(USD) == Money(1004, USD)
+    finally:
+        engine.dispose()
 
 
 def test_runner_leaves_existing_binance_database_alone(tmp_path, monkeypatch):

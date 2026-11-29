@@ -153,7 +153,9 @@ Nautilus's Rust-backed data adapter uses public mainnet quotes and publishes
 a closed candle when the next period first trades. Missing bars are recovered
 from the same market where available, never synthesized. The sandbox accounts
 in simulated USD, matching Nautilus's fee and P&L units for these contracts.
-Execution uses quotes, not the elapsed candle's intrabar prices.
+Execution uses quotes, not the elapsed candle's intrabar prices. It assumes
+enough liquidity at the best quote for one fill per order; displayed size is
+not a fill cap. Limit orders still require the opposing quote to reach them.
 No wallet, order route or funded orders are involved. This is a wiring
 test; it does not validate an alpha strategy or model funding, real margin,
 queue position or market impact.

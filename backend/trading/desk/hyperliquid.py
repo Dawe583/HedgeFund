@@ -21,7 +21,7 @@ MIN_WARMUP_BARS = 130
 
 def instrument_id(symbol: str) -> str:
     # XYZ and native perps settle in USDC. Other HIP-3 dexes may not.
-    if not re.fullmatch(r"(xyz:)?[A-Z0-9]+", symbol):
+    if not re.fullmatch(r"(xyz:)?[A-Za-z0-9]+", symbol):
         raise ValueError(f"expected a native Hyperliquid coin or an exact xyz:COIN, got {symbol!r}")
     return f"{symbol}-USD-PERP.{VENUE}"
 

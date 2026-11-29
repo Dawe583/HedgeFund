@@ -8,6 +8,10 @@ from trading.desk import hyperliquid as hl
 from trading.desk import runner
 
 
+def test_native_coin_preserves_exchange_case():
+    assert hl.instrument_id("kPEPE") == "kPEPE-USD-PERP.HYPERLIQUID"
+
+
 def test_backfill_requests_exact_hip3_name_and_keeps_only_closed_gap(monkeypatch):
     bar = {"s": "xyz:GOLD", "i": "1m", "o": "100", "h": "101", "l": "99", "c": "100", "v": "2"}
     post = Mock(return_value=httpx.Response(

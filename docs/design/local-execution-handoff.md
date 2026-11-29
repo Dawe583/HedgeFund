@@ -216,9 +216,23 @@ its production-DB launch. Do not open an existing desk roster.
    pre-restart evidence. A graceful Ctrl-C is not a hard crash. Record close
    ordering, misses/backfills, heartbeat errors, restart times, and whether
    HALT/kill-switch vetoes, re-arm, a fill and a closed trade were observed.
-   Perform any write-side drill only on the sandbox with a temporary local
-   token, never on an existing book. No open position during restart means
-   re-arm is unexercised, even if the process restarted cleanly.
+   No open position during restart means re-arm is unexercised, even if the
+   process restarted cleanly.
+4. For the HALT drill, create a `HALT` file in the P2 scratch directory and
+   verify the desk vetoes the next eligible entry. Remove only the file you
+   created to end the drill. For the API kill-switch drill, stop P0's API
+   and start a new loopback `app.main:app` using P0's launch command, but
+   set `HF_RUN` to the exact P2 directory, `TRADING_DATABASE_URL` to its
+   `trading.db`, and `TRADING_DATA_DIR` to that same directory. Keep the
+   wealth DB scratch and use a temporary local `TRADING_ENGINE_TOKEN`.
+   The runner does not serve HTTP; using P0's original DB checks nothing
+   about P2. Confirm the API shows the P2 bot's heartbeat before
+   authenticated `POST /api/trading/kill-switch` with
+   `{"enabled":true,"note":"P2 scratch drill"}`. Verify the manual latch and
+   a veto on an eligible entry. For a deliberate scratch-only reset, send
+   `{"enabled":false,"note":"P2 scratch drill complete"}`. No eligible entry
+   while halted means veto behavior was not exercised; the deterministic
+   tests in P1 are separate evidence.
 
 **Pass:** A successful startup and a new bar is a connectivity smoke, not
 a soak pass. Score the 24h soak criteria separately: log continuity, no

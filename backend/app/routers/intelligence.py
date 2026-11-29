@@ -397,11 +397,15 @@ def alerts_stream(
     except SQLAlchemyError:
         pass
 
+    current_gaps = []
     try:
-        items.extend(_reconciliation_alerts(wealth_db))
+        current_gaps = _reconciliation_alerts(wealth_db)
         readable = True
     except SQLAlchemyError:
         pass
 
     items.sort(key=lambda i: i.ts, reverse=True)
-    return AlertsStream(available=readable, items=items[:200])
+    # An outstanding gap is current even if its measurement predates newer events.
+    visible = items[:200 - len(current_gaps)] + current_gaps
+    visible.sort(key=lambda i: i.ts, reverse=True)
+    return AlertsStream(available=readable, items=visible)

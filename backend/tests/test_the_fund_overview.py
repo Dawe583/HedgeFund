@@ -236,14 +236,25 @@ def test_unconvertible_amounts_outside_statement_value_do_not_hide_gap(client, e
     assert mapping.json()["gap"] == -100
 
 
-def test_reconciliation_alert_is_dated_to_the_measured_equity(client, engine_tables):
+def test_reconciliation_alert_keeps_its_date_when_the_feed_is_full(client, engine_tables, monkeypatch):
+    from app.routers import intelligence
+
     day = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
     iid = _institution(client)
     _anchor(client, iid, 500, day)
     _equity_point(1200, f"{day} 08:00:00")
     _seed_usd(day=day)
     client.put("/api/overview/trading-account", json={"institution_id": iid})
-    alert, = [a for a in client.get("/api/alerts").json()["items"] if a["kind"] == "reconciliation-gap"]
+    risk_alert = intelligence.AlertItem(
+        ts=datetime.datetime.now(datetime.UTC), severity="warning",
+        kind="rail-veto", source="trading", title="Risk veto", detail="Position cap",
+    )
+    monkeypatch.setattr(intelligence, "_tables", lambda _: {"risk_events"})
+    monkeypatch.setattr(intelligence, "_risk_alerts", lambda *_: [risk_alert] * 200)
+    items = client.get("/api/alerts").json()["items"]
+    assert len(items) == 200
+    alert = items[-1]
+    assert alert["kind"] == "reconciliation-gap"
     assert alert["ts"].startswith(f"{day}T08:00:00")
     assert day in alert["detail"]
 

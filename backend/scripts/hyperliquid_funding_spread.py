@@ -96,7 +96,7 @@ def ruin_frequency(daily_returns, days):
     return float(np.mean(np.any(equity <= .5 * peaks, axis=1)))
 
 
-def replay(prices, rates, fees, hurdle, leverage, *, spot=False, adaptive=False):
+def replay(prices, rates, fees, leverage, *, spot=False, directions=None):
     balance = CAPITAL
     peak = CAPITAL
     drawdown = adverse_drawdown = fees_paid = funding_pnl = basis_pnl = 0.
@@ -105,10 +105,15 @@ def replay(prices, rates, fees, hurdle, leverage, *, spot=False, adaptive=False)
     week_returns = []
     daily_equity = [CAPITAL]
     bar_count = WEEK // BAR
+    weeks, remainder = divmod(prices.shape[1], bar_count)
+    valid = (0, 1) if spot else (-1, 0, 1)
+    if not weeks or remainder or (directions is not None and
+                                  (len(directions) != weeks or any(d not in valid for d in directions))):
+        raise ValueError("expected one valid direction per complete week")
     funding_offset = (WEEK + BAR) // HOUR
     maintenance = np.array([.05, 0. if spot else .05])
     for week_open in range(0, prices.shape[1], bar_count):
-        direction = orientation(rates, week_open, hurdle, spot) if adaptive else 1
+        direction = 1 if directions is None else directions[week_open // bar_count]
         week_start = balance
         if not direction or wiped_legs:
             week_returns.append(0.)
@@ -178,7 +183,7 @@ def replay(prices, rates, fees, hurdle, leverage, *, spot=False, adaptive=False)
     equity = np.array(daily_equity)
     daily = np.divide(np.diff(equity), equity[:-1], out=np.zeros(len(equity) - 1), where=equity[:-1] > 0)
     return {
-        "net_28_days": balance / CAPITAL - 1,
+        f"net_{weeks * 7}_days": balance / CAPITAL - 1,
         "weekly_returns": week_returns,
         "active_weeks": active,
         "fees_and_slippage_usd": fees_paid,
@@ -203,13 +208,15 @@ def main():
                 signature = hashlib.sha256(prices.astype("<f8").tobytes() + rates.astype("<f8").tobytes())
                 spot = symbols[1] == "@142"
                 base = costs(symbols, False)
+                adaptive = [orientation(rates, i, 2 * base.sum(), spot)
+                            for i in range(0, prices.shape[1], WEEK // BAR)]
                 report[key] = {"source_sha256": signature.hexdigest(), "runs": {
                     f"{rule}-{leverage}x": {
-                        scenario: replay(prices, rates, costs(symbols, scenario == "stress"), 2 * base.sum(),
-                                         leverage, spot=spot, adaptive=rule == "funding")
+                        scenario: replay(prices, rates, costs(symbols, scenario == "stress"),
+                                         leverage, spot=spot, directions=directions)
                         for scenario in ("base", "stress")
                     }
-                    for rule in ("fixed", "funding")
+                    for rule, directions in (("fixed", None), ("funding", adaptive))
                     for leverage in ((1,) if spot else (1, 2))
                 }}
             except CoverageError as error:

@@ -66,3 +66,44 @@ def test_broken_ledger_does_not_report_zero_spend(client_and_store):
     payload = client.get("/api/ledger/budgets").json()
     assert payload["rows"] == []
     assert "schema mismatch" in payload["note"]
+
+
+def test_superseded_carry_is_void_in_rows_and_summary_but_still_spends_budget(client_and_store):
+    client, path = client_and_store
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE search_ledger (id INTEGER, family TEXT, phase TEXT, verdict TEXT, params_json TEXT)")
+        db.executemany(
+            "INSERT INTO search_ledger VALUES (?, ?, ?, ?, ?)",
+            [
+                (1, "L-carry", "A", "validated", '{"settlement_model":"scheduled-8h-open-fills-v2"}'),
+                (2, "L-carry", "A", "validated", '{"settlement_model":"scheduled-8h-open-fills-marked-v3"}'),
+                (3, "L-carry", "A", "untestable", None),
+                (4, "L-carry", "A", "error", "invalid"),
+                (5, "F1-trend", "B", "validated", "{}"),
+            ],
+        )
+
+    rows = client.get("/api/ledger/verdicts?family=L-carry").json()["rows"]
+    assert {row["id"]: row["verdict"] for row in rows} == {
+        1: "void", 2: "validated", 3: "void", 4: "error",
+    }
+    assert next(row for row in rows if row["id"] == 1)["recorded_verdict"] == "validated"
+    summary = client.get("/api/ledger/summary").json()["rows"]
+    assert {(row["family"], row["verdict"]): row["n"] for row in summary} == {
+        ("L-carry", "void"): 2, ("L-carry", "validated"): 1, ("L-carry", "error"): 1,
+        ("F1-trend", "validated"): 1,
+    }
+    budgets = {row["family"]: row for row in client.get("/api/ledger/budgets").json()["rows"]}
+    assert budgets["L-carry"]["spent"] == 3
+
+
+def test_old_carry_ledger_cannot_claim_a_validated_row_without_model_provenance(client_and_store):
+    client, path = client_and_store
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE search_ledger (id INTEGER, family TEXT, phase TEXT, verdict TEXT)")
+        db.execute("INSERT INTO search_ledger VALUES (1, 'L-carry', 'B', 'validated')")
+
+    assert client.get("/api/ledger/verdicts").json()["rows"][0]["verdict"] == "void"
+    assert client.get("/api/ledger/summary").json()["rows"] == [
+        {"family": "L-carry", "phase": "B", "verdict": "void", "n": 1},
+    ]

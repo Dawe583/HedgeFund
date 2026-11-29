@@ -7129,6 +7129,8 @@ export interface components {
             halt_sentinel_path: string;
             /** Manual Killswitch */
             manual_killswitch: boolean;
+            /** Manual Killswitch Available */
+            manual_killswitch_available: boolean;
             /** Manual Killswitch Note */
             manual_killswitch_note: string;
             /** Recent Events */

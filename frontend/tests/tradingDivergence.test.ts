@@ -245,6 +245,7 @@ test("blotter dev column: in-budget mono, breaching red, unmeasured a dash", asy
 
 const RAILS = {
   manual_killswitch: false,
+  manual_killswitch_available: true,
   manual_killswitch_note: "",
   halt_sentinel: false,
   halt_sentinel_path: "/tmp/x/HALT",

@@ -93,6 +93,7 @@ class TradingRailsStatus(BaseModel):
     them, and the strip says so."""
 
     manual_killswitch: bool
+    manual_killswitch_available: bool
     manual_killswitch_note: str
     halt_sentinel: bool
     halt_sentinel_path: str

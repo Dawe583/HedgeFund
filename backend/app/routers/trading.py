@@ -71,15 +71,16 @@ router = APIRouter(prefix="/api/trading", tags=["trading"])
 # A worker that exits without marking itself stopped goes offline once its
 # heartbeat expires. The desk writes a heartbeat every 60 seconds.
 HEARTBEAT_ALIVE_S = 120
+_TRADING_TABLES = {BacktestValidation.__tablename__, BacktestRun.__tablename__}
+_KILL_SWITCH_TABLES = _TRADING_TABLES | {BotStatus.__tablename__, RiskEvent.__tablename__}
 
 
 @lru_cache
 def _session_factory() -> sessionmaker:
     """Sessions against the trading database, created once per process.
 
-    make_engine is idempotent-safe: on a database Alembic already migrated
-    its create_all is a no-op, and the legacy column guard only ever adds
-    what is missing — reads here change nothing either way.
+    The read path does not create trading tables; migrations or the worker
+    own schema initialization.
     """
     engine = make_engine(get_settings().database_url)
     return sessionmaker(bind=engine, expire_on_commit=False)
@@ -93,12 +94,12 @@ def get_trading_db():
         db.close()
 
 
-def _tables_present(db: Session) -> bool:
+def _tables_present(db: Session, required: set[str] = _TRADING_TABLES) -> bool:
     try:
         names = inspect(db.get_bind()).get_table_names()
     except SQLAlchemyError:
         return False
-    return "backtest_validations" in names and "backtest_runs" in names
+    return required.issubset(names)
 
 
 def _as_iso(value) -> str | None:
@@ -137,21 +138,18 @@ def trading_rails(db: Session = Depends(get_trading_db)) -> dict:
 
     from trading.models import RiskEvent, get_state
 
+    tables = set(inspect(db.connection()).get_table_names())
+    has_status = BotStatus.__tablename__ in tables
     # external halts, live — never cached
-    ks_row = db.get(BotStatus, "__killswitch")
+    ks_row = db.get(BotStatus, "__killswitch") if has_status else None
     manual_tripped = bool(ks_row and ks_row.running is False)
     manual_note = ks_row.note if ks_row else ""
     sentinel_path = str(Path(get_settings().data_dir) / "HALT")
 
     bots: list[dict] = []
-    try:
-        names = [
-            row.name
-            for row in db.execute(select(BotStatus)).scalars()
-            if row.name.startswith("__state_rails/")
-        ]
-    except (OperationalError, SQLAlchemyError):
-        names = []
+    names = []
+    if has_status:
+        names = [name for name in db.scalars(select(BotStatus.name)) if name.startswith("__state_rails/")]
     for name in sorted(names):
         bot = name[len("__state_rails/"):]
         snap = get_state(db, f"rails/{bot}", None)
@@ -180,12 +178,13 @@ def trading_rails(db: Session = Depends(get_trading_db)) -> dict:
         )
 
     events: list[dict] = []
+    has_events = RiskEvent.__tablename__ in tables
     try:
         rows = (
             db.execute(select(RiskEvent).order_by(RiskEvent.id.desc()).limit(25))
             .scalars()
             .all()
-        )
+        ) if has_events else []
         events = [
             {
                 "id": r.id,
@@ -203,12 +202,13 @@ def trading_rails(db: Session = Depends(get_trading_db)) -> dict:
 
     return {
         "manual_killswitch": manual_tripped,
+        "manual_killswitch_available": _KILL_SWITCH_TABLES <= tables,
         "manual_killswitch_note": manual_note or "",
         "halt_sentinel": os.path.exists(sentinel_path),
         "halt_sentinel_path": sentinel_path,
         "bots": bots,
         "recent_events": events,
-        "vetoes_today": _vetoes_today(db),
+        "vetoes_today": _vetoes_today(db) if has_events else [],
     }
 
 
@@ -964,11 +964,11 @@ def trading_divergence(db: Session = Depends(get_trading_db)) -> dict:
 # a refusal is an answer, never an exception the client has to guess at.
 
 
-def _require_trading_tables(db: Session) -> None:
+def _require_trading_tables(db: Session, required: set[str] = _TRADING_TABLES) -> None:
     """Write endpoints fail closed when the schema is absent — unlike the
     read endpoints, which degrade to empty, a write into a database that
     cannot hold it is not an honest offline answer but a 503."""
-    if not _tables_present(db):
+    if not _tables_present(db, required):
         raise HTTPException(
             status_code=503,
             detail="no trading tables in this database — the control surface has nowhere durable to write",
@@ -1002,7 +1002,7 @@ def set_kill_switch(
     and 'I turned it off' would be a lie (negative-control verdict
     2026-11-28, defect 2 — reset_kill_state's docstring owns the full
     semantics)."""
-    _require_trading_tables(db)
+    _require_trading_tables(db, _KILL_SWITCH_TABLES)
     note = req.note.strip()
     if not req.enabled and not note:
         raise HTTPException(

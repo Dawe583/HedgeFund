@@ -871,7 +871,7 @@ def test_reset_act_record_written_for_slashed_latches(session_factory):
 # ------------------------------------------------------------ api endpoint
 
 
-@pytest.mark.parametrize("schema", ["empty", "partial", "migrated"])
+@pytest.mark.parametrize("schema", ["empty", "no-status", "no-risk-events", "migrated"])
 @pytest.mark.parametrize("halted", [False, True])
 def test_rails_endpoint_empty_is_honest(tmp_path, monkeypatch, schema, halted):
     from fastapi import FastAPI
@@ -880,7 +880,7 @@ def test_rails_endpoint_empty_is_honest(tmp_path, monkeypatch, schema, halted):
 
     from app.routers import trading
     from trading.config import Settings
-    from trading.models import BacktestRun, BacktestValidation, init_schema
+    from trading.models import BotStatus, RiskEvent, init_schema
 
     settings = Settings(database_url=f"sqlite:///{tmp_path}/t.db", data_dir=str(tmp_path))
     monkeypatch.setattr(trading, "get_settings", lambda: settings)
@@ -893,11 +893,12 @@ def test_rails_endpoint_empty_is_honest(tmp_path, monkeypatch, schema, halted):
     trading._session_factory.cache_clear()
     engine = trading._session_factory().kw["bind"]
     try:
-        if schema == "migrated":
+        if schema != "empty":
             init_schema(engine)
-        elif schema == "partial":
-            BacktestRun.__table__.create(engine)
-            BacktestValidation.__table__.create(engine)
+        if schema == "no-status":
+            BotStatus.__table__.drop(engine)
+        elif schema == "no-risk-events":
+            RiskEvent.__table__.drop(engine)
         original_tables = set(inspect(engine).get_table_names())
         if schema == "empty":
             assert not original_tables

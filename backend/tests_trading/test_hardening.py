@@ -238,6 +238,30 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fallback_first", [False, True])
+async def test_exit_catch_up_prefers_the_primary_perp_for_overlapping_candles(session_factory, fallback_first):
+    from trading.models import OpenPosition, Trade
+    from trading.paper import PaperEngine
+    from trading.storage import upsert_candles
+
+    desk = PaperEngine.__new__(PaperEngine)
+    desk.s = Settings(trailing_stop_atr_mult=100.0)
+    desk.learning = SimpleNamespace(record_outcome=AsyncMock())
+    bar_time = dt.datetime(2026, 11, 29, 15, 40, tzinfo=dt.UTC)
+    bar = dict(open_time=bar_time, open=100, low=99, close=100, volume=1)
+    venues = [("binance-usdm", 101), ("hyperliquid", 110)]
+    with session_factory() as session:
+        session.add(OpenPosition(
+            bot="hft", symbol="BTCUSDT", side="short", qty=1, entry_price=100,
+            stop_loss=105, take_profit=90, opened_at=bar_time - dt.timedelta(minutes=1),
+        ))
+        for venue, high in reversed(venues) if fallback_first else venues:
+            upsert_candles(session, "BTCUSDT", "1m", [dict(bar, high=high)], venue=venue, instrument_type="perp")
+        assert not await desk._catch_up_exits(session, "hft", bar_time + dt.timedelta(minutes=1))
+        assert session.scalar(select(Trade)) is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("side", ["long", "short"])
 async def test_trailing_stop_cannot_close_on_its_source_bar_even_after_restart(session_factory, side):
     from trading.models import OpenPosition, Trade

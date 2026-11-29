@@ -14,7 +14,7 @@ import signal as os_signal
 from pathlib import Path
 
 import numpy as np
-from sqlalchemy import delete, select
+from sqlalchemy import case, delete, select
 
 from trading.agents import build_agents
 from trading.agents.base import Insight, save_insight
@@ -41,7 +41,7 @@ from trading.models import (
 from trading.risk import RiskManager, killswitch_state
 from trading import risk_guard
 from trading.trailing import time_stop_bars, trailing_level
-from trading.storage import upsert_candles
+from trading.storage import VENUE_PREFERENCE, upsert_candles
 
 log = logging.getLogger(__name__)
 
@@ -379,7 +379,11 @@ class PaperEngine:
         checkpoint = get_state(session, f"pbar_{bot}_{SYMBOL}")
         if checkpoint is not None:
             query = query.where(Candle.open_time > dt.datetime.fromtimestamp(checkpoint, dt.UTC))
-        bars = session.execute(query.order_by(Candle.open_time, Candle.id.desc())).mappings().all()
+        venue_rank = case(
+            {venue: rank for rank, venue in enumerate(VENUE_PREFERENCE)},
+            value=Candle.venue, else_=len(VENUE_PREFERENCE),
+        )
+        bars = session.execute(query.order_by(Candle.open_time, venue_rank, Candle.venue)).mappings().all()
         closed = False
         for bar in bars:
             if await self._maybe_close_positions(session, bot, bar):

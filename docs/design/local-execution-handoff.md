@@ -21,7 +21,7 @@ for one does not verify another.
 ## Read first: handoff baseline
 
 **Status: living roadmap, not a final handoff.** Source baseline is
-[`1567ad6`](https://github.com/Dawe583/HedgeFund/commit/1567ad66b6112e353883ac947226214b42b9d5f9).
+[`645ba3c`](https://github.com/Dawe583/HedgeFund/commit/645ba3c68791ffd63785448cb10666497d558ea8).
 Refresh this table when an engine change lands or a soak verdict is recorded.
 David decides when to start the local handoff. Use this document, rather than
 the historical [90-day plan](plan-90day-2026-11-27.md), to choose what to execute next.
@@ -31,6 +31,7 @@ the historical [90-day plan](plan-90day-2026-11-27.md), to choose what to execut
 | [Legacy exit fixes](https://github.com/Dawe583/HedgeFund/pull/22) ([timeframe](https://github.com/Dawe583/HedgeFund/pull/13), [trailing causality](https://github.com/Dawe583/HedgeFund/pull/18)) | The legacy engine closes against new, chronological, matching candles; a newly computed trailing stop acts on future candles. | Earlier legacy fill/return results affected by the defect remain invalid. |
 | [Trading perimeter](https://github.com/Dawe583/HedgeFund/pull/11), [statement-date reconciliation](https://github.com/Dawe583/HedgeFund/pull/14), [cold-start rails](https://github.com/Dawe583/HedgeFund/pull/20) | Fail-closed writes and release gate, same-date valuation, and readable empty rails. | No real statement reconciliation or audited live venue path. |
 | [Carry accounting](https://github.com/Dawe583/HedgeFund/pull/8), [realized funding ingest](https://github.com/Dawe583/HedgeFund/pull/19), [unmarked settlements](https://github.com/Dawe583/HedgeFund/pull/21) | Repairs landed for historical measurement; raw rates are not a substitute for certified marks. | No streaming two-leg carry desk. |
+| [Offline carry paper book](https://github.com/Dawe583/HedgeFund/pull/27) | Both simulated legs commit together; missing quotes or due funding block transitions; marked settlements are credited once across restart. One archived BTCUSDT round trip reconciled net cash. | No live feed, fill quality, legging or margin model, or prospective return evidence. |
 | [Cutoff join](https://github.com/Dawe583/HedgeFund/pull/23), [desk gap grid](https://github.com/Dawe583/HedgeFund/pull/24) | Landed: pre-certification rates stay out of the backtest join; paper catch-up honors each candle grid. | The older soak SHA does not include either fix. |
 | [Old carry verdicts](https://github.com/Dawe583/HedgeFund/pull/25) | The research API projects superseded carry rows as `void` and preserves the recorded verdict and budget spend. | The original rows are historical; an old pass is not authority for promotion. |
 | 24h Hyperliquid-fed paper soak | Started on [`de7a83d`](https://github.com/Dawe583/HedgeFund/commit/de7a83d990da95bd08037d83d48c211f62c0be9c) with four kernel strategies, RandomControl, and five legacy variants. Planned end: 2026-11-30 16:11 UTC. Final verdict pending. | Not a stock Binance desk validation, not an L-carry run, not a verification of later fixes. Recorded funding rates are not booked funding. |
@@ -370,6 +371,7 @@ historical ledger or retune against the reported period.
 ```bash
 (cd backend && uv run --locked pytest -q \
   tests_trading/test_independent_profitability.py tests_trading/test_carry.py \
+  tests_trading/test_carry_paper.py \
   tests_trading/test_funding.py tests_trading/test_search.py)
 # Optional archive replay: network, disk and time required, no API keys.
 (
@@ -394,16 +396,16 @@ historical ledger or retune against the reported period.
    margin/reserve policy, minimum sample, invalidation conditions. Resolve the
    3/5 bp declaration vs 0.3/0.5 bp code mismatch explicitly before proposing a
    filtered variant. No threshold selection on reported data.
-3. **Only if David approves a separate paper research build:** first define
-   an offline two-leg book test beside `test_carry.py`: given fixed quantity,
-   a complete paired tape and a signed marked funding event, reconcile
-   spot P&L + perp P&L + funding − both-leg fees to the cash ledger.
-   Add missing-leg/mark, duplicate settlement, hedge break and restart fixtures
-   separately; stop when exact-once funding, no synthetic fills on gaps, and
-   recoverable two-leg state are proven offline. Do **not** connect a
-   trading adapter or put carry into the generic roster. A live market-data
-   collector, an audited pair execution model, and an accrual-aware divergence
-   budget would each need a separate specification/approval.
+3. **Offline book implemented in [#27](https://github.com/Dawe583/HedgeFund/pull/27).**
+   The scratch book simulates a single fixed-size long-spot / short-perp
+   round trip and reconciles both legs, signed funding and fees. Run the
+   tests above for missing-leg and missing-mark handling, concurrent duplicate
+   funding, and recovery across consecutive settlements. The archived
+   2024-07-01 BTCUSDT smoke uses historical top-of-book quotes and a settlement
+   mark-bar proxy; it verifies accounting, not strategy profitability.
+   Do **not** connect a trading adapter or put carry into the generic roster.
+   A live market-data collector, an audited pair execution model, and an
+   accrual-aware divergence budget each need separate specification/approval.
 
 **Done:** Reproduction and frozen decision note, or a specific blocker.
 There is no capital case while net returns on full capital trail cash,

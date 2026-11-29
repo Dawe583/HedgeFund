@@ -1,7 +1,8 @@
+import numpy as np
 import pandas as pd
 import pytest
 
-from scripts.independent_profitability import align_funding, carry_pnl
+from scripts.independent_profitability import align_funding, carry_pnl, summarize_carry
 
 
 def test_funding_jitter_lands_on_its_settlement_and_missing_events_fail():
@@ -31,3 +32,22 @@ def test_carry_uses_fixed_quantity_marks_both_legs_and_round_trip_costs():
     assert pnl["basis"].sum() == 2.0
     assert pnl["cost"].sum() == pytest.approx((100 + 201) * 0.001 + (101 + 200) * 0.0005)
     assert pnl["net"].sum() == pytest.approx(3.5 - pnl["cost"].sum())
+
+
+def test_midnight_settlement_goes_in_new_quarter_but_exit_cost_stays_in_sample():
+    t = pd.date_range("2025-11-01", "2026-02-02", freq="D", tz="UTC")
+    price = pd.Series(100.0, index=t)
+    funding = pd.Series(0.0, index=t)
+    funding.iloc[-2] = 2.0
+    report = summarize_carry(price, price, funding, np.zeros(len(t) - 1), 10, 10)
+
+    assert report["quarterly_net"] == pytest.approx([-0.001, 0.009])
+
+
+def test_bootstrap_keeps_round_trip_cost_fixed_when_gross_pnl_is_zero():
+    t = pd.date_range("2025-11-01", periods=31, freq="D", tz="UTC")
+    price = pd.Series(100.0, index=t)
+    report = summarize_carry(price, price, pd.Series(0.0, index=t), np.zeros(len(t) - 1), 10, 10)
+
+    assert report["excess_ci_14d"] == pytest.approx([-0.002, -0.002])
+    assert report["excess_ci_28d"] == pytest.approx([-0.002, -0.002])

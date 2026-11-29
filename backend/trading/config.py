@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     agent_timeout_s: float = 30.0
     agents_enabled: bool = True
     analyst_interval_s: int = 300  # market analyst cadence
-    engine_token: str | None = None  # bearer auth for /api/agents/tick (cron)
+    engine_token: str | None = None  # required for agent tick and live gateway writes
     cors_origins: str = ""  # comma-separated extra origins (Vercel domain)
     ml_gate_threshold: float = 0.55  # champion-model entry gate
 

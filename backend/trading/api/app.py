@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import hmac
 import json
 import logging
 
@@ -371,11 +372,9 @@ def _predictions_snapshot(symbol: str, limit: int) -> list[dict]:
 async def agents_tick(authorization: str | None = Header(default=None)):
     """One analyst cycle on demand — designed for GitHub Actions cron.
 
-    Optional bearer auth via TRADING_ENGINE_TOKEN when set.
+    Requires bearer auth via TRADING_ENGINE_TOKEN.
     """
-    token = get_settings().engine_token
-    if token and authorization != f"Bearer {token}":
-        raise HTTPException(401, "bad engine token")
+    _require_engine_token(authorization)
 
     from trading.agents import build_agents
     from trading.agents.base import save_insight
@@ -787,8 +786,10 @@ class LiveOrderRequest(BaseModel):
 
 def _require_engine_token(authorization: str | None) -> None:
     token = get_settings().engine_token
-    if token and authorization != f"Bearer {token}":
-        raise HTTPException(401, "engine token required for live actions")
+    if not token or not token.strip():
+        raise HTTPException(503, "engine bearer authentication is not configured")
+    if not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
+        raise HTTPException(401, "valid engine bearer token required")
 
 
 def _last_price(symbol: str = "BTCUSDT") -> float:

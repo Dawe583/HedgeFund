@@ -361,11 +361,18 @@ class PaperEngine:
             return gap_fill * (1 + slip)
         return take * (1 - slip) if side == "long" else take * (1 + slip)
 
-    async def _maybe_close_positions(self, session, last_candle: dict):
-        positions = session.execute(select(OpenPosition)).scalars().all()
+    async def _maybe_close_positions(self, session, bot: str, last_candle: dict):
+        bar_open = last_candle["open_time"]
+        bar_open_utc = bar_open.replace(tzinfo=dt.UTC) if bar_open.tzinfo is None else bar_open
+        positions = session.scalars(select(OpenPosition).where(
+            OpenPosition.bot == bot, OpenPosition.symbol == SYMBOL,
+        )).all()
         closed: list[Trade] = []
         trail_mult = float(getattr(self.s, "trailing_stop_atr_mult", 1.0))
         for p in positions:
+            entry = p.opened_at.replace(tzinfo=dt.UTC) if p.opened_at.tzinfo is None else p.opened_at
+            if bar_open_utc < entry:
+                continue  # An overlapping bar's high and low may predate the fill.
             # trailing stop: once open profit exceeds trail_mult × risk distance,
             # ratchet SL to breakeven (+10% of the profit) — locks winners, rides trend.
             try:
@@ -402,7 +409,7 @@ class PaperEngine:
             # neither SL nor TP was touched. Candle open_time (not wall clock)
             # so WS gaps/backfills cannot prematurely age positions.
             try:
-                _tfm = _TF_MINUTES.get((BOT_SPECS.get(p.bot) or {}).get("timeframe", "1m"), 1)
+                _tfm = _TF_MINUTES[BOT_SPECS[bot]["timeframe"]]
                 time_expired = time_stop_bars(
                     last_candle.get("open_time"), p.opened_at, _tfm, _TIME_STOP_BARS
                 )
@@ -767,19 +774,25 @@ class PaperEngine:
             stale = self._stale_feed(session)
             if stale:
                 log.warning("stale feed: newest 1m candle older than %ds", STALE_CANDLE_S)
+            now = dt.datetime.now(dt.UTC)
+            latest_close_at = None
             for bot, spec in BOT_SPECS.items():
                 # per-bot isolation: one DB/feed hiccup must not kill the
                 # whole tick — other bots keep evaluating (118 dead ticks
                 # during network flaps meant HFT never saw its signals)
                 try:
+                    interval = dt.timedelta(minutes=_TF_MINUTES[spec["timeframe"]])
                     rows_q = (
                         select(Candle)
-                        .where(Candle.symbol == SYMBOL, Candle.timeframe == spec["timeframe"])
+                        .where(
+                            Candle.symbol == SYMBOL, Candle.timeframe == spec["timeframe"],
+                            Candle.open_time <= now - interval,
+                        )
                         .order_by(Candle.open_time.desc())
                         .limit(1000)
                     )
                     candles = list(reversed(session.execute(rows_q).scalars().all()))
-                    if len(candles) < 200:
+                    if not candles:
                         continue
                     rows = [
                         {
@@ -792,11 +805,15 @@ class PaperEngine:
                         }
                         for c in candles
                     ]
-                    feats = build_features(candles_to_df(rows))
                     last = rows[-1]
-                    self._last_close_seen = float(last["close"])
-
-                    await self._maybe_close_positions(session, last)
+                    close_at = last["open_time"] + interval
+                    if latest_close_at is None or close_at > latest_close_at:
+                        latest_close_at = close_at
+                        self._last_close_seen = float(last["close"])
+                    await self._maybe_close_positions(session, bot, last)
+                    if len(candles) < 200:
+                        continue
+                    feats = build_features(candles_to_df(rows))
 
                     status = session.get(BotStatus, bot)
                     status.last_heartbeat = dt.datetime.now(dt.UTC)

@@ -2,6 +2,8 @@
 stale-signal guard, ML gate veto path, killswitch resume."""
 
 import datetime as dt
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
@@ -146,6 +148,69 @@ def test_exit_price_gap_through():
     candle2 = {"open": 104.0, "high": 108.0, "low": 103.0, "close": 107.0}
     px2 = eng._exit_price("short", 97.0, candle2, take=90.0, hit_sl=True)
     assert px2 >= 104.0
+
+
+@pytest.mark.parametrize("fully_post_entry_high", [None, 101, 110])
+def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
+    session_factory, monkeypatch, fully_post_entry_high,
+):
+    import asyncio
+
+    from trading import paper
+    from trading.models import OpenPosition, Trade
+    from trading.storage import upsert_candles
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime(2026, 11, 29, 15, 44, 30, tzinfo=tz)
+
+    base = dt.datetime(2026, 11, 29, 15, 40, tzinfo=dt.UTC)
+    monkeypatch.setattr(paper, "dt", SimpleNamespace(datetime=Clock, timedelta=dt.timedelta, UTC=dt.UTC))
+    monkeypatch.setattr(paper, "build_features", lambda frame: frame)
+    desk = paper.PaperEngine.__new__(paper.PaperEngine)
+    desk.s = Settings(trailing_stop_atr_mult=100.0)
+    desk.session_factory = session_factory
+    desk.learning = SimpleNamespace(record_outcome=AsyncMock(), maybe_extended_reflect=AsyncMock())
+    desk.risk = RiskManager(desk.s)
+    desk.killed = False
+    desk.peak_equity = desk.s.paper_equity_start
+    desk._last_equity_point = desk._last_close_seen = None
+    desk._maybe_open_position = AsyncMock()
+
+    def bar(minutes, high):
+        return {
+            "open_time": base + dt.timedelta(minutes=minutes),
+            "open": 100.0, "high": high, "low": 99.0, "close": 100.0, "volume": 10.0,
+        }
+
+    with session_factory() as session:
+        session.add_all([
+            OpenPosition(bot=bot, symbol="BTCUSDT", side="short", qty=1,
+                         entry_price=100, stop_loss=105, take_profit=90, opened_at=opened_at)
+            for bot, opened_at in [
+                ("hft", base + dt.timedelta(minutes=2, seconds=3)),
+                ("hft_5m", base - dt.timedelta(minutes=6)),
+            ]
+        ])
+        upsert_candles(session, "BTCUSDT", "5m",
+                       [bar(n, 101) for n in range(-1000, -5, 5)] + [dict(bar(-5, 110), close=101)],
+                       venue="hyperliquid", instrument_type="perp")
+        one_minute = [bar(2, 110), bar(4, 110)]
+        if fully_post_entry_high is not None:
+            one_minute.append(bar(3, fully_post_entry_high))
+        upsert_candles(session, "BTCUSDT", "1m",
+                       one_minute,
+                       venue="hyperliquid", instrument_type="perp")
+
+    asyncio.run(desk._evaluate())
+    with session_factory() as session:
+        closed = set(session.scalars(select(Trade.bot)))
+        still_open = set(session.scalars(select(OpenPosition.bot)))
+    expect_hft_exit = fully_post_entry_high == 110
+    assert closed == ({"hft", "hft_5m"} if expect_hft_exit else {"hft_5m"})
+    assert still_open == (set() if expect_hft_exit else {"hft"})
+    assert desk._last_close_seen == 100
 
 
 def test_worker_lock_single_instance(tmp_path, session_factory, monkeypatch):

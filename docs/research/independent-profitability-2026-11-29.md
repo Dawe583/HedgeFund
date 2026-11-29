@@ -81,6 +81,8 @@ identified L-family settlement timing defect. Their metric, cost basis, window
 and capital denominator are different from this replay. This check does not
 re-certify those rows or test a repaired engine; it leaves the ledger,
 production strategies and admission gates unchanged.
+The [corrected-engine ledger](corrected-l-carry-2026-11-29.md) is a separate
+remeasurement, not an input to these controls.
 
 ## Reproduce
 

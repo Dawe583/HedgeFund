@@ -46,10 +46,10 @@ def archive_file(client, cache, folder, stem, date):
     return frame, (key, digest)
 
 
-def monthly(pool, client, cache, folder, stem):
+def monthly(pool, client, cache, folder, stem, start=START, end=END):
     frames, checksums = zip(*pool.map(
         partial(archive_file, client, cache, folder, stem),
-        pd.date_range(START, END, freq="MS", inclusive="left").strftime("%Y-%m"),
+        pd.date_range(start, end, freq="MS", inclusive="left").strftime("%Y-%m"),
     ), strict=True)
     return pd.concat(frames, ignore_index=True), dict(checksums)
 
@@ -67,6 +67,26 @@ def parse_bars(raw):
             (bars.high < bars[["open", "close"]].max(axis=1))).any():
         raise ValueError("inverted OHLC range")
     return bars
+
+
+def read_bars(pool, client, cache, folder, stem, interval, start=START, end=END):
+    raw, digests = monthly(pool, client, cache, folder, stem, start, end)
+    bars = parse_bars(raw)
+    grid = pd.date_range(start, end, freq=interval, inclusive="left")
+    missing = grid.difference(bars.index)
+    # The monthly archive omitted at least one mark-price day; check the daily archive.
+    if 0 < len(missing.normalize().unique()) <= 3:
+        for day in missing.normalize().unique():
+            raw, (key, digest) = archive_file(
+                client, cache, folder.replace("/monthly/", "/daily/"), stem, f"{day:%Y-%m-%d}",
+            )
+            digests[key] = digest
+            patch = parse_bars(raw)
+            bars = pd.concat([bars, patch[patch.index.isin(missing)]])
+        bars = bars.sort_index()
+    if not bars.index.equals(grid):
+        raise ValueError(f"candle coverage does not match the evaluation grid: {folder}")
+    return bars, digests
 
 
 def align_funding(raw, start, end):
@@ -190,21 +210,8 @@ def main():
                 return rows
 
             def candles(folder, symbol, interval):
-                stem = f"{symbol}-{interval}"
-                bars = parse_bars(load(folder, stem))
-                grid = pd.date_range(START, END, freq=interval, inclusive="left")
-                missing = grid.difference(bars.index)
-                # The monthly archive omitted at least one mark-price day; check the daily archive.
-                if 0 < len(missing.normalize().unique()) <= 3:
-                    for day in missing.normalize().unique():
-                        raw, digest = archive_file(client, cache, folder.replace("/monthly/", "/daily/"),
-                                                   stem, f"{day:%Y-%m-%d}")
-                        digests.update([digest])
-                        patch = parse_bars(raw)
-                        bars = pd.concat([bars, patch[patch.index.isin(missing)]])
-                    bars = bars.sort_index()
-                if not bars.index.equals(grid):
-                    raise ValueError(f"candle coverage does not match the evaluation grid: {folder}")
+                bars, hashes = read_bars(pool, client, cache, folder, f"{symbol}-{interval}", interval)
+                digests.update(hashes)
                 return bars
 
             for symbol in SYMBOLS:

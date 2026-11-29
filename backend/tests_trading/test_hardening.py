@@ -231,6 +231,42 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
         assert phase_order == ["entry", "reflect"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("side", ["long", "short"])
+async def test_trailing_stop_cannot_close_on_its_source_bar_even_after_restart(session_factory, side):
+    from trading.models import OpenPosition, Trade
+    from trading.paper import PaperEngine
+
+    def new_engine():
+        desk = PaperEngine.__new__(PaperEngine)
+        desk.s = Settings(trailing_stop_atr_mult=1.0)
+        desk.learning = SimpleNamespace(record_outcome=AsyncMock())
+        return desk
+
+    now = dt.datetime(2026, 11, 29, 15, 40, tzinfo=dt.UTC)
+    if side == "long":
+        prices = {"open": 105.0, "low": 100.0, "high": 115.0, "close": 114.0}
+        initial_stop, updated_stop, target = 95, 101.4, 120
+    else:
+        prices = {"open": 95.0, "low": 85.0, "high": 100.0, "close": 86.0}
+        initial_stop, updated_stop, target = 105, 98.6, 80
+    candle = {"open_time": now, **prices}
+    with session_factory() as session:
+        session.add(OpenPosition(
+            bot="hft", symbol="BTCUSDT", side=side, qty=1, entry_price=100,
+            stop_loss=initial_stop, take_profit=target, opened_at=now - dt.timedelta(minutes=1),
+        ))
+        session.commit()
+        assert not await new_engine()._maybe_close_positions(session, "hft", candle)
+        assert session.scalar(select(OpenPosition.stop_loss)) == pytest.approx(updated_stop)
+    with session_factory() as session:
+        assert not await new_engine()._maybe_close_positions(session, "hft", candle)
+        assert session.scalar(select(Trade)) is None
+        next_bar = dict(candle, open_time=now + dt.timedelta(minutes=1))
+        assert await new_engine()._maybe_close_positions(session, "hft", next_bar)
+        assert session.scalar(select(OpenPosition)) is None
+
+
 def test_worker_lock_single_instance(tmp_path, session_factory, monkeypatch):
     import fcntl
 

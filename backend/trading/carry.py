@@ -250,7 +250,7 @@ def evaluate_carry_candidate(
     - permutation/MC tiers NULL — no discrete trade ordering exists, and
       the entries-null question is answered by the grid's always-on control.
     """
-    from trading.search import apply_ledger_power, in_sample, ledger_append, out_of_sample
+    from trading.search import OOS_SPLIT, apply_ledger_power, ledger_append, out_of_sample
     from trading.validation import bootstrap_sharpe_ci, walk_forward_analysis
 
     if phase not in ("A", "B"):
@@ -271,19 +271,21 @@ def evaluate_carry_candidate(
     }
     try:
         fr, perp, spot = _load_tapes(research_db, symbol)
+        if phase == "A":
+            perp, spot = perp.loc[perp.index < OOS_SPLIT], spot.loc[spot.index < OOS_SPLIT]
         result = run_carry_book(
             fr, perp, spot,
             regime_n=candidate.params.get("regime_n"),
             band=float(candidate.params.get("band", 0.0)),
         )
-        # Slice the full causal run so the holdout inherits only past state.
+        # Phase B keeps the earlier bars for causal warm-up, not measurement.
         frame = pd.DataFrame({
             "increment": result.increments,
             "settled": result.times.isin(result.settlement_bars),
             "position": result.pos_bars,
             "transition": result.pos_bars != np.r_[0, result.pos_bars[:-1]],
         }, index=result.times)
-        sliced = in_sample(frame) if phase == "A" else out_of_sample(frame)
+        sliced = frame if phase == "A" else out_of_sample(frame)
         if sliced.empty:
             raise CarryTapeError(f"no bars in phase {phase} for {symbol}")
     except CarryTapeError as exc:

@@ -105,3 +105,20 @@ def test_invalid_tape_is_ledgered_as_untestable(monkeypatch):
     assert recorded == ("untestable", None)
     assert "exactly once" in row["reasons_json"]
     conn.close()
+
+
+def test_phase_a_only_requires_in_sample_coverage(monkeypatch):
+    funding, perp, spot = _tapes([0.001] * 5, first=OOS_SPLIT - pd.Timedelta(hours=16))
+    monkeypatch.setattr(carry, "_load_tapes", lambda *_: (funding.drop(index=2), perp, spot))
+    conn = open_ledger(":memory:")
+    candidate = carry_candidates()[-1]
+    kwargs = {"research_db": "unused", "seed": 42, "symbol": "BTCUSDT"}
+
+    phase_a = carry.evaluate_carry_candidate(conn, candidate, phase="A", **kwargs)
+    phase_b = carry.evaluate_carry_candidate(conn, candidate, phase="B", **kwargs)
+
+    assert phase_a["data_rows"] == 4
+    assert pd.Timestamp(phase_a["data_end"]) < OOS_SPLIT
+    assert phase_b["verdict"] == "untestable"
+    assert "exactly once" in phase_b["reasons_json"]
+    conn.close()

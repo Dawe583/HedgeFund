@@ -348,20 +348,20 @@ def _reconciliation_alerts(wealth_db: Session) -> list[AlertItem]:
         rec = _reconciliation(wealth_db)
     except SQLAlchemyError:
         return []
-    if rec.gap is None or rec.statement_total in (None, 0):
+    if rec.gap is None or rec.statement_total in (None, 0) or rec.engine_as_of is None:
         return []
     rel = abs(rec.gap) / abs(rec.statement_total)
     if rel < 0.01:
         return []
     return [
         AlertItem(
-            ts=dt.datetime.now(dt.UTC),
+            ts=_aware(dt.datetime.fromisoformat(rec.engine_as_of)),
             severity="critical" if rel > 0.05 else "warning",
             kind="reconciliation-gap",
             source="wealth",
             title=f"ledger/engine gap {rel * 100:.1f}% at {rec.institution_name or 'the trading account'}",
             detail=(
-                f"statement {rec.statement_total:.2f} vs engine {rec.engine_equity_base:.2f}"
+                f"{rec.statement_date}: statement {rec.statement_total:.2f} vs engine {rec.engine_equity_base:.2f}"
                 if rec.engine_equity_base is not None
                 else "engine equity unconvertible"
             ),
@@ -397,11 +397,15 @@ def alerts_stream(
     except SQLAlchemyError:
         pass
 
+    current_gaps = []
     try:
-        items.extend(_reconciliation_alerts(wealth_db))
+        current_gaps = _reconciliation_alerts(wealth_db)
         readable = True
     except SQLAlchemyError:
         pass
 
     items.sort(key=lambda i: i.ts, reverse=True)
-    return AlertsStream(available=readable, items=items[:200])
+    # An outstanding gap is current even if its measurement predates newer events.
+    visible = items[:200 - len(current_gaps)] + current_gaps
+    visible.sort(key=lambda i: i.ts, reverse=True)
+    return AlertsStream(available=readable, items=visible)

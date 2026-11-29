@@ -196,18 +196,18 @@ function RankedBars({
       {items.map((it) => (
         <div
           key={it.name}
-          className="grid grid-cols-[7.5rem_1fr_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_1fr_auto]"
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_auto]"
         >
           <span className="min-w-0 break-words text-ink">
             {it.name}
           </span>
-          <div className="h-3 bg-tint">
+          <div className="col-span-2 row-start-2 h-3 bg-tint sm:col-span-1 sm:col-start-2 sm:row-start-1">
             <div
               className="h-3 rounded-r-[4px] bg-olive"
               style={{ width: `${Math.max((it.value / max) * 100, 1)}%` }}
             />
           </div>
-          <span className="whitespace-nowrap text-right tabular-nums text-ink-soft">
+          <span className="col-start-2 row-start-1 min-w-0 break-words text-right tabular-nums text-ink-soft sm:col-start-3">
             {unit.format(it.value)}
             <span className="ml-1.5 text-ink-faint">
               {total ? pctFmt.format(it.value / total) : "n/a"}
@@ -560,7 +560,7 @@ export default function Dashboard() {
         </ChartCard>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {allocationItems.length > 0 && (
           <ChartCard
             title="Allocation"

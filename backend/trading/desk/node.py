@@ -101,6 +101,7 @@ class DeskNode:
         venue: str = PAPER_VENUE,
         instrument_ids: dict[str, str] | None = None,
         frame_backfills: dict[str, object] | None = None,
+        halt_sentinel_path: Path | None = None,
     ):
         """
         seed_history: fn(symbol, timeframe) -> list of candle dicts, newest-last,
@@ -149,7 +150,7 @@ class DeskNode:
         # an operator creates it when everything else is wrong.
         from trading.config import get_settings as _gs
 
-        self.halt_sentinel_path = str(Path(_gs().data_dir) / "HALT")
+        self.halt_sentinel_path = str(halt_sentinel_path or Path(_gs().data_dir) / "HALT")
 
         def _manual_halt_check() -> bool:
             from trading.risk import killswitch_state
@@ -730,7 +731,7 @@ class DeskNode:
             len(self.states) - 1
         )
 
-    def build(self, exec_config=None, data_config=None, data_factories: dict | None = None):
+    def build(self, exec_config=None, data_config=None, data_factories: dict | None = None, *, sandbox_fill_model=None):
         """Assemble the node. `exec_config`/`data_config` are the venue
         client configs; `data_factories` registers adapter factories BEFORE
         node.build (the live wiring passes the binance data factory here).
@@ -781,6 +782,8 @@ class DeskNode:
         exec_engine = node.kernel.exec_engine
         for client in exec_engine._clients.values():
             if hasattr(client, "on_data") and type(client).__name__ == "SandboxExecutionClient":
+                if sandbox_fill_model is not None:
+                    client.exchange.set_fill_model(sandbox_fill_model)
                 node.kernel.msgbus.subscribe(
                     f"data.bars.*.{self.venue}*",
                     handler=client.on_data,

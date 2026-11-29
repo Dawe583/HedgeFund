@@ -48,7 +48,7 @@ def main(argv=None) -> int:
         help="SQLAlchemy url of the app database (default: configured database_url, i.e. backend/data.db)",
     )
     p.add_argument("--seed", type=int, default=42, help="control RNG seed (default 42 — reproducibility is doctrine)")
-    p.add_argument("--symbol", default="BTCUSDT", help="universe symbol (default BTCUSDT)")
+    p.add_argument("--symbol", action="append", help="universe symbol; repeat for multiple (default BTCUSDT)")
     args = p.parse_args(argv)
 
     from trading.bots.random_control_bot import CONTROL_DECLARATION, RandomControl
@@ -71,7 +71,7 @@ def main(argv=None) -> int:
                 "RandomControl — instrumentation control, never alpha",
                 RandomControl,
                 timeframe="1h",
-                universe=[args.symbol],
+                universe=args.symbol or ["BTCUSDT"],
                 params={"seed": args.seed},
             )
             session.commit()

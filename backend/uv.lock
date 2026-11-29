@@ -305,6 +305,8 @@ dependencies = [
 dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
+]
+research = [
     { name = "skfolio" },
 ]
 
@@ -337,8 +339,8 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "pytest-asyncio", specifier = ">=1.4" },
-    { name = "skfolio", specifier = ">=1.10,<2" },
 ]
+research = [{ name = "skfolio", specifier = ">=1.10,<2" }]
 
 [[package]]
 name = "beautifulsoup4"

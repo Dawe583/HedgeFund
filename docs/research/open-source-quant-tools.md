@@ -60,7 +60,7 @@ From `backend/`, on a frozen research SQLite database with complete Binance
 **spot** daily candles for every declared USDT symbol:
 
 ```sh
-uv run --locked python -m trading.allocation_bench \
+uv run --locked --group research python -m trading.allocation_bench \
   --db /absolute/path/to/research.db --symbols BTCUSDT,ETHUSDT,SOLUSDT \
   --start 2024-01-01 --end 2025-10-31 --train-bars 90 --rebalance-bars 7 \
   --max-weight 0.50 --cost-bps 12 --initial-cash 10000 --max-participation 0.001

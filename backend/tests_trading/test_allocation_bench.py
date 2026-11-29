@@ -7,8 +7,10 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from trading.allocation_bench import _rebalance, compare_allocations, load_spot_tape, main
 from trading.models import Candle
+
+pytest.importorskip("skfolio")
+from trading.allocation_bench import _rebalance, compare_allocations, load_spot_tape, main
 
 
 @pytest.fixture

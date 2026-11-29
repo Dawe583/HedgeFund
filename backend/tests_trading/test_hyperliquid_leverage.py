@@ -1,0 +1,104 @@
+import httpx
+import numpy as np
+import pytest
+
+from scripts import hyperliquid_leverage as replay
+
+
+def tape(days, price=100.):
+    return replay.Tape(np.arange(days * 6) * replay.BAR,
+                       np.tile([price, price, price, price, 100.], (days * 6, 1)),
+                       np.zeros((days * 6, 4)))
+
+
+@pytest.mark.parametrize("rule", replay.RULES)
+def test_future_bars_and_same_day_prices_do_not_affect_target(rule):
+    original = tape(32)
+    original.ohlcv[: 29 * 6, 3] = np.repeat(np.arange(100, 129), 6)
+    late = 29 * 6
+    expected = replay.targets(original, rule)
+    original.ohlcv[late:, 3] = 1_000.
+    actual = replay.targets(original, rule)
+    np.testing.assert_array_equal(expected[: late + 6], actual[: late + 6])
+    assert np.all(actual[0::6] == 0)
+    assert actual[late + 1] == (-1 if rule == "reversion" else 1)
+
+
+def test_reversal_cost_sizes_against_remaining_capital():
+    target, cost = replay.resize(100, 120, -3, .005)
+    assert target == pytest.approx(-3 * (100 - cost))
+    assert cost == pytest.approx((120 - target) * .005)
+
+
+@pytest.mark.parametrize("side", [1., -1.])
+def test_funding_is_paid_by_carried_size_and_costs_include_terminal_exit(side):
+    source = tape(1)
+    source.funding[1, :2] = [.02, .01]
+    source.funding[2, 0] = .03
+    signal = np.zeros(6)
+    signal[1] = side
+    sleeve = replay.replay(source, signal, 0, 100., 2, .001)
+    notional = 200 / 1.002
+    assert sleeve.funding == pytest.approx(-side * notional * .04)
+    assert sleeve.costs == pytest.approx(notional * .002)
+    assert sleeve.marks[-1, -1] == pytest.approx(100 + sleeve.funding - sleeve.costs)
+    assert not sleeve.wiped
+
+
+@pytest.mark.parametrize(("side", "price_field", "price"), [(1., 2, 80.), (-1., 1, 120.)])
+def test_adverse_intrabar_margin_wipe_is_absorbing(side, price_field, price):
+    source = tape(2)
+    source.ohlcv[2, price_field] = price
+    signal = np.zeros(len(source.time))
+    signal[1::6] = side
+    sleeve = replay.replay(source, signal, 0, 1_000., 5, .001)
+    assert sleeve.wiped
+    assert sleeve.marks[2, -1] == 0
+    assert not sleeve.marks[3:].any()
+    assert not sleeve.worst[2:].any()
+
+
+def test_history_fails_closed_on_missing_funding():
+    body = [{"s": "xyz:GOLD", "i": "4h", "t": 0, "T": replay.BAR - 1,
+             "o": "100", "h": "101", "l": "99", "c": "100", "v": "500"}]
+
+    def request(req):
+        import json
+        data = json.loads(req.content)
+        assert req.url.path == "/info"
+        if data["type"] == "candleSnapshot":
+            assert data["req"]["coin"] == "xyz:GOLD"
+            return httpx.Response(200, json=body)
+        return httpx.Response(200, json=[
+            {"time": h * replay.HOUR + 10, "coin": "xyz:GOLD", "fundingRate": "0.001"}
+            for h in range(3)
+        ])
+
+    with httpx.Client(transport=httpx.MockTransport(request)) as client:
+        with pytest.raises(ValueError, match="missing funding at 1970-01-01T03:00"):
+            replay.fetch_tape(client, "xyz:GOLD", 0, replay.BAR)
+
+
+def test_ruin_frequency_includes_starting_peak():
+    assert replay.ruin_frequency(np.zeros(10), 7) == 0
+    assert replay.ruin_frequency(np.full(10, -.50), 7) == 1
+
+
+def test_holdout_refuses_unfrozen_inputs_before_fetching(monkeypatch):
+    def unexpected(*args):
+        pytest.fail("queried the holdout before verifying the development lock")
+
+    monkeypatch.setattr(replay, "fetch_tape", unexpected)
+    with pytest.raises(ValueError, match="valid development result"):
+        replay.run("holdout", {})
+
+
+def test_select_excludes_drawdown_and_wipes_and_prefers_less_leverage():
+    rows = {f"{rule}-{lev}x": {"stress": {
+        "geometric_month": .02, "adverse_drawdown": .05, "wiped_sleeves": 0,
+    }} for rule in replay.RULES for lev in replay.LEVERAGE}
+    rows["trend-3x"]["stress"].update(geometric_month=.2, adverse_drawdown=.26)
+    rows["trend-5x"]["stress"].update(geometric_month=.3, wiped_sleeves=1)
+    rows["breakout-1x"]["stress"].update(geometric_month=.03)
+    rows["breakout-2x"]["stress"].update(geometric_month=.03)
+    assert replay.select(rows) == "breakout-1x"

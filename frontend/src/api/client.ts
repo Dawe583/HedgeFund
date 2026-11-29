@@ -16,6 +16,14 @@ export const api = axios.create({
 
 export const TRADING_WRITE_TOKEN_KEY = "aurelio-trading-write-token";
 
+declare const __HEDGEFUND_TRADING_READ_ONLY__: boolean;
+
+function isPrivateTradingWrite(config: InternalAxiosRequestConfig): boolean {
+  return (typeof __HEDGEFUND_TRADING_READ_ONLY__ === "undefined" || !__HEDGEFUND_TRADING_READ_ONLY__) &&
+    (config.method ?? "get").toLowerCase() !== "get" &&
+    (config.url?.includes("/api/trading/") ?? false);
+}
+
 /** The token the browser holds, or null — a blocked storage counts as none. */
 export function tradingWriteToken(): string | null {
   try {
@@ -58,7 +66,7 @@ function ensureTradingWriteToken(): string | null {
 api.interceptors.request.use((config) => {
   // Only writes carry the token: a GET with a bearer header would leak the
   // deployment's secret into every read's access log for no reason at all.
-  if ((config.method ?? "get").toLowerCase() !== "get" && config.url?.includes("/api/trading/")) {
+  if (isPrivateTradingWrite(config)) {
     const token = ensureTradingWriteToken();
     if (token) config.headers.set("Authorization", `Bearer ${token}`);
   }
@@ -75,8 +83,7 @@ api.interceptors.response.use(undefined, async (error: AxiosError) => {
     error.response?.status === 401 &&
     config &&
     !config._authRetried &&
-    (config.method ?? "get").toLowerCase() !== "get" &&
-    config.url?.includes("/api/trading/")
+    isPrivateTradingWrite(config)
   ) {
     forgetTradingWriteToken();
     config._authRetried = true;

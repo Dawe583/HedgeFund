@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
+  "buildCommand": "HEDGEFUND_TRADING_READ_ONLY=1 npm run build",
   "functions": { "api/relay.mjs": { "maxDuration": 60 } },
   "git": { "deploymentEnabled": { "main": true, "*": false } },
   "rewrites": [

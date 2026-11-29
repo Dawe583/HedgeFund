@@ -129,7 +129,7 @@ def test_paper_round_trip_fills_once_at_each_crossing_and_books_usd_pnl():
     engine.add_data([
         QuoteTick(instrument.id, instrument.make_price(bid), instrument.make_price(ask),
                   display_size, display_size, ts, ts)
-        for ts, (bid, ask) in enumerate([(99, 100), (101, 102), (102, 103)], start=1)
+        for ts, (bid, ask) in enumerate([(99, 100), (101, 102), (104, 105)], start=1)
     ])
     try:
         engine.run()

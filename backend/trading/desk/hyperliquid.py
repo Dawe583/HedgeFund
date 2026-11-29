@@ -10,7 +10,7 @@ import httpx
 from nautilus_trader.backtest.models import FillModel
 from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.data import BookOrder
-from nautilus_trader.model.enums import BookType, OrderSide
+from nautilus_trader.model.enums import BookType, LiquiditySide, OrderSide, OrderType
 
 from trading.desk.live import QuoteFeedBridge, make_exec_config
 from trading.desk.node import DeskNode, DeskSpec
@@ -26,6 +26,12 @@ MIN_WARMUP_BARS = 130
 class QuoteFillModel(FillModel):
     def get_orderbook_for_fill_simulation(self, instrument, order, best_bid, best_ask):
         # shortcut: assume depth at the touch, until the desk ledger handles partial fills.
+        if order.order_type == OrderType.LIMIT and order.liquidity_side == LiquiditySide.MAKER:
+            # A resting limit trades at its posted price, not the quote that crosses it.
+            if order.side == OrderSide.SELL:
+                best_bid = min(best_bid, order.price)
+            else:
+                best_ask = max(best_ask, order.price)
         book = OrderBook(instrument.id, BookType.L2_MBP)
         book.add(BookOrder(OrderSide.BUY, best_bid, order.leaves_qty, 1), 0)
         book.add(BookOrder(OrderSide.SELL, best_ask, order.leaves_qty, 2), 0)

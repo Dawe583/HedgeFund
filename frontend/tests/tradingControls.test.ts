@@ -68,12 +68,18 @@ function mockAdapter(handler: (config: { url?: string; data?: string }) => unkno
 /* ---- the kill-switch control -------------------------------------------- */
 
 test("unavailable kill switch offers no write and does not claim entries flow", async () => {
+  let refreshes = 0;
   const [host, cleanup] = await render(
-    React.createElement(KillSwitchControlForTest, { available: false, tripped: false, note: "", onChanged: () => {} }),
+    React.createElement(KillSwitchControlForTest, {
+      available: false, tripped: false, note: "", onChanged: () => { refreshes++; },
+    }),
   );
   assert.match(host.textContent ?? "", /kill-switch unavailable/i);
   assert.doesNotMatch(host.textContent ?? "", /entries flow/);
-  assert.equal(host.querySelector("button"), null);
+  const [refresh] = host.querySelectorAll("button");
+  assert.deepEqual([...host.querySelectorAll("button")].map((button) => button.textContent), ["Check again"]);
+  refresh.click();
+  assert.equal(refreshes, 1);
   cleanup();
 });
 

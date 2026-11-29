@@ -1154,7 +1154,12 @@ export function KillSwitchControl({
   const [error, setError] = useState<string | null>(null);
 
   if (!available) {
-    return <p className="text-sm text-ink-soft">Kill-switch unavailable — trading database is not initialized.</p>;
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-sm text-ink-soft">
+        <span>Kill-switch unavailable — trading database is not initialized.</span>
+        <button type="button" className={btnClass} onClick={onChanged}>Check again</button>
+      </div>
+    );
   }
 
   async function throwSwitch() {

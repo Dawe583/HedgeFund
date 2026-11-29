@@ -209,7 +209,10 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
         upsert_candles(session, "BTCUSDT", "5m",
                        [bar(n, 101) for n in range(-1000, -5, 5)] + [dict(bar(-5, 110), close=101)],
                        venue="hyperliquid", instrument_type="perp")
-        one_minute = [bar(2, 110), bar(4, 101 if catch_up else 110)]
+        later_bar = bar(4, 101 if catch_up else 110)
+        if timed and catch_up:
+            later_bar["close"] = 100.5
+        one_minute = [bar(2, 110), later_bar]
         if catch_up:
             one_minute.append(bar(5, 110))
         if timed:
@@ -227,7 +230,7 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
     expect_hft_exit = fully_post_entry_high == 110 or timed
     assert set(closed) == ({"hft", "hft_5m"} if expect_hft_exit else {"hft_5m"})
     assert still_open == (set() if expect_hft_exit else {"hft"})
-    assert desk._last_close_seen == 100
+    assert desk._last_close_seen == (100.5 if timed and catch_up else 100)
     if timed:
         assert closed["hft"] == 100
         assert hft_entry_counts == [0]

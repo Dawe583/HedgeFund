@@ -45,6 +45,15 @@ def test_two_day_hold_uses_two_open_to_open_intervals():
     assert report["mean_top_minus_bottom_gross_return"] == pytest.approx(0.04)
 
 
+def test_bucket_averages_days_not_pooled_members():
+    days = pd.date_range("2025-10-20", periods=4, tz="UTC")
+    assets = [f"{asset}USDT" for asset in "ABCDEF"]
+    scores = pd.DataFrame([[1, 2, 3, 3, 4, 5], [1, 2, 3, 4, 5, 6]], index=days[:2], columns=assets)
+    opens = pd.DataFrame([[price] * 6 for price in (100, 100, 120, 120)], index=days, columns=assets)
+    report = summarize_quantiles(scores, opens, holding_days=1, quantiles=2)
+    assert report["quantiles"][2]["mean_gross_return"] == pytest.approx(0.10)
+
+
 def test_rejects_coverage_gaps_and_phase_b_exit():
     scores, opens = _panels()
     with pytest.raises(ValueError, match="complete"):

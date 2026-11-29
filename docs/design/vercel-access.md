@@ -29,7 +29,13 @@ use the private Pi dashboard for longer runs.
    requests still need the server credential. Send a chat message and press
    Stop while it streams to verify browser writes and cancellation.
 
-## Pi origin
+## Pi origin (requires a change to the access policy)
+
+The current [deployment design](deployment-and-access.md#3-remote-access--tailscale-and-nothing-public)
+limits Pi access to its private network and explicitly rules out Cloudflare
+Tunnel. Do not enable the route below unless the owner approves an exception.
+Without that change, keep the hosted API disconnected from the Pi; an
+outbound data publisher is a separate integration.
 
 1. Keep the Pi's existing systemd web and paper-desk services. Confirm
    `TRADING_LIVE_TRADING=false` and leave exchange signing credentials unset.

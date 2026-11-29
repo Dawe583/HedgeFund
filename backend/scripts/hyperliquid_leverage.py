@@ -22,6 +22,7 @@ LEVERAGE = (1, 2, 3, 5)
 WINDOWS = {"development": ("2026-05-01", "2026-08-01"),
            "holdout": ("2026-08-01", "2026-11-01")}
 WARMUP_START = "2026-04-01"
+REGISTERED_SELECTION_SHA256 = "7b2486741adefcf37d33b9676300a68f86831815810f97d10a8d3d184e99235b"
 MAINTENANCE = .05
 MAX_DRAWDOWN = .25
 RUIN_DRAWDOWN = .50
@@ -43,8 +44,9 @@ class Tape:
     ohlcv: np.ndarray
     funding: np.ndarray
 
-    def digest(self):
-        return digest([self.time.tolist(), self.ohlcv.tolist(), self.funding.tolist()])
+    def digest(self, end=None):
+        stop = None if end is None else self.time.searchsorted(end)
+        return digest([self.time[:stop].tolist(), self.ohlcv[:stop].tolist(), self.funding[:stop].tolist()])
 
 
 def fetch_tape(client, symbol, start, end):
@@ -274,20 +276,34 @@ def select(results):
     return max(eligible)[2] if eligible else None
 
 
+def verify_lock(lock, code):
+    keys = ("window", "selected", "source_sha256")
+    if (not lock or lock.get("phase") != "development" or lock.get("code_sha256") != code
+            or not all(key in lock for key in keys)
+            or digest({key: lock[key] for key in keys}) != REGISTERED_SELECTION_SHA256):
+        raise ValueError("holdout requires the registered development selection and tape")
+
+
+def verify_overlap(tapes, lock, cutoff):
+    for symbol, tape in tapes.items():
+        if tape.digest(cutoff) != lock["source_sha256"].get(symbol):
+            raise ValueError(f"{symbol}: holdout warm-up does not match the locked development tape")
+
+
 def run(phase, lock=None):
     start, end = map(ms, WINDOWS[phase])
     warmup = ms(WARMUP_START)
     code = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    if phase == "holdout" and (not lock or lock.get("phase") != "development" or
-            lock.get("code_sha256") != code or lock.get("window") != list(WINDOWS["development"]) or
-            lock.get("selected") != select(lock["primary"])):
-        raise ValueError("holdout requires a valid development result from this exact script")
+    if phase == "holdout":
+        verify_lock(lock, code)
     # A full funding page weighs up to 44 of the venue's 1200/min IP budget.
     def pace(_request):
         time.sleep(2.5)
 
     with httpx.Client(timeout=httpx.Timeout(30, connect=10), event_hooks={"request": [pace]}) as client:
         tapes = {symbol: fetch_tape(client, symbol, warmup, end) for symbol in (*PRIMARY, "BTC")}
+    if phase == "holdout":
+        verify_overlap(tapes, lock, start)
     primary = evaluate(tapes, PRIMARY, start)
     return {
         "phase": phase,

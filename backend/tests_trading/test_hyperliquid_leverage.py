@@ -98,8 +98,26 @@ def test_holdout_refuses_unfrozen_inputs_before_fetching(monkeypatch):
         pytest.fail("queried the holdout before verifying the development lock")
 
     monkeypatch.setattr(replay, "fetch_tape", unexpected)
-    with pytest.raises(ValueError, match="valid development result"):
+    with pytest.raises(ValueError, match="registered development selection"):
         replay.run("holdout", {})
+
+
+def test_registered_lock_rejects_substituted_winner(monkeypatch):
+    sealed = {"window": ["a", "b"], "selected": "trend-1x", "source_sha256": {"BTC": "original"}}
+    monkeypatch.setattr(replay, "REGISTERED_SELECTION_SHA256", replay.digest(sealed))
+    lock = sealed | {"phase": "development", "code_sha256": "current"}
+    replay.verify_lock(lock, "current")
+    with pytest.raises(ValueError, match="registered development selection"):
+        replay.verify_lock(lock | {"selected": "trend-5x"}, "current")
+
+
+def test_revised_overlap_refuses_holdout():
+    holdout = tape(2)
+    lock = {"source_sha256": {"BTC": tape(1).digest()}}
+    replay.verify_overlap({"BTC": holdout}, lock, replay.DAY)
+    holdout.ohlcv[0, 0] += 1
+    with pytest.raises(ValueError, match="warm-up does not match"):
+        replay.verify_overlap({"BTC": holdout}, lock, replay.DAY)
 
 
 def test_select_excludes_drawdown_and_wipes_and_prefers_less_leverage():

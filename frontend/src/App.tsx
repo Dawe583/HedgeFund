@@ -470,7 +470,7 @@ export default function App() {
             measure={measure}
           />
         )}
-        <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:rounded-lg focus:bg-olive focus:px-4 focus:py-2 focus:text-on-accent">Skip to content</a>
+        <a href="#main-content" onClick={() => setChatOpen(false)} className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:rounded-lg focus:bg-olive focus:px-4 focus:py-2 focus:text-on-accent">Skip to content</a>
         <header className="workspace-header">
           <div
             className={"flex flex-col gap-4 px-5 py-5 sm:px-8 lg:flex-row lg:items-center lg:justify-between " + measure}

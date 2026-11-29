@@ -38,9 +38,10 @@ writes. Wealth writes and chat use the same FastAPI handlers as on the Pi.
 3. Protect that entire hostname with a [self-hosted Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
    and a Service Auth policy allowing only the Vercel API's
    [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/).
-   Enable **Protect with Access** on the tunnel origin to validate Access JWTs
-   there too. Before connecting Vercel, verify the origin rejects an unauthenticated
-   request to `/api/health`.
+   Enable [Protect with Access](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#access)
+   on the tunnel origin to validate Access JWTs there too. Keep Cloudflare
+   caching disabled for this hostname. Before connecting Vercel, verify the
+   origin rejects an unauthenticated request to `/api/health`.
 4. Store the token values as sensitive variables in the API project and set
    `HEDGEFUND_PI_ORIGIN` to the protected HTTPS origin. Never give either
    Vercel project the Pi's `TRADING_ENGINE_TOKEN`.

@@ -4,6 +4,6 @@
   "functions": { "api/relay.mjs": { "maxDuration": 60 } },
   "git": { "deploymentEnabled": { "main": true, "*": false } },
   "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/relay?__hedgefund_path=:path*" }
+    { "source": "/api/:__hedgefund_path*", "destination": "/api/relay" }
   ]
 }

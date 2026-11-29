@@ -117,6 +117,11 @@ def _aligned_tapes(funding, perp, spot):
         raise CarryTapeError("off-schedule funding timestamp")
     if expected.empty or not aligned[in_window].equals(expected):
         raise CarryTapeError("funding must cover each scheduled 8h settlement exactly once and in order")
+    if "mark_price" not in funding:
+        raise CarryTapeError("funding settlements require a finite, positive mark")
+    marks = pd.to_numeric(funding.loc[in_window, "mark_price"], errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(marks).all() or (marks <= 0).any():
+        raise CarryTapeError("funding settlements require a finite, positive mark")
     rates = pd.to_numeric(funding.loc[in_window, "rate"], errors="coerce").to_numpy(dtype=float)
     if not np.isfinite(rates).all():
         raise CarryTapeError("funding rates must be finite")
@@ -217,7 +222,7 @@ def _load_tapes(research_db: str, symbol: str):
     conn = sqlite3.connect(f"file:{research_db.removeprefix('sqlite:///')}?mode=ro", uri=True)
     try:
         fr = pd.read_sql(
-            "select funding_time, rate from funding_rates where symbol=?"
+            "select * from funding_rates where symbol=?"
             " and funding_time >= ? order by funding_time",
             conn,
             params=(symbol.upper(), CERTIFIABLE_FUNDING_START.date().isoformat()),

@@ -12,7 +12,11 @@ from trading.search import OOS_SPLIT, ledger_append, open_ledger
 
 def _tapes(rates, *, first=OOS_SPLIT):
     times = pd.date_range(first, periods=2 * len(rates) - 1, freq="4h")
-    funding = pd.DataFrame({"funding_time": times[::2] + pd.Timedelta(milliseconds=5), "rate": rates})
+    funding = pd.DataFrame({
+        "funding_time": times[::2] + pd.Timedelta(milliseconds=5),
+        "rate": rates,
+        "mark_price": 100.0,
+    })
     candles = pd.DataFrame({"open": 100.0, "close": 100.0}, index=times)
     return funding, candles.copy(), candles
 
@@ -29,14 +33,20 @@ def test_venue_jitter_does_not_defer_entry_or_last_settlement():
     assert result.funding_capture.tolist() == [0.002, -0.003]
 
 
-def test_evaluator_counts_first_candle_from_both_venue_opens(tmp_path):
+@pytest.mark.parametrize("mark", [100.0, 0.0, float("inf"), None, "legacy-schema"])
+def test_evaluator_requires_valid_marks_and_counts_both_venue_opens(tmp_path, mark):
     funding, perp, _ = _tapes([0.0] * 3)
     db = tmp_path / "research.db"
     with closing(sqlite3.connect(db)) as tapes, tapes:
         tapes.execute("CREATE TABLE candles (symbol, timeframe, venue, open_time, open, close)")
-        tapes.execute("CREATE TABLE funding_rates (symbol, funding_time, rate)")
-        tapes.executemany("INSERT INTO funding_rates VALUES (?, ?, ?)",
-                          [("BTCUSDT", str(t), r) for t, r in zip(funding["funding_time"], funding["rate"])])
+        tapes.execute("CREATE TABLE funding_rates (symbol, funding_time, rate, mark_price)")
+        tapes.executemany(
+            "INSERT INTO funding_rates VALUES (?, ?, ?, ?)",
+            [("BTCUSDT", str(t), r, mark if i == 1 else 100.0)
+             for i, (t, r) in enumerate(zip(funding["funding_time"], funding["rate"]))],
+        )
+        if mark == "legacy-schema":
+            tapes.execute("ALTER TABLE funding_rates DROP COLUMN mark_price")
         for venue, close in [("binance-usdm", 115.0), ("binance", 105.0)]:
             tapes.executemany(
                 "INSERT INTO candles VALUES (?, ?, ?, ?, ?, ?)",
@@ -48,8 +58,12 @@ def test_evaluator_counts_first_candle_from_both_venue_opens(tmp_path):
                                          research_db=str(db), seed=42, symbol="BTCUSDT")
     ledger.close()
 
-    diagnostics = next(reason for reason in json.loads(row["reasons_json"]) if reason.startswith("diagnostics: "))
-    assert json.loads(diagnostics.removeprefix("diagnostics: "))["total_return_pct"] == pytest.approx(-10.17)
+    if mark == 100.0:
+        diagnostics = next(reason for reason in json.loads(row["reasons_json"]) if reason.startswith("diagnostics: "))
+        assert json.loads(diagnostics.removeprefix("diagnostics: "))["total_return_pct"] == pytest.approx(-10.17)
+    else:
+        assert row["verdict"] == "untestable"
+        assert "finite, positive mark" in row["reasons_json"]
 
 
 def test_regime_acts_on_previous_rates_and_exit_still_accrues_funding():

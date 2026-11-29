@@ -67,9 +67,19 @@ function mockAdapter(handler: (config: { url?: string; data?: string }) => unkno
 
 /* ---- the kill-switch control -------------------------------------------- */
 
+test("unavailable kill switch offers no write and does not claim entries flow", async () => {
+  const [host, cleanup] = await render(
+    React.createElement(KillSwitchControlForTest, { available: false, tripped: false, note: "", onChanged: () => {} }),
+  );
+  assert.match(host.textContent ?? "", /kill-switch unavailable/i);
+  assert.doesNotMatch(host.textContent ?? "", /entries flow/);
+  assert.equal(host.querySelector("button"), null);
+  cleanup();
+});
+
 test("clear state offers HALT ENTRIES and says entries flow", async () => {
   const [host, cleanup] = await render(
-    React.createElement(KillSwitchControlForTest, { tripped: false, note: "", onChanged: () => {} }),
+    React.createElement(KillSwitchControlForTest, { available: true, tripped: false, note: "", onChanged: () => {} }),
   );
   assert.match(host.textContent ?? "", /clear — entries flow/);
   const halt = host.querySelector("button");
@@ -80,7 +90,7 @@ test("clear state offers HALT ENTRIES and says entries flow", async () => {
 
 test("tripped state reads TRIPPED with the note, and the re-arm is behind a confirm strip", async () => {
   const [host, cleanup] = await render(
-    React.createElement(KillSwitchControlForTest, { tripped: true, note: "vol spike", onChanged: () => {} }),
+    React.createElement(KillSwitchControlForTest, { available: true, tripped: true, note: "vol spike", onChanged: () => {} }),
   );
   assert.match(host.textContent ?? "", /TRIPPED — entries halted desk-wide/);
   assert.match(host.textContent ?? "", /protective exits keep flowing/);

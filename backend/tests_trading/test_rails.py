@@ -871,52 +871,59 @@ def test_reset_act_record_written_for_slashed_latches(session_factory):
 # ------------------------------------------------------------ api endpoint
 
 
-@pytest.mark.parametrize("migrated", [False, True])
+@pytest.mark.parametrize("schema", ["empty", "partial", "migrated"])
 @pytest.mark.parametrize("halted", [False, True])
-def test_rails_endpoint_empty_is_honest(tmp_path, monkeypatch, migrated, halted):
+def test_rails_endpoint_empty_is_honest(tmp_path, monkeypatch, schema, halted):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from sqlalchemy import inspect
 
     from app.routers import trading
     from trading.config import Settings
-    from trading.models import init_schema, make_engine, make_session_factory
+    from trading.models import BacktestRun, BacktestValidation, init_schema
 
-    engine = make_engine(f"sqlite:///{tmp_path}/t.db")
-    if migrated:
-        init_schema(engine)
-    sf = make_session_factory(engine)
-    monkeypatch.setattr(trading, "get_settings", lambda: Settings(data_dir=str(tmp_path)))
+    settings = Settings(database_url=f"sqlite:///{tmp_path}/t.db", data_dir=str(tmp_path))
+    monkeypatch.setattr(trading, "get_settings", lambda: settings)
+    monkeypatch.setenv("TRADING_ENGINE_TOKEN", "test-write-token")
     if halted:
         (tmp_path / "HALT").touch()
 
-    def override():
-        db = sf()
-        try:
-            yield db
-        finally:
-            db.close()
-
     app = FastAPI()
     app.include_router(trading.router)
-    app.dependency_overrides[trading.get_trading_db] = override
-    c = TestClient(app)
-    res = c.get("/api/trading/status")
-    assert res.status_code == 200
-    assert res.json()["strategies_registered"] == 0
-
-    res = c.get("/api/trading/rails")
-    assert res.status_code == 200
-    body = res.json()
-    assert body["bots"] == []
-    assert body["recent_events"] == []
-    assert body["vetoes_today"] == []
-    assert body["manual_killswitch"] is False
-    assert body["halt_sentinel"] is halted
-    if not migrated:
-        assert inspect(engine).get_table_names() == []
-    app.dependency_overrides.clear()
-    engine.dispose()
+    trading._session_factory.cache_clear()
+    engine = trading._session_factory().kw["bind"]
+    try:
+        if schema == "migrated":
+            init_schema(engine)
+        elif schema == "partial":
+            BacktestRun.__table__.create(engine)
+            BacktestValidation.__table__.create(engine)
+        original_tables = set(inspect(engine).get_table_names())
+        if schema == "empty":
+            assert not original_tables
+        with TestClient(app) as c:
+            res = c.get("/api/trading/status")
+            assert res.status_code == 200
+            assert res.json()["strategies_registered"] == 0
+            res = c.get("/api/trading/rails")
+            if schema != "migrated":
+                refusal = c.post(
+                    "/api/trading/kill-switch", json={"enabled": True},
+                    headers={"Authorization": "Bearer test-write-token"},
+                )
+                assert refusal.status_code == 503
+        assert res.status_code == 200
+        body = res.json()
+        assert body["bots"] == []
+        assert body["recent_events"] == []
+        assert body["vetoes_today"] == []
+        assert body["manual_killswitch"] is False
+        assert body["manual_killswitch_available"] is (schema == "migrated")
+        assert body["halt_sentinel"] is halted
+        assert set(inspect(engine).get_table_names()) == original_tables
+    finally:
+        trading._session_factory.cache_clear()
+        engine.dispose()
 
 
 def test_rails_endpoint_reads_snapshots_and_events(tmp_path):

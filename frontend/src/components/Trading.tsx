@@ -1138,10 +1138,12 @@ export const PositionsSectionForTest = PositionsSection;
    (422) so this chrome is convenience, never the gate. */
 
 export function KillSwitchControl({
+  available,
   tripped,
   note,
   onChanged,
 }: {
+  available: boolean;
   tripped: boolean;
   note: string;
   onChanged: () => void;
@@ -1150,6 +1152,10 @@ export function KillSwitchControl({
   const [armNote, setArmNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  if (!available) {
+    return <p className="text-sm text-ink-soft">Kill-switch unavailable — trading database is not initialized.</p>;
+  }
 
   async function throwSwitch() {
     setBusy(true);
@@ -2274,6 +2280,7 @@ export default function Trading() {
       <EngineHeader status={status} error={statusError} />
       {rails !== null && (
         <KillSwitchControl
+          available={rails.manual_killswitch_available}
           tripped={rails.manual_killswitch}
           note={rails.manual_killswitch_note}
           onChanged={() => setRailsReloadKey((k) => k + 1)}

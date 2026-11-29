@@ -214,13 +214,17 @@ shape as Part A step 2, pointed at the desk's real data dir
 
 ```bash
 cd ~/HedgeFund/backend
-set -a; . ./.env; set +a                    # the same env the engine unit reads
+set -a; . ./.env; set +a                    # the same env the unit's EnvironmentFile reads.
+                                            # Quote a value containing spaces: systemd strips
+                                            # the quotes, the shell needs them
 data_dir="${TRADING_DATA_DIR:-$PWD/data}"
 mkdir -p "$data_dir/hyperliquid-paper"
 uv run --locked python ../scripts/register_negative_control.py \
   --db "sqlite:///$data_dir/hyperliquid-paper/desk.db" \
   --symbol xyz:SP500 --symbol xyz:NVDA --symbol xyz:GOLD
-sudo systemctl restart hedgefund-engine
+sudo systemctl restart hedgefund-engine     # once the HL unit is in place: a fresh install
+                                            # has it from bootstrap; an existing Pi has it
+                                            # after the deploy (the deploy reinstalls units)
 ```
 
 then check:
@@ -276,10 +280,13 @@ but once the Pi is the paper host, stop the PC runner and keep exactly
 one desk per book.
 
 On a Pi already running the Binance desk: seed the Hyperliquid roster
-(step 3) **before** the deploy — the new book is independent, so the
-seed lands while the old engine still runs, and a desk switch that
-restarts into an empty roster exits 0 (expected noise, but the desk is
-stopped until the roster exists).
+(step 3) **before** the deploy, and skip step 3's restart — the running
+unit is still the Binance one until the deploy reinstalls it. The new
+book is independent, so the seed lands while the old engine still runs;
+the deploy's own restart then brings up the seeded Hyperliquid desk and
+the post-deploy verification applies. Seeding late instead means a
+restart into an empty roster (exits 0 — expected noise, but no desk
+until the roster exists).
 
 ## Rollback
 

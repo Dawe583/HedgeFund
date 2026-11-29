@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
+import time
 
 import httpx
 import numpy as np
@@ -48,7 +49,12 @@ class Tape:
 
 def fetch_tape(client, symbol, start, end):
     def rows(body):
-        response = client.post(INFO_URL, json=body)
+        for delay in (15, 30, 60, None):
+            response = client.post(INFO_URL, json=body)
+            if response.status_code != 429 or delay is None:
+                break
+            retry_after = response.headers.get("Retry-After", "")
+            time.sleep(max(delay, int(retry_after)) if retry_after.isdecimal() else delay)
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, list):
@@ -276,7 +282,11 @@ def run(phase, lock=None):
             lock.get("code_sha256") != code or lock.get("window") != list(WINDOWS["development"]) or
             lock.get("selected") != select(lock["primary"])):
         raise ValueError("holdout requires a valid development result from this exact script")
-    with httpx.Client(timeout=httpx.Timeout(30, connect=10)) as client:
+    # A full funding page weighs up to 44 of the venue's 1200/min IP budget.
+    def pace(_request):
+        time.sleep(2.5)
+
+    with httpx.Client(timeout=httpx.Timeout(30, connect=10), event_hooks={"request": [pace]}) as client:
         tapes = {symbol: fetch_tape(client, symbol, warmup, end) for symbol in (*PRIMARY, "BTC")}
     primary = evaluate(tapes, PRIMARY, start)
     return {

@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import numpy as np
 import pytest
@@ -58,16 +60,22 @@ def test_adverse_intrabar_margin_wipe_is_absorbing(side, price_field, price):
     assert not sleeve.worst[2:].any()
 
 
-def test_history_fails_closed_on_missing_funding():
+def test_history_retries_rate_limit_but_fails_closed_on_missing_funding(monkeypatch):
     body = [{"s": "xyz:GOLD", "i": "4h", "t": 0, "T": replay.BAR - 1,
              "o": "100", "h": "101", "l": "99", "c": "100", "v": "500"}]
+    waits = []
+    candle_attempts = 0
+    monkeypatch.setattr(replay.time, "sleep", waits.append)
 
     def request(req):
-        import json
+        nonlocal candle_attempts
         data = json.loads(req.content)
         assert req.url.path == "/info"
         if data["type"] == "candleSnapshot":
             assert data["req"]["coin"] == "xyz:GOLD"
+            candle_attempts += 1
+            if candle_attempts == 1:
+                return httpx.Response(429, headers={"Retry-After": "20"})
             return httpx.Response(200, json=body)
         return httpx.Response(200, json=[
             {"time": h * replay.HOUR + 10, "coin": "xyz:GOLD", "fundingRate": "0.001"}
@@ -77,6 +85,7 @@ def test_history_fails_closed_on_missing_funding():
     with httpx.Client(transport=httpx.MockTransport(request)) as client:
         with pytest.raises(ValueError, match="missing funding at 1970-01-01T03:00"):
             replay.fetch_tape(client, "xyz:GOLD", 0, replay.BAR)
+    assert waits == [20]
 
 
 def test_ruin_frequency_includes_starting_peak():

@@ -1566,19 +1566,18 @@ def confirm_order_card(
     db: Session = Depends(get_trading_db),
     _: None = Depends(require_write_token),
 ) -> dict:
-    """Confirming the card releases the order — in live. In M5 the release
-    terminates at the guard chain evaluation: the chain runs against the
-    card's mandate with the sentinel in force, its verdict lands in the
-    audit ledger (actor 'guard'), and the card's state records what the
-    chain said. No venue ever sees anything — no live adapter exists.
+    """Confirm a live card against its mandate and the halt sentinel.
+    The guard verdict is audited. Until a live adapter supplies observed
+    risk state, the guard cannot release an order.
 
     The 409 discipline is the registry's exactly: the fingerprint is
     recomputed from current rows, a mismatch means inputs moved, review the
     new card, re-basing impossible. A decided card is immutable — a second
     confirmation is a 409, never a re-decision."""
     _require_trading_tables(db)
-    from trading.mandate import GuardState, OrderIntent, append_audit, evaluate_order
+    from trading.mandate import OrderIntent, append_audit, evaluate_order
     from trading.models import OrderCard, StrategyMandate
+    from trading.registry import _current_state
 
     row = db.get(OrderCard, card_id)
     if row is None:
@@ -1603,15 +1602,14 @@ def confirm_order_card(
                 "rendered. Review the new state; re-basing is impossible."
             ),
         )
+    if _current_state(db, row.version_id) != "live":
+        raise HTTPException(status_code=409, detail="only a live strategy version can release an order card")
     mandate = db.get(StrategyMandate, row.mandate_id) if row.mandate_id else None
-    # the chain at its real boundary: the sentinel path the desk uses, the
-    # card's intent, an empty exposure book (no live positions exist in M5 —
-    # the chain measures what it's given, and M5 gives it the truth).
     sentinel = str(Path(get_settings().data_dir) / "HALT")
     verdict = evaluate_order(
         mandate,
         OrderIntent(symbol=row.symbol, side=row.side, notional=row.notional),
-        GuardState(),
+        None,  # No live venue observations; absence is not zero exposure or zero trades.
         sentinel_path=sentinel,
         session=db,
     )

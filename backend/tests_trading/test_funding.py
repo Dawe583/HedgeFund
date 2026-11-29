@@ -46,6 +46,24 @@ async def test_realized_funding_requests_keep_a_fixed_cutoff_and_preserve_precis
 
 
 @pytest.mark.asyncio
+async def test_realized_funding_keeps_rates_without_historical_marks(monkeypatch):
+    from trading.feeds import binance_futures
+
+    floor = 1_767_225_600_000
+    next_settlement = floor + 8 * 3_600_000
+    raw = {"symbol": "BTCUSDT", "fundingRate": "0.0001"}
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=[
+        dict(raw, fundingTime=floor, markPrice=""),
+        dict(raw, fundingTime=next_settlement, markPrice="101.23"),
+    ]))
+    client = httpx.AsyncClient(transport=transport)
+    monkeypatch.setattr(binance_futures.httpx, "AsyncClient", lambda **_: client)
+    rows = await binance_futures.fetch_funding_settlements("BTCUSDT", floor, next_settlement)
+    assert [r["mark_price"] for r in rows] == [0.0, 101.23]
+    assert [r["rate"] for r in rows] == [0.0001, 0.0001]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("override", [
     {"markPrice": "0"}, {"fundingRate": "NaN"}, {"symbol": "ETHUSDT"},
     {"fundingTime": 1_767_225_600_002},

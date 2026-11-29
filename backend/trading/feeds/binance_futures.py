@@ -163,7 +163,10 @@ async def funding_history_full(symbol: str, days: int) -> list[dict]:
 
 
 async def fetch_funding_settlements(symbol: str, start_ms: int, end_ms: int) -> list[dict]:
-    """Fetch realized funding (decimal rates, exact UTC times) in an inclusive window."""
+    """Fetch realized funding (decimal rates, exact UTC times) in an inclusive window.
+
+    A missing historical mark keeps the storage sentinel 0.0, ineligible for fill certification.
+    """
     if not 0 <= start_ms <= end_ms:
         raise ValueError("invalid funding settlement window")
     symbol = symbol.upper()
@@ -184,9 +187,11 @@ async def fetch_funding_settlements(symbol: str, start_ms: int, end_ms: int) -> 
                 try:
                     ts = row["fundingTime"]
                     rate = float(row["fundingRate"])
-                    mark = float(row["markPrice"])
+                    raw_mark = row.get("markPrice")
+                    mark = float(raw_mark) if raw_mark not in (None, "") else None
                     if (row["symbol"] != symbol or type(ts) is not int or not cursor <= ts <= end_ms
-                            or not math.isfinite(rate) or not math.isfinite(mark) or mark <= 0):
+                            or not math.isfinite(rate)
+                            or (mark is not None and (not math.isfinite(mark) or mark <= 0))):
                         raise ValueError
                 except (KeyError, TypeError, ValueError) as exc:
                     raise ValueError(f"invalid funding settlement row for {symbol}") from exc
@@ -195,7 +200,7 @@ async def fetch_funding_settlements(symbol: str, start_ms: int, end_ms: int) -> 
                         microsecond=ts % 1000 * 1000,
                     ),
                     "rate": rate,
-                    "mark_price": mark,
+                    "mark_price": mark if mark is not None else 0.0,
                 })
                 cursor = ts + 1
             if len(rows) < page_size:

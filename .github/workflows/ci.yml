@@ -1,5 +1,4 @@
-# CI: on every push/PR, run the backend test suite and build the frontend.
-# Two independent jobs -> they run in parallel and fail independently.
+# CI: run backend and research tests and build the frontend on pushes/PRs.
 name: CI
 
 on:
@@ -21,6 +20,16 @@ jobs:
         run: uv sync --locked --dev --group research
       - name: Run pytest
         run: uv run --locked --group research pytest -q
+
+  l2-fill-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Test offline fill comparison
+        run: >-
+          uv run --python 3.12 --with hftbacktest==2.4.4 --with nautilus-trader==1.231.0
+          python -m unittest scripts.test_compare_l2_fills
 
   frontend-build:
     runs-on: ubuntu-latest

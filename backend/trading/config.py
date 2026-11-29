@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     agents_enabled: bool = True
     analyst_interval_s: int = 300  # market analyst cadence
     engine_token: str | None = None  # required for gateway writes, including the operator halt
+    # pi-backup.sh reads this from the unit's EnvironmentFile; declared here so
+    # the shared backend/.env parses — the engine itself never uses it.
+    hedgefund_backup_dest: str | None = None
     cors_origins: str = ""  # comma-separated extra origins (Vercel domain)
     ml_gate_threshold: float = 0.55  # champion-model entry gate
 

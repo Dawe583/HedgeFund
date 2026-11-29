@@ -19,6 +19,7 @@ VENUE = "https://api.hyperliquid.xyz/info"
 TICKERS = "https://www.sec.gov/files/company_tickers.json"
 EDGAR = "https://data.sec.gov"
 NYSE_TIME = ZoneInfo("America/New_York")
+OPERATING_CASH_FLOW = "NetCashProvidedByUsedInOperatingActivities"
 
 
 def stock_universe(spec: str, meta: list) -> dict:
@@ -73,7 +74,7 @@ def annual_start(facts: dict, annual: dict) -> date:
     end = date.fromisoformat(annual["reportDate"])
     starts = {
         date.fromisoformat(row["start"])
-        for row in facts.get("NetIncomeLoss", {}).get("units", {}).get("USD", [])
+        for row in facts.get(OPERATING_CASH_FLOW, {}).get("units", {}).get("USD", [])
         if row.get("accn") == annual["accessionNumber"] and row.get("end") == end.isoformat()
         and row.get("start") and 350 <= (end - date.fromisoformat(row["start"])).days <= 380
     }
@@ -132,8 +133,18 @@ def trailing_fundamentals(cik: int, recent: dict, facts: dict, as_of: date) -> d
         except ValueError as exc:
             raise ValueError(f"no comparable USD facts for {tag}: {exc}") from exc
 
-    earnings = trailing("NetIncomeLoss")
-    operating_cash = trailing("NetCashProvidedByUsedInOperatingActivities")
+    earnings_tag = "NetIncomeLoss"
+    try:
+        earnings = trailing(earnings_tag)
+    except ValueError:
+        accessions = {annual["accessionNumber"], latest["accessionNumber"]}
+        if any(row.get("accn") in accessions and number(row["val"]) != 0
+               for tag in ("MinorityInterest", "NetIncomeLossAttributableToNoncontrollingInterest")
+               for row in facts.get(tag, {}).get("units", {}).get("USD", [])):
+            raise ValueError("consolidated earnings include noncontrolling interests") from None
+        earnings_tag = "ProfitLoss"
+        earnings = trailing(earnings_tag)
+    operating_cash = trailing(OPERATING_CASH_FLOW)
     capex_tag = "PaymentsToAcquirePropertyPlantAndEquipment"
     try:
         capex = trailing(capex_tag)
@@ -151,6 +162,7 @@ def trailing_fundamentals(cik: int, recent: dict, facts: dict, as_of: date) -> d
         "annual_base_url": filing_url(cik, annual),
         "later_8k_url": filing_url(cik, current_event) if current_event else None,
         "earnings_usd": earnings,
+        "earnings_tag": earnings_tag,
         "operating_cash_flow_usd": operating_cash,
         "capex_usd": capex,
         "capex_tag": capex_tag,

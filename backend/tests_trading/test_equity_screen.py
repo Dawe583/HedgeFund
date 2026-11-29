@@ -87,6 +87,16 @@ def test_annual_uses_full_year_not_quarter(facts):
     assert annual["later_8k_url"] is None
 
 
+def test_consolidated_earnings_require_no_reported_minority_interest(facts):
+    facts["ProfitLoss"] = facts.pop("NetIncomeLoss")
+    report = screen.trailing_fundamentals(1, recent(), facts, AS_OF.date())
+    assert report["earnings_tag"] == "ProfitLoss"
+    assert report["earnings_usd"] == 93
+    facts["MinorityInterest"] = {"units": {"USD": [{"accn": "00001-26-2", "val": 10}]}}
+    with pytest.raises(ValueError, match="noncontrolling interests"):
+        screen.trailing_fundamentals(1, recent(), facts, AS_OF.date())
+
+
 @pytest.mark.parametrize("defect", ["missing", "conflicting", "amended", "stale"])
 def test_invalid_fundamentals_do_not_rank(facts, defect):
     reports, as_of = PERIODIC, AS_OF.date()

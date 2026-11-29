@@ -37,7 +37,7 @@
   .desk-nav a { font-size: 0.8125rem; color: var(--color-ink-soft); padding-block: 0.25rem; }
   .desk-nav a:hover { color: var(--color-olive); }
   .wealth-summary { border: 1px solid var(--color-rule); border-radius: 1rem; background: var(--color-surface); padding: clamp(1.25rem, 3vw, 2rem); }
-  .wealth-value { font-size: clamp(2.5rem, 5vw, 4.25rem); font-weight: 400; line-height: 1.1; letter-spacing: -0.04em; overflow-wrap: anywhere; }
+  .wealth-value { min-width: 0; max-width: 100%; overflow-x: auto; white-space: nowrap; font-size: clamp(2.5rem, 5vw, 4.25rem); font-weight: 400; line-height: 1.1; letter-spacing: -0.04em; }
   .desk-overview { border: 1px solid var(--color-hair); border-radius: 0.75rem; padding: 1.25rem; background: var(--color-surface); }
   .engine-header { border: 1px solid var(--color-rule); border-radius: 0.75rem; padding: 1.25rem 1.5rem; }
   .empty-state { border: 1px dashed var(--color-rule); border-radius: 0.75rem; background: var(--color-surface); padding: 2.5rem 1.25rem; }

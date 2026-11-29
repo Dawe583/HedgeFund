@@ -356,11 +356,7 @@ export default function Dashboard() {
           )}
         </div>
 
-        {/* The statistical strip: one hairline-ruled row, cells divided by
-            hairlines, each figure mono over its label. On a narrow window the
-            row folds into two columns, which is what a strip does — it never
-            scrolls, because every figure in it is the reader's own money. */}
-        <dl className="mt-7 grid grid-cols-2 border-y border-hair sm:grid-cols-4">
+        <dl className="mt-7 grid grid-cols-1 border-y border-hair sm:grid-cols-4">
           {[
             {
               label: "Window",
@@ -393,23 +389,19 @@ export default function Dashboard() {
               key={cell.label}
               title={cell.title}
               className={
-                "px-3 py-2 " +
-                (i > 0 ? "border-l border-hair " : "") +
-                // In the two-column fold the third cell starts a new row and
-                // its separator would be a stray rule mid-panel; at sm it is
-                // back in line.
-                (i === 2 ? "border-l-0 sm:border-l " : "")
+                "flex items-baseline justify-between gap-3 px-3 py-2 sm:block " +
+                (i > 0 ? "border-t border-hair sm:border-l sm:border-t-0" : "")
               }
             >
               <dt className="text-xs font-medium text-ink-soft">
                 {cell.label}
               </dt>
-              <dd className={"mt-0.5 break-words font-mono text-sm tabular-nums " + cell.tone}>{cell.value}</dd>
+              <dd className={"mt-0.5 min-w-0 overflow-x-auto whitespace-nowrap font-mono text-sm tabular-nums " + cell.tone}>{cell.value}</dd>
             </div>
           ))}
         </dl>
 
-        <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
+        <div className="mt-6 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             label="Investments"
             value={inSummary.format(summary.investments_total)}
@@ -595,7 +587,7 @@ export default function Dashboard() {
         {cash && (
           <Panel title="Monthly cash flow">
             <div className="space-y-5">
-              <div className="grid grid-cols-3 gap-x-5">
+              <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-3">
 {/* Zero is "nothing yet", not a gain or a loss: the sign colours
                     belong to non-zero magnitudes alone, so a row of zeros
                     reads neutral instead of red-green. */}

@@ -86,7 +86,7 @@ Chart identity uses the existing three fixed series slots. Never cycle colors or
 
 ## Typography
 
-Fonts are self-hosted in `public/fonts`. `font-display` and `font-sans` use Archivo; `font-mono` uses IBM Plex Mono. Page headings scale from 28px to 36px. Section headings are 18px. Navigation is 13px, descriptions 14px, and financial grid cells remain compact. Numeric columns are tabular. The wealth figure scales from 40px to 68px and can wrap rather than overflow.
+Fonts are self-hosted in `public/fonts`. `font-display` and `font-sans` use Archivo; `font-mono` uses IBM Plex Mono. Page headings scale from 28px to 36px. Section headings are 18px. Navigation is 13px, descriptions 14px, and financial grid cells remain compact. Numeric columns are tabular. The wealth figure scales from 40px to 68px. Currency figures stay on one line: mobile summaries and breakdowns use full-width rows; unusually long values can scroll inside their own box, never wrap mid-number or widen the document.
 
 ## Layout
 

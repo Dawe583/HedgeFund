@@ -731,7 +731,7 @@ class DeskNode:
             len(self.states) - 1
         )
 
-    def build(self, exec_config=None, data_config=None, data_factories: dict | None = None, *, sandbox_factory=None):
+    def build(self, exec_config=None, data_config=None, data_factories: dict | None = None, *, sandbox_fill_model=None):
         """Assemble the node. `exec_config`/`data_config` are the venue
         client configs; `data_factories` registers adapter factories BEFORE
         node.build (the live wiring passes the binance data factory here).
@@ -766,7 +766,7 @@ class DeskNode:
             data_clients=data_config or {},
         )
         node = TradingNode(cfg)
-        node.add_exec_client_factory(self.venue, sandbox_factory or SandboxLiveExecClientFactory)
+        node.add_exec_client_factory(self.venue, SandboxLiveExecClientFactory)
         for name, factory in (data_factories or {}).items():
             node.add_data_client_factory(name, factory)
         node.build()
@@ -782,6 +782,8 @@ class DeskNode:
         exec_engine = node.kernel.exec_engine
         for client in exec_engine._clients.values():
             if hasattr(client, "on_data") and type(client).__name__ == "SandboxExecutionClient":
+                if sandbox_fill_model is not None:
+                    client.exchange.set_fill_model(sandbox_fill_model)
                 node.kernel.msgbus.subscribe(
                     f"data.bars.*.{self.venue}*",
                     handler=client.on_data,

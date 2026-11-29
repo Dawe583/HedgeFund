@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 from math import isfinite
 
 import httpx
-from nautilus_trader.adapters.sandbox.factory import SandboxLiveExecClientFactory
 from nautilus_trader.backtest.models import FillModel
 from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.data import BookOrder
@@ -31,14 +30,6 @@ class QuoteFillModel(FillModel):
         book.add(BookOrder(OrderSide.BUY, best_bid, order.leaves_qty, 1), 0)
         book.add(BookOrder(OrderSide.SELL, best_ask, order.leaves_qty, 2), 0)
         return book
-
-
-class HyperliquidSandboxFactory(SandboxLiveExecClientFactory):
-    @staticmethod
-    def create(*args, **kwargs):
-        client = SandboxLiveExecClientFactory.create(*args, **kwargs)
-        client.exchange.set_fill_model(QuoteFillModel())
-        return client
 
 
 def instrument_id(symbol: str) -> str:
@@ -126,7 +117,7 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs
         exec_config=make_exec_config(desk.initial_equity, venue=VENUE, currency="USD", bar_execution=False),
         data_config={VENUE: data_config},
         data_factories={VENUE: HyperliquidLiveDataClientFactory},
-        sandbox_factory=HyperliquidSandboxFactory,
+        sandbox_fill_model=QuoteFillModel(),
     )
     desk.quote_beats = {}
     desk.node.trader.add_actor(QuoteFeedBridge.make(sorted(set(instrument_ids.values())), desk.quote_beats))

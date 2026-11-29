@@ -61,7 +61,6 @@ def test_hyperliquid_boot_has_only_public_data_and_usd_sandbox(monkeypatch):
     assert list(ids.values()) == [f"{spec.symbol}-USD-PERP.HYPERLIQUID" for spec in specs]
     config = calls.desk.return_value.build.call_args.kwargs
     assert config["data_factories"] == {"HYPERLIQUID": HyperliquidLiveDataClientFactory}
-    assert config["sandbox_factory"] is hl.HyperliquidSandboxFactory
     data = config["data_config"]["HYPERLIQUID"]
     assert {str(instrument) for instrument in data.instrument_provider.load_ids} == set(ids.values())
     assert set(config["exec_config"]) == {"HYPERLIQUID"}
@@ -70,6 +69,18 @@ def test_hyperliquid_boot_has_only_public_data_and_usd_sandbox(monkeypatch):
     assert execution.starting_balances == ["1000.00 USD"]
     assert execution.base_currency == "USD"
     assert not execution.bar_execution
+
+
+def test_real_node_installs_quote_fill_model_on_local_sandbox():
+    from nautilus_trader.adapters.sandbox.execution import SandboxExecutionClient
+
+    desk = hl.build_hyperliquid_desk([], Mock())
+    try:
+        client, = desk.node.kernel.exec_engine._clients.values()
+        assert isinstance(client, SandboxExecutionClient)
+        assert isinstance(client.exchange.fill_model, hl.QuoteFillModel)
+    finally:
+        desk.node.dispose()
 
 
 def test_paper_round_trip_fills_once_at_each_crossing_and_books_usd_pnl():

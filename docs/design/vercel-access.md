@@ -6,6 +6,8 @@ worker all stay there. No database or exchange credential is copied to Vercel.
 If the Pi or its tunnel goes offline, the hosted API is unavailable. Use the
 private Pi dashboard for trading controls; the hosted API rejects trading
 writes. Wealth writes and chat use the same FastAPI handlers as on the Pi.
+Hosted chat and portfolio analysis can stream for just under five minutes;
+use the private Pi dashboard for longer runs.
 
 ## Vercel projects
 
@@ -24,7 +26,8 @@ writes. Wealth writes and chat use the same FastAPI handlers as on the Pi.
 3. After configuring the tunnel, redeploy both projects. Signed-out requests to
    both URLs must return a Vercel authentication challenge. A signed-in
    dashboard request to `/api/health` must report `aurelio-backend`; direct API
-   requests still need the server credential.
+   requests still need the server credential. Send a chat message and press
+   Stop while it streams to verify browser writes and cancellation.
 
 ## Pi origin
 

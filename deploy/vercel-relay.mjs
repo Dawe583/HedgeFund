@@ -51,7 +51,7 @@ export async function relay(request, origin, credentials, { browser = false } = 
       method, headers, redirect: 'manual',
       body: SAFE_METHODS.has(method) ? undefined : request.body,
       duplex: 'half',
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(55_000)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(290_000)]),
     })
     const type = response.headers.get('content-type') ?? ''
     if ((response.status >= 300 && response.status < 400)

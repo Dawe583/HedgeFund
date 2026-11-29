@@ -188,7 +188,9 @@ def voided_ids(rows: list[dict]) -> set[int]:
     out |= {
         r["id"] for r in rows
         if r["family"] == "L-carry" and r["verdict"] != "error"
-        and json.loads(r.get("params_json") or "{}").get("settlement_model") in (None, "", "scheduled-8h-v1")
+        and json.loads(r.get("params_json") or "{}").get("settlement_model") in (
+            None, "", "scheduled-8h-v1", "scheduled-8h-open-fills-v2",
+        )
     }
     return out
 

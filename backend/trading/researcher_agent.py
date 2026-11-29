@@ -90,10 +90,12 @@ def research_docs() -> str:
     return "\n\n".join(parts)
 
 
-def bench_results() -> str:
-    for path in ("/tmp/alpha-bench-crypto-4h.json", "/tmp/alpha-bench-equity-1d.json"):
-        p = Path(path)
-        if not p.exists():
+def bench_results(bench_path: Path | None = None) -> str:
+    paths = (bench_path,) if bench_path is not None else (
+        Path("/tmp/alpha-bench-crypto-4h.json"), Path("/tmp/alpha-bench-equity-1d.json"),
+    )
+    for p in paths:
+        if bench_path is None and not p.exists():
             continue
         rows = json.loads(p.read_text())
         alive = [r for r in rows if r.get("verdict") in ("alive", "reversed")]
@@ -109,7 +111,7 @@ def bench_results() -> str:
     return "(alpha bench results not yet available)"
 
 
-def propose(db_path: str, *, model: str | None = None) -> str:
+def propose(db_path: str, *, model: str | None = None, bench_path: Path | None = None) -> str:
     """One researcher pass: read everything, draft one declaration."""
     api_key = os.environ.get("OPENROUTER_API_KEY")
     if not api_key:
@@ -125,7 +127,7 @@ def propose(db_path: str, *, model: str | None = None) -> str:
             "# PROGRAM DOCUMENTS",
             research_docs(),
             "# ALPHA BENCH",
-            bench_results(),
+            bench_results(bench_path),
         ]
     )
     resp = client.chat.completions.create(
@@ -143,8 +145,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="researcher agent — proposes one family declaration")
     ap.add_argument("--db", default=str(REPO_ROOT / "backend" / "data" / "research.db"))
     ap.add_argument("--model", default=None)
+    ap.add_argument("--alpha-bench", type=Path, help="explicit alpha-bench JSON to use as evidence")
     args = ap.parse_args()
-    print(propose(args.db, model=args.model))
+    print(propose(args.db, model=args.model, bench_path=args.alpha_bench))
     return 0
 
 

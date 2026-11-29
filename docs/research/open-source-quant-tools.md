@@ -25,6 +25,9 @@ uv run --locked python -m trading.alpha_bench \
   --timeframe 4h --horizon 6 --venue binance-usdm > alpha-bench.json
 ```
 
+To use this specific artifact in a researcher-agent run, pass
+`--alpha-bench alpha-bench.json` to `python -m trading.researcher_agent`.
+
 Declare the universe, sample and factor family before looking at results.
 The command requires one explicit venue and rejects an incomplete declared
 universe. It runs the full vendored zoo for one universe and horizon. The

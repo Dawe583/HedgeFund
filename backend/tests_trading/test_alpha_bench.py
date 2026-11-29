@@ -1,8 +1,11 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from trading import alpha_bench
+from trading.researcher_agent import bench_results
 
 
 def test_rank_ic_uses_only_jointly_observed_assets_and_keeps_missing_bars():
@@ -93,3 +96,15 @@ def test_bench_rejects_a_gap_shared_by_all_continuous_tapes(monkeypatch):
 
     with pytest.raises(ValueError, match="missing or misaligned bars on continuous 4h tape"):
         alpha_bench.run_bench("db", list("abcd"), "4h", venue="binance-usdm")
+
+
+def test_researcher_reads_an_explicit_bench_artifact(tmp_path):
+    path = tmp_path / "alpha-bench.json"
+    path.write_text(json.dumps([{
+        "alpha": "example", "verdict": "alive", "mean_ic": 0.08,
+        "methodology": alpha_bench.METHODOLOGY, "p_value_adjusted": 0.012,
+    }]))
+
+    evidence = bench_results(path)
+    assert alpha_bench.METHODOLOGY in evidence
+    assert "example | alive | mean_ic 0.0800 | adjusted p 0.012" in evidence

@@ -3,30 +3,13 @@ import { EDGE, nextOpen, placePanel } from "./explain";
 
 // Shared UI building blocks + style constants, reused across feature tabs.
 
-// Direction "Terminal" (2026-11-26, successor to "Editoriale"): square
-// instrument surfaces, hairline rules, the olive accent as chrome. Cards are
-// panels now — square-cornered, because a terminal's surfaces butt against
-// each other and rounding is upholstery. Inputs and buttons keep the last
-// hair of rounding (rounded-sm): a control the finger presses can keep a
-// soft edge without breaking the scan. No soft shadows: depth comes from
-// hairlines. The exception is what floats above the page (the instrument
-// picker's list, a "?"'s panel), where a hairline alone cannot say which
-// surface is on top.
-//
-// `max-w-full`: a box is never wider than what holds it. A width class sets
-// what it wants; on a phone the container wins. At 390 Profile's select kept
-// the width of its longest option and widened the page to 418, and the
-// situation form's name box crossed its card by 35px (brief AU).
+// Controls share geometry across the wealth and trading workspaces.
+// max-w-full keeps long native select options inside narrow screens.
 export const inputClass =
-  // Terminal density for operator entry: the field is one line of console,
-  // not a web form's padded rectangle. Mono because what goes into these
-  // fields is data — amounts, ISINs, dates, institution names a desk
-  // types the way it types a ticker. py-1.5/text-xs matches the tables
-  // the entries end up in.
-  "max-w-full rounded-sm border border-rule bg-surface px-2 py-1.5 font-mono text-xs outline-none transition focus:border-olive focus:ring-1 focus:ring-olive";
+  "max-w-full rounded-lg border border-rule bg-surface px-3 py-2 font-mono text-xs outline-none transition focus:border-olive focus:ring-1 focus:ring-olive";
 export const btnClass =
-  "rounded-sm bg-olive px-3 py-1.5 font-mono text-xs font-medium tracking-wide text-on-accent transition hover:bg-olive-deep disabled:opacity-50";
-export const cardClass = "border border-rule bg-surface";
+  "rounded-lg bg-olive px-4 py-2 text-sm font-medium text-on-accent transition hover:bg-olive-deep disabled:opacity-50";
+export const cardClass = "rounded-xl border border-rule bg-surface";
 
 /* The id of the one `<datalist>` of currency codes, rendered once in the app
    shell and referenced by every currency box through `list=`. Shared here
@@ -275,6 +258,7 @@ export function Explainer({ question, text }: Explain) {
 }
 
 export function Section({
+  id,
   title,
   aside,
   hint,
@@ -282,6 +266,7 @@ export function Section({
   explain,
   children,
 }: {
+  id?: string;
   title: string;
   /** Put on the title ROW, right-aligned: the one figure this section is
       about, where a reader looking for it already looks. The cash register
@@ -302,19 +287,14 @@ export function Section({
   explain?: Explain;
   children: ReactNode;
 }) {
-  // A terminal panel title, not a page heading: the monospace voice,
-  // uppercase, letterspaced, SMALL — on a desk the eye finds panels by
-  // position and scan pattern, not by size. The hairline under the header
-  // row is the panel's top edge; what fills the row to the right of the
-  // title is the panel's own chrome (the aside).
   const heading = (
-    <h2 className="font-display text-sm font-medium uppercase leading-tight tracking-[0.16em] text-ink">
+    <h2 className="ui-section-title text-ink">
       {title}
     </h2>
   );
   return (
-    <div className="space-y-3">
-      <div className="space-y-1.5 border-b border-hair pb-2">
+    <section id={id} className="ui-section space-y-3">
+      <div className="ui-section-header space-y-2 border-b border-hair pb-4">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4">
           {explain ? (
             <div className="flex items-center gap-2">
@@ -326,11 +306,11 @@ export function Section({
           )}
           {aside}
         </div>
-        {hint && <p className="max-w-[68ch] text-xs leading-relaxed text-ink-soft">{hint}</p>}
+        {hint && <p className="max-w-[76ch] text-sm leading-relaxed text-ink-soft">{hint}</p>}
         {note && <p className="max-w-[76ch] text-xs text-ink-faint">{note}</p>}
       </div>
       {children}
-    </div>
+    </section>
   );
 }
 
@@ -473,9 +453,8 @@ export function Row({
   );
 }
 
-/** A figure's name, in the band's small capitals. The Dashboard's meter wears
-    it too, so one number is not called two things on two screens. */
-export const statLabelClass = "text-[0.65rem] font-medium uppercase tracking-[0.14em] text-ink-soft";
+/** One label style for figures and the Dashboard's meter. */
+export const statLabelClass = "text-xs font-medium tracking-wide text-ink-soft";
 
 
 
@@ -511,7 +490,8 @@ export function StatCard({
       {/* Proportional figures on purpose: tabular digits make a standalone
           value look loose at display sizes. Tabular belongs in columns. */}
       <div
-        className={"mt-1.5 font-display text-3xl leading-none " + (valueClass ?? "text-ink")}
+        tabIndex={0}
+        className={"mt-2 overflow-x-auto whitespace-nowrap font-display text-2xl leading-tight tracking-tight sm:text-3xl " + (valueClass ?? "text-ink")}
       >
         {value}
       </div>

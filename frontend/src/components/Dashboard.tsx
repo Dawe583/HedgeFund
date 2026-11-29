@@ -114,20 +114,20 @@ function ChartCard({
     <section className={cardClass + " p-5"}>
       <header className="mb-5 flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h3 className="font-display text-sm font-medium uppercase leading-tight tracking-[0.14em] text-ink">{title}</h3>
+          <h3 className="font-display text-base font-medium leading-tight tracking-tight text-ink">{title}</h3>
           {subtitle && <p className="mt-0.5 text-xs text-ink-soft">{subtitle}</p>}
         </div>
-        <div className="flex shrink-0 gap-3 text-[0.65rem] uppercase tracking-wider">
+        <div className="flex shrink-0 gap-1 rounded-lg bg-tint p-1 text-xs">
           {(["chart", "table"] as const).map((v) => (
             <button
               key={v}
               onClick={() => setView(v)}
               aria-pressed={view === v}
               className={
-                "border-b transition " +
+                "rounded-md px-2.5 py-1 capitalize transition " +
                 (view === v
-                  ? "border-olive font-semibold text-ink"
-                  : "border-transparent text-ink-soft hover:text-ink")
+                  ? "bg-surface font-medium text-ink"
+                  : "text-ink-soft hover:text-ink")
               }
             >
               {v}
@@ -196,18 +196,18 @@ function RankedBars({
       {items.map((it) => (
         <div
           key={it.name}
-          className="grid grid-cols-[7.5rem_1fr_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_1fr_auto]"
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_auto]"
         >
           <span className="min-w-0 break-words text-ink">
             {it.name}
           </span>
-          <div className="h-3 bg-tint">
+          <div className="col-span-2 row-start-2 h-3 bg-tint sm:col-span-1 sm:col-start-2 sm:row-start-1">
             <div
               className="h-3 rounded-r-[4px] bg-olive"
               style={{ width: `${Math.max((it.value / max) * 100, 1)}%` }}
             />
           </div>
-          <span className="whitespace-nowrap text-right tabular-nums text-ink-soft">
+          <span className="col-start-2 row-start-1 min-w-0 break-words text-right tabular-nums text-ink-soft sm:col-start-3">
             {unit.format(it.value)}
             <span className="ml-1.5 text-ink-faint">
               {total ? pctFmt.format(it.value / total) : "n/a"}
@@ -259,7 +259,7 @@ function Meter({ ratio }: { ratio: number | null }) {
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className={cardClass + " p-5"}>
-      <h3 className="mb-4 font-display text-sm font-medium uppercase leading-tight tracking-[0.14em] text-ink">{title}</h3>
+      <h3 className="mb-4 font-display text-base font-medium leading-tight tracking-tight text-ink">{title}</h3>
       {children}
     </section>
   );
@@ -336,19 +336,13 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="space-y-10">
-      {/* The hero, as a terminal header block: the one figure a desk reads
-          first, in the data voice at display size, and underneath it a dense
-          statistical strip — change over the recorded window, the tape's high
-          and low, what the figure is made of — every cell a fact the payloads
-          carry, in mono columns separated by hairlines. Nothing editorial:
-          this is the page's instrument panel, not its headline. */}
-      <section>
-        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
-          <p className="w-full font-mono text-[0.65rem] font-medium uppercase tracking-[0.14em] text-ink-soft sm:w-auto">
+    <div className="space-y-8">
+      <section className="wealth-summary" aria-label="Wealth summary">
+        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-3">
+          <h2 className="w-full text-sm font-medium text-ink-soft">
             Net worth
-          </p>
-          <span className="font-display text-5xl leading-none tracking-tight text-ink sm:text-6xl">
+          </h2>
+          <span tabIndex={0} className="wealth-value font-display text-ink">
             {inSummary.format(summary.net_worth)}
           </span>
           {delta != null && delta !== 0 && (
@@ -356,17 +350,13 @@ export default function Dashboard() {
               className={"font-mono text-sm tabular-nums " + (delta > 0 ? "text-up" : "text-down")}
               title={`Change over the recorded window, ${fmtFull(first.date)} to ${fmtFull(last.date)}`}
             >
-              {delta > 0 ? "▲ +" : "▼ −"}
+              {delta > 0 ? "+" : "−"}
               {money(last.base_currency).format(Math.abs(delta))}
             </span>
           )}
         </div>
 
-        {/* The statistical strip: one hairline-ruled row, cells divided by
-            hairlines, each figure mono over its label. On a narrow window the
-            row folds into two columns, which is what a strip does — it never
-            scrolls, because every figure in it is the reader's own money. */}
-        <dl className="mt-5 grid grid-cols-2 border-y border-hair sm:grid-cols-4">
+        <dl className="mt-7 grid grid-cols-1 border-y border-hair sm:grid-cols-2 xl:grid-cols-4">
           {[
             {
               label: "Window",
@@ -399,23 +389,19 @@ export default function Dashboard() {
               key={cell.label}
               title={cell.title}
               className={
-                "px-3 py-2 " +
-                (i > 0 ? "border-l border-hair " : "") +
-                // In the two-column fold the third cell starts a new row and
-                // its separator would be a stray rule mid-panel; at sm it is
-                // back in line.
-                (i === 2 ? "border-l-0 sm:border-l " : "")
+                "flex items-baseline justify-between gap-3 px-3 py-2 sm:block " +
+                (i > 0 ? "border-t border-hair sm:border-l sm:border-t-0" : "")
               }
             >
-              <dt className="font-mono text-[0.6rem] uppercase tracking-[0.14em] text-ink-faint">
+              <dt className="text-xs font-medium text-ink-soft">
                 {cell.label}
               </dt>
-              <dd className={"mt-0.5 font-mono text-sm tabular-nums " + cell.tone}>{cell.value}</dd>
+              <dd tabIndex={0} className={"mt-0.5 min-w-0 overflow-x-auto whitespace-nowrap font-mono text-sm tabular-nums " + cell.tone}>{cell.value}</dd>
             </div>
           ))}
         </dl>
 
-        <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
+        <div className="mt-6 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             label="Investments"
             value={inSummary.format(summary.investments_total)}
@@ -566,7 +552,7 @@ export default function Dashboard() {
         </ChartCard>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {allocationItems.length > 0 && (
           <ChartCard
             title="Allocation"
@@ -601,7 +587,7 @@ export default function Dashboard() {
         {cash && (
           <Panel title="Monthly cash flow">
             <div className="space-y-5">
-              <div className="grid grid-cols-3 gap-x-5">
+              <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-3">
 {/* Zero is "nothing yet", not a gain or a loss: the sign colours
                     belong to non-zero magnitudes alone, so a row of zeros
                     reads neutral instead of red-green. */}

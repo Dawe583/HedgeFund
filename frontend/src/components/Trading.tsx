@@ -97,7 +97,7 @@ function Badge({ tone, children, title }: { tone: BadgeTone; children: string; t
     <span
       title={title}
       className={
-        "inline-block rounded-sm px-1.5 py-0.5 text-[0.65rem] font-medium uppercase tracking-[0.1em] " +
+        "inline-block rounded-md px-2 py-1 text-[0.7rem] font-medium tracking-wide " +
         TONE_CLASS[tone]
       }
     >
@@ -106,13 +106,7 @@ function Badge({ tone, children, title }: { tone: BadgeTone; children: string; t
   );
 }
 
-/* ---- Engine status strip ------------------------------------------------
-
-   The terminal's instrument strip, not a banner: one hairline-framed row
-   that reads like a panel header — the status LAMP first (a terminal's
-   lights are small and square, not round jewels), then the state readout in
-   the mono voice, then the counters it can vouch for. The strip is flush
-   with the page: full-bleed instrument furniture, no card rounding. */
+/* Engine state and counters retain their backend provenance. */
 
 function EngineHeader({ status, error }: { status: TradingStatus | null; error: string | null }) {
   // The backend failing to answer is read as unreachable, not offline — the
@@ -127,20 +121,20 @@ function EngineHeader({ status, error }: { status: TradingStatus | null; error: 
         : "border-rule bg-surface";
   const lamp = tone === "up" ? "bg-up" : tone === "warn" ? "bg-warn" : "bg-ink-faint";
   return (
-    <div className={"border-l-2 border-y border-r px-3 py-2 " + surface}>
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono">
+    <div className={"engine-header " + surface}>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
         <span className="flex items-center gap-2">
-          <span className={"inline-block h-2.5 w-2.5 " + lamp} aria-hidden="true" />
-          <span className="text-[0.7rem] uppercase tracking-[0.14em] text-ink-faint">Engine</span>
+          <span className={"inline-block h-2 w-2 rounded-full " + lamp} aria-hidden="true" />
+          <span className="text-sm font-medium text-ink">Engine</span>
         </span>
-        <span className="text-xs text-ink">{reading.line}</span>
+        <span className="text-sm text-ink-soft">{reading.line}</span>
         {status && error === null && (
-          <span className="ml-auto flex flex-wrap gap-x-4 text-[0.7rem] uppercase tracking-[0.12em] text-ink-soft">
-            <span>
-              Strategies <span className="tabular-nums text-ink">{status.strategies_registered}</span>
+          <span className="ml-auto flex flex-wrap gap-x-6 text-xs text-ink-soft">
+            <span className="flex items-baseline gap-2">
+              Strategies <span className="font-mono text-base text-ink">{status.strategies_registered}</span>
             </span>
-            <span>
-              Validations <span className="tabular-nums text-ink">{status.validations_total}</span>
+            <span className="flex items-baseline gap-2">
+              Validations <span className="font-mono text-base text-ink">{status.validations_total}</span>
             </span>
           </span>
         )}
@@ -2292,7 +2286,17 @@ export default function Trading() {
         />
       )}
 
+      <nav aria-label="Trading sections" className="desk-nav">
+        <a href="#desk-positions">Positions & risk</a>
+        <a href="#desk-predictions">Predictions</a>
+        <a href="#desk-lifecycle">Lifecycle</a>
+        <a href="#desk-mandates">Mandates</a>
+        <a href="#desk-research">Research</a>
+        <a href="#desk-strategies">Strategies</a>
+      </nav>
+
       <Section
+        id="desk-positions"
         title="Positions & risk"
         hint="Open positions as the desk wrote them at the fill, ages ticking. Each row's stop and target ARE the open orders — the resting protective brackets the kernel holds for the position, submitted at the entry fill. Settled round-trips below as the desk's recent evidence."
       >
@@ -2328,6 +2332,7 @@ export default function Trading() {
       </Section>
 
       <Section
+        id="desk-predictions"
         title="Predictions"
         hint="The ML program's only forward-looking measurement, given a memory: every prediction carries its noise scale and training boundary, and the scanner's track record is scored at horizon close against the candle store. A hit rate wears its sample size — small samples are decoration and are labelled exactly that."
       >
@@ -2339,6 +2344,7 @@ export default function Trading() {
       </Section>
 
       <Section
+        id="desk-lifecycle"
         title="Lifecycle"
         hint="Every registered strategy version with its state, evidence chain and paper track record. Versions in paper carry the approval card — human, one click, re-basing impossible. A confirmation whose inputs moved is refused, and the new record must be reviewed."
       >
@@ -2350,6 +2356,7 @@ export default function Trading() {
       </Section>
 
       <Section
+        id="desk-mandates"
         title="Mandates & order cards"
         hint="The M5 mandate machinery — built, never armed. A mandate is the human's immutable consent to hard caps; an order card is a per-order human approval carrying the full decision chain. Both surfaces are honest-empty today: no mandate exists and the live path is unbuilt by design."
       >
@@ -2357,6 +2364,7 @@ export default function Trading() {
       </Section>
 
       <Section
+        id="desk-research"
         title="Research"
         hint="Every backtest the research pipeline finished, with the validation gate's verdict: the permutation test, the bootstrap Sharpe interval and walk-forward consistency."
         note="Figures come from the run row itself — hover any number for its run and date. A run without validation shows dashes, not zeros."
@@ -2383,6 +2391,7 @@ export default function Trading() {
       </Section>
 
       <Section
+        id="desk-strategies"
         title="Strategies"
         hint="The registry of ported strategies. Research-only means exactly that: the code exists, the evidence is gathered, no capital has ever followed it."
       >

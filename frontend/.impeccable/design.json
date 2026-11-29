@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-29T15:44:00Z",
+  "title": "Design System: Aurelio",
+  "extensions": {
+    "typographyMeta": {
+      "display": { "displayName": "Workspace heading", "purpose": "Archivo page titles; financial columns use Plex Mono instead." }
+    },
+    "motion": [
+      { "name": "workspace-reveal", "value": "300ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Already-visible entry reveal; disabled for reduced motion." }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "lg", "value": "1024px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Shared action button; never replaces approval confirmations.",
+      "html": "<button class=\"ds-button\">Save changes</button>",
+      "css": ".ds-button{border:0;border-radius:8px;background:var(--color-olive);color:var(--color-on-accent);padding:8px 16px;font:500 14px Archivo,sans-serif;cursor:pointer;transition:background 160ms ease-out}.ds-button:hover{background:var(--color-olive-deep)}.ds-button:focus-visible{outline:2px solid var(--color-olive);outline-offset:3px}.ds-button:disabled{opacity:.5;cursor:default}"
+    },
+    {
+      "name": "Data input",
+      "kind": "input",
+      "description": "Bounded monospaced financial data entry.",
+      "html": "<input class=\"ds-input\" aria-label=\"Amount\" placeholder=\"Amount\" />",
+      "css": ".ds-input{max-width:100%;border:1px solid var(--color-rule);border-radius:8px;padding:8px 12px;background:var(--color-surface);color:var(--color-ink);font:12px 'IBM Plex Mono',monospace;caret-color:var(--color-olive)}.ds-input::placeholder{color:var(--color-placeholder)}.ds-input:hover{border-color:var(--color-ink-soft)}.ds-input:focus-visible{outline:2px solid var(--color-olive);outline-offset:3px}"
+    },
+    {
+      "name": "Workspace navigation",
+      "kind": "nav",
+      "description": "Scrollable page selection with a quiet tinted active state.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Workspace\"><button aria-current=\"page\">Dashboard</button><button>Trading</button></nav>",
+      "css": ".ds-nav{display:flex;gap:4px;padding:4px;overflow-x:auto}.ds-nav button{border:0;border-radius:8px;padding:10.4px 14.4px;font:500 13px Archivo,sans-serif;background:transparent;color:var(--color-ink-soft);cursor:pointer}.ds-nav button[aria-current=page]{color:var(--color-olive);background:var(--color-olive-tint)}.ds-nav button:hover{background:var(--color-tint);color:var(--color-ink)}.ds-nav button:focus-visible{outline:2px solid var(--color-olive);outline-offset:3px}"
+    },
+    {
+      "name": "Verdict badge",
+      "kind": "chip",
+      "description": "Text and semantic color together, never color alone.",
+      "html": "<span class=\"ds-verdict\">Not validated</span>",
+      "css": ".ds-verdict{display:inline-block;border-radius:6px;padding:4px 8px;background:var(--color-olive-tint);color:var(--color-ink-soft);font:500 11.2px Archivo,sans-serif;letter-spacing:.025em}"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "A quiet surface for a chart or grouped controls.",
+      "html": "<section class=\"ds-panel\"><h3>Allocation</h3><p>Values retain their source and currency.</p></section>",
+      "css": ".ds-panel{padding:20px;border:1px solid var(--color-rule);border-radius:12px;background:var(--color-surface);color:var(--color-ink);font:14px Archivo,sans-serif}.ds-panel h3{margin:0 0 8px;font-size:16px;font-weight:500;letter-spacing:-.02em}.ds-panel p{margin:0;color:var(--color-ink-soft)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Private office",
+    "overview": "Aurelio is a working wealth and trading dashboard, not a trading-performance advertisement. Graphite surfaces and a restrained champagne accent frame the data. Archivo makes navigation and explanations readable; Plex Mono aligns measurements without turning the whole interface into a console.",
+    "keyCharacteristics": ["Clear page titles, compact navigation and generous section separation.", "Quiet outlined panels; financial tables retain their scanning density.", "Honest empty, unavailable, stale and unvalidated states."],
+    "rules": [
+      { "name": "The Meaning Rule", "body": "Champagne identifies controls, selection and single-series charts. Green, coral and amber mean gain, loss and warning; never use them as decoration. Legacy olive token names now carry the champagne/bronze accent so existing consumers stay compatible.", "section": "colors" },
+      { "name": "The Evidence Rule", "body": "Styling never upgrades an engine state or validation verdict. Preserve kill-switch confirmations, approval cards, provenance, loading and error handling. Engine-reported equity stays separate from ledger net worth.", "section": "components" }
+    ],
+    "dos": ["Use the shared tokens in SVG, canvas and third-party grids.", "Keep keyboard focus visible and respect reduced motion.", "Check both themes and narrow viewports with real-length content."],
+    "donts": ["Invent returns, equity history or operational status to fill space.", "Remove caveats or approval steps for visual simplicity.", "Use monospaced all-caps typography for every interface label."]
+  }
+}

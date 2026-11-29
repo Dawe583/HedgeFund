@@ -26,10 +26,10 @@ function Cell({ label, value, title, first, wide }: {
   return (
     <div
       title={title}
-      className={"px-3 py-2 " + (first ? "" : "border-l border-hair ") + (wide ? "col-span-2 sm:col-span-2" : "")}
+      className={"px-4 py-3 " + (first ? "" : "border-l border-hair ") + (wide ? "col-span-2 sm:col-span-2" : "")}
     >
-      <dt className="font-mono text-[0.6rem] uppercase tracking-[0.14em] text-ink-faint">{label}</dt>
-      <dd className="mt-0.5 font-mono text-sm tabular-nums">{value}</dd>
+      <dt className="text-xs font-medium text-ink-soft">{label}</dt>
+      <dd className="mt-2 text-sm leading-relaxed tabular-nums">{value}</dd>
     </div>
   );
 }
@@ -56,13 +56,13 @@ export function FundOverviewRows({ overview, institutions, onDeclare }: {
   const inEngineUnit = equity.currency ? money(equity.currency) : null;
 
   return (
-    <section aria-label="Trading desk">
-      <p className="font-mono text-[0.65rem] font-medium uppercase tracking-[0.14em] text-ink-soft">
+    <section aria-label="Trading desk" className="desk-overview">
+      <h2 className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-base font-medium tracking-tight text-ink">
         Trading desk
-        <span className="ml-3 normal-case tracking-normal text-ink-faint">
+        <span className="text-xs font-normal tracking-normal text-ink-soft">
           engine-reported — beside the ledger, never part of net worth
         </span>
-      </p>
+      </h2>
 
       <dl className="mt-2 grid grid-cols-2 border-y border-hair sm:grid-cols-4">
         {equity.available && equity.value != null ? (

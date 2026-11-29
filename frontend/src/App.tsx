@@ -45,12 +45,12 @@ const Trading = lazy(() => import("./components/Trading"));
 // one still happens here in the main column, opened from the card that
 // produced it. See `reading` below.
 const TABS = [
-  { key: "dashboard", label: "Dashboard", wide: true },
-  { key: "portfolio", label: "Portfolio", wide: true },
-  { key: "trading", label: "Trading", wide: true },
-  { key: "intel", label: "Intel", wide: true },
-  { key: "records", label: "Records", wide: true },
-  { key: "profile", label: "Profile", wide: false },
+  { key: "dashboard", label: "Dashboard", wide: true, description: "Your recorded wealth and trading desk, in perspective." },
+  { key: "portfolio", label: "Portfolio", wide: true, description: "Holdings, exposure and the evidence behind your portfolio." },
+  { key: "trading", label: "Trading", wide: true, description: "Positions, risk controls and the complete research record." },
+  { key: "intel", label: "Intel", wide: true, description: "Research and context for your next investment decision." },
+  { key: "records", label: "Records", wide: true, description: "The accounts, transactions and statements behind your wealth." },
+  { key: "profile", label: "Profile", wide: false, description: "Your financial context, preferences and goals." },
 ] as const;
 
 // Two measures, not one. 1024px is a READING measure — it exists to hold a line
@@ -76,20 +76,11 @@ function TabButton({
   onClick: () => void;
   children: ReactNode;
 }) {
-  // Terminal nav: a tab strip, not a menu. Labels are the monospace data
-  // voice, small, uppercase, letterspaced — the section names are commands,
-  // not titles. The active tab is inked and underscored by the accent rule;
-  // the rest recede into the chrome.
   return (
     <button
       onClick={onClick}
       aria-current={active ? "page" : undefined}
-      className={
-        "border-b-2 px-1.5 py-1 font-mono text-xs uppercase tracking-[0.12em] transition " +
-        (active
-          ? "border-olive font-medium text-ink"
-          : "border-transparent text-ink-soft hover:text-ink")
-      }
+      className="workspace-tab"
     >
       {children}
     </button>
@@ -118,7 +109,7 @@ function ChatRail({ open, onToggle }: { open: boolean; onToggle: () => void }) {
         "relative sticky top-0 z-10 flex h-screen w-14 shrink-0 items-center justify-center border-r transition " +
         (open
           ? "border-rail-deep bg-rail text-rail-ink hover:bg-rail-deep"
-          : "border-rule bg-olive-tint text-olive-deep hover:bg-rail hover:text-rail-ink")
+          : "border-hair bg-surface text-ink-soft hover:bg-rail hover:text-rail-ink")
       }
     >
       <span className="absolute top-5" aria-hidden="true">
@@ -150,12 +141,9 @@ function ChatRail({ open, onToggle }: { open: boolean; onToggle: () => void }) {
           </svg>
         )}
       </span>
-      {/* Spelled out at the centre of the strip, reading upward the way a
-          book's spine does — uppercase mono now, a label on the instrument
-          panel's edge rather than a name in the serif. */}
       <span
         aria-hidden="true"
-        className="font-mono text-sm uppercase leading-none tracking-[0.18em] [writing-mode:vertical-rl] rotate-180"
+        className="text-xs font-medium leading-none tracking-wider [writing-mode:vertical-rl] rotate-180"
       >
         {open ? "Close the chat" : "Ask Aurelio"}
       </span>
@@ -482,21 +470,21 @@ export default function App() {
             measure={measure}
           />
         )}
-        <header className="border-b border-rule bg-surface">
+        <a href="#main-content" onClick={() => setChatOpen(false)} className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:rounded-lg focus:bg-olive focus:px-4 focus:py-2 focus:text-on-accent">Skip to content</a>
+        <header className="workspace-header">
           <div
-            className={"flex flex-wrap items-baseline gap-x-8 gap-y-2 px-6 py-3 " + measure}
+            className={"flex flex-col gap-4 px-5 py-5 sm:px-8 lg:flex-row lg:items-center lg:justify-between " + measure}
           >
-            {/* One ink, mark and name alike: beside the tinted rail a second
-                accent on the mark was one colour too many. The wordmark is
-                the mono voice uppercase now — a terminal names itself on its
-                frame, it does not sign itself. */}
-            <span className="flex items-center gap-2.5 text-ink">
-              <Mark size={22} accent="currentColor" />
-              <span className="font-display text-lg font-medium uppercase leading-none tracking-[0.22em] text-ink">
-                Aurelio
+            <span className="flex shrink-0 items-center gap-3 text-ink">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-hair bg-tint text-olive">
+                <Mark size={24} />
+              </span>
+              <span>
+                <span className="block font-display text-xl font-semibold leading-none tracking-tight">Aurelio</span>
+                <span className="mt-1.5 block text-xs text-ink-faint">Wealth & trading</span>
               </span>
             </span>
-            <nav className="flex flex-wrap gap-x-4 gap-y-1">
+            <nav aria-label="Main navigation" className="workspace-nav -mx-1 min-w-0">
               {TABS.map((t) => (
                 <TabButton
                   key={t.key}
@@ -520,7 +508,13 @@ export default function App() {
             the window — measured at 390px, where the page overflowed by
             almost a full screen. A definite width keeps stretch out of it:
             the box is the window's width capped by the measure, centred. */}
-        <main key={ledgerVersion} className={"w-full min-w-0 flex-1 px-6 py-8 " + measure}>
+        <main id="main-content" tabIndex={-1} key={ledgerVersion} className={"workspace-main w-full min-w-0 flex-1 px-5 py-8 sm:px-8 sm:py-10 " + measure}>
+          {reading === null && (
+            <div className="page-heading">
+              <h1>{TABS.find((t) => t.key === tab)?.label}</h1>
+              <p>{TABS.find((t) => t.key === tab)?.description}</p>
+            </div>
+          )}
           {reading !== null ? (
             <Analysis
               runId={reading === "list" ? null : reading}

@@ -1103,6 +1103,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ledger/budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ledger Budgets
+         * @description Declared research budgets against all non-error phase-A attempts.
+         */
+        get: operations["ledger_budgets_api_ledger_budgets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ledger/summary": {
         parameters: {
             query?: never;
@@ -1928,11 +1948,9 @@ export interface paths {
         put?: never;
         /**
          * Confirm Order Card
-         * @description Confirming the card releases the order — in live. In M5 the release
-         *     terminates at the guard chain evaluation: the chain runs against the
-         *     card's mandate with the sentinel in force, its verdict lands in the
-         *     audit ledger (actor 'guard'), and the card's state records what the
-         *     chain said. No venue ever sees anything — no live adapter exists.
+         * @description Confirm a live card against its mandate and the halt sentinel.
+         *     The guard verdict is audited. Until a live adapter supplies observed
+         *     risk state, the guard cannot release an order.
          *
          *     The 409 discipline is the registry's exactly: the fingerprint is
          *     recomputed from current rows, a mismatch means inputs moved, review the
@@ -1999,7 +2017,7 @@ export interface paths {
         /**
          * Predictions Latest
          * @description The ML track record's current state: one prediction per (symbol,
-         *     artifact_kind), each carrying its noise scale, noise basis, training
+         *     timeframe, artifact_kind), each carrying its noise scale, noise basis, training
          *     boundary and caveat — never a bare number. Empty when no scanner has
          *     ever run: absence is the answer, not an error.
          */
@@ -5154,6 +5172,8 @@ export interface components {
          *     exactly zero, because a tie is not a coin flip.
          */
         MLPrediction: {
+            /** Artifact File */
+            artifact_file: string;
             /** Artifact Kind */
             artifact_kind: string;
             /** Bar Close Time */
@@ -5229,7 +5249,7 @@ export interface components {
         /**
          * MLPredictionsLatest
          * @description GET /api/trading/predictions/latest — the newest committed prediction
-         *     per (symbol, artifact_kind). Empty is first-class: no scanner run means
+         *     per (symbol, timeframe, artifact_kind). Empty is first-class: no scanner run means
          *     no instrument reading, never a fabricated zero.
          */
         MLPredictionsLatest: {
@@ -9939,6 +9959,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ledger_budgets_api_ledger_budgets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

@@ -238,6 +238,15 @@ def load_frame(research_db: str, symbol: str, timeframe: str, venue: str | None 
 
 
 
+def ledger_phase_a_spend(conn: sqlite3.Connection, family: str | None = None) -> dict[str, int]:
+    query = "SELECT family, COUNT(*) FROM search_ledger WHERE phase = 'A' AND verdict != 'error'"
+    args = ()
+    if family is not None:
+        query += " AND family = ?"
+        args = (family,)
+    return dict(conn.execute(query + " GROUP BY family", args))
+
+
 def evaluate_candidate(
     conn: sqlite3.Connection,
     candidate: Candidate,
@@ -299,10 +308,7 @@ def evaluate_candidate(
     if phase == "A":
         budget = FAMILY_BUDGETS.get(candidate.family)
         if budget is not None:
-            spent = conn.execute(
-                "select count(*) from search_ledger where family = ? and phase = 'A' and verdict != 'error'",
-                (candidate.family,),
-            ).fetchone()[0]
+            spent = ledger_phase_a_spend(conn, candidate.family).get(candidate.family, 0)
             if spent >= budget:
                 budget_flag = (
                     f"budget_exceeded: family {candidate.family} budget {budget} phase-A cells, "

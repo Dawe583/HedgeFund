@@ -94,3 +94,27 @@ def ledger_summary() -> dict:
         return {"rows": [], "note": f"ledger schema mismatch: {exc}"}
     finally:
         conn.close()
+
+
+@router.get("/budgets")
+def ledger_budgets() -> dict:
+    """Declared research budgets against all non-error phase-A attempts."""
+    from trading.candidates import FAMILY_BUDGETS
+    from trading.search import ledger_phase_a_spend
+
+    conn = _connect_readonly()
+    try:
+        has_ledger = conn is not None and conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name = 'search_ledger' AND type = 'table'"
+        ).fetchone() is not None
+        spent = ledger_phase_a_spend(conn) if has_ledger else {}
+    except sqlite3.OperationalError as exc:
+        return {"rows": [], "note": f"ledger schema mismatch: {exc}"}
+    finally:
+        if conn is not None:
+            conn.close()
+    rows = [
+        {"family": family, "declared": FAMILY_BUDGETS.get(family), "spent": spent.get(family, 0)}
+        for family in sorted(FAMILY_BUDGETS.keys() | spent.keys())
+    ]
+    return {"rows": rows} if has_ledger else {"rows": rows, "note": "no ledger yet"}

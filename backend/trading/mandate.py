@@ -16,7 +16,7 @@ Layer 3 — the order guard chain: `evaluate_order()`, a pure function over
 (mandate, order intent, state) returning allow / deny / pause-for-reauth,
 checks in exactly the design's order:
     halt sentinel → mandate expiry → instrument allowed → notional cap →
-    exposure cap → daily count cap
+    exposure cap → daily count cap → account funding bounds
 Fail-closed by construction: any internal error — a malformed mandate, a
 missing field, an exception mid-check — answers deny, never propagates.
 
@@ -38,6 +38,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 from dataclasses import dataclass, field
 
@@ -267,9 +268,9 @@ class GuardState:
     caller's measurements, not the chain's business: the chain compares,
     it never counts."""
 
-    current_exposure: float = 0.0  # open notional, this strategy version
-    trades_today: int = 0
-    funding: float = 0.0  # account funding, for the funding bounds
+    current_exposure: float | None = None  # open notional, this strategy version
+    trades_today: int | None = None
+    funding: float | None = None  # account funding, not the perp funding rate
     extra: dict = field(default_factory=dict)
 
 
@@ -324,7 +325,7 @@ def evaluate_order(
     """The guard chain, in the design's exact order:
 
         halt sentinel → mandate expiry → instrument allowed → notional cap
-        → exposure cap → daily count cap
+        → exposure cap → daily count cap → account funding bounds
 
     Pure in its decision — no database reads, no I/O except the sentinel's
     existence check, which IS the point of layer 4. Fail-closed: any
@@ -410,16 +411,27 @@ def _evaluate(mandate, intent, state, *, sentinel_path, now) -> Verdict:
         return Verdict("deny", "instrument", f"{intent.symbol} is not in the mandate's allowed instruments {instruments}")
 
     # 4 — notional cap
+    if not math.isfinite(intent.notional) or intent.notional <= 0:
+        return Verdict("deny", "notional", "order notional must be finite and positive")
     if intent.notional > mandate.max_order_notional:
         return Verdict("deny", "notional_cap", f"order notional {intent.notional} exceeds the mandate's per-order cap {mandate.max_order_notional}")
 
     # 5 — exposure cap: open exposure PLUS this order, the honest measure.
+    if state.current_exposure is None or not math.isfinite(state.current_exposure) or state.current_exposure < 0:
+        return Verdict("deny", "risk_state", "observed risk state is missing or invalid: open exposure")
     if state.current_exposure + intent.notional > mandate.max_exposure:
         return Verdict("deny", "exposure_cap", f"exposure {state.current_exposure} + order {intent.notional} exceeds the mandate's exposure cap {mandate.max_exposure}")
 
     # 6 — daily count cap
+    if type(state.trades_today) is not int or state.trades_today < 0:
+        return Verdict("deny", "risk_state", "observed risk state is missing or invalid: daily trade count")
     if state.trades_today >= mandate.max_trades_per_day:
         return Verdict("deny", "daily_count_cap", f"{state.trades_today} trades today already meets the mandate's daily cap {mandate.max_trades_per_day}")
+
+    if state.funding is None or not math.isfinite(state.funding):
+        return Verdict("deny", "risk_state", "observed risk state is missing or invalid: account funding")
+    if not mandate.funding_min <= state.funding <= mandate.funding_max:
+        return Verdict("deny", "funding_bounds", f"account funding {state.funding} is outside the mandate's bounds")
 
     return Verdict("allow", "passed", f"within mandate {mandate.id}: notional {intent.notional}/{mandate.max_order_notional}, exposure {state.current_exposure + intent.notional}/{mandate.max_exposure}, trades {state.trades_today}/{mandate.max_trades_per_day}")
 

@@ -125,11 +125,27 @@ def test_chain_allows_within_all_caps(sf, tmp_path):
         m = _mandate(session, vid)
         session.commit()
         verdict = evaluate_order(
-            m, OrderIntent("BTCUSDT", "long", 100.0), GuardState(),
+            m, OrderIntent("BTCUSDT", "long", 100.0),
+            GuardState(current_exposure=0, trades_today=0, funding=100),
             sentinel_path=str(tmp_path / "HALT"), session=session,
         )
     assert verdict.verdict == "allow"
     assert verdict.check == "passed"
+
+
+@pytest.mark.parametrize(("funding", "expected"), [
+    (None, "risk_state"), (float("nan"), "risk_state"),
+    (99.0, "funding_bounds"), (2001.0, "funding_bounds"),
+])
+def test_chain_denies_unknown_or_out_of_bounds_account_funding(sf, funding, expected):
+    vid = _version(sf)
+    with sf() as session:
+        verdict = evaluate_order(
+            _mandate(session, vid), OrderIntent("BTCUSDT", "long", 100),
+            GuardState(current_exposure=0, trades_today=0, funding=funding),
+        )
+    assert verdict.verdict == "deny"
+    assert verdict.check == expected
 
 
 def test_chain_denies_instrument_not_allowed(sf, tmp_path):
@@ -181,7 +197,7 @@ def test_chain_denies_daily_count_at_cap(sf, tmp_path):
         m = _mandate(session, vid)
         session.commit()
         verdict = evaluate_order(
-            m, OrderIntent("BTCUSDT", "long", 100.0), GuardState(trades_today=5),
+            m, OrderIntent("BTCUSDT", "long", 100.0), GuardState(current_exposure=0, trades_today=5),
             sentinel_path=str(tmp_path / "HALT"),
         )
     assert verdict.verdict == "deny"
@@ -278,7 +294,8 @@ def test_every_evaluation_lands_in_audit_ledger(sf, tmp_path):
         m = _mandate(session, vid)
         session.commit()
         evaluate_order(
-            m, OrderIntent("BTCUSDT", "long", 100.0), GuardState(),
+            m, OrderIntent("BTCUSDT", "long", 100.0),
+            GuardState(current_exposure=0, trades_today=0, funding=100),
             sentinel_path=str(tmp_path / "HALT"), session=session,
         )
         evaluate_order(
@@ -315,7 +332,8 @@ def test_sentinel_halts_order_with_every_layer_above_bypassed(tmp_path):
         # control: sentinel absent, the same order passes the sentinel check
         # and proceeds to the remaining caps — which it satisfies.
         verdict_clear = evaluate_order(
-            m, OrderIntent("BTCUSDT", "long", 100.0), GuardState(),
+            m, OrderIntent("BTCUSDT", "long", 100.0),
+            GuardState(current_exposure=0, trades_today=0, funding=100),
             sentinel_path=str(sentinel),
         )
         assert verdict_clear.verdict == "allow"
@@ -569,7 +587,7 @@ def test_card_create_and_confirm_denied_without_mandate(client):
     chain denies and the card is decided 'denied' — the machinery working,
     not an error."""
     c, sf = client
-    vid = _version(sf)
+    vid = _version(sf, state="live")
     res = c.post(
         "/api/trading/order-cards",
         json={"version_id": vid, "symbol": "BTCUSDT", "side": "long", "notional": 100.0, "chain": {"signal": "x"}},
@@ -583,9 +601,24 @@ def test_card_create_and_confirm_denied_without_mandate(client):
     assert res.json()["cards"][0]["state"] == "denied"
 
 
-def test_card_confirm_with_mandate_releases(client):
+def test_card_cannot_release_before_live_state(client):
     c, sf = client
-    vid = _version(sf)
+    vid = _version(sf, state="candidate_live")
+    with sf() as session:
+        _mandate(session, vid)
+        session.commit()
+    card = c.post(
+        "/api/trading/order-cards",
+        json={"version_id": vid, "symbol": "BTCUSDT", "side": "long", "notional": 100.0},
+    ).json()["cards"][0]
+    response = c.post(f"/api/trading/order-cards/{card['id']}/confirm", json={"fingerprint": card["fingerprint"]})
+    assert response.status_code == 409
+    assert c.get("/api/trading/order-cards").json()["cards"][0]["state"] == "open"
+
+
+def test_live_card_with_mandate_cannot_release_without_observed_risk_state(client):
+    c, sf = client
+    vid = _version(sf, state="live")
     with sf() as session:
         _mandate(session, vid)
         session.commit()
@@ -594,12 +627,11 @@ def test_card_confirm_with_mandate_releases(client):
         json={"version_id": vid, "symbol": "BTCUSDT", "side": "long", "notional": 100.0},
     )
     card = res.json()["cards"][0]
-    res = c.post(f"/api/trading/order-cards/{card['id']}/confirm", json={"fingerprint": card["fingerprint"], "note": "sizes checked"})
+    res = c.post(f"/api/trading/order-cards/{card['id']}/confirm", json={"fingerprint": card["fingerprint"]})
     assert res.status_code == 200
     decided = res.json()["cards"][0]
-    # 'released' means the guard chain allowed it — full stop, no venue
-    assert decided["state"] == "released"
-    assert "sizes checked" in decided["decision_note"]
+    assert decided["state"] == "denied"
+    assert "risk state" in decided["decision_note"]
     with sf() as session:
         actions = [r.action for r in session.execute(AuditLedger.__table__.select()).all()]
         assert verify_chain(session) == []
@@ -623,7 +655,7 @@ def test_card_confirm_stale_fingerprint_is_409(client):
 
 def test_card_confirm_twice_is_409(client):
     c, sf = client
-    vid = _version(sf)
+    vid = _version(sf, state="live")
     res = c.post("/api/trading/order-cards", json={"version_id": vid, "symbol": "BTCUSDT", "side": "long", "notional": 100.0})
     card = res.json()["cards"][0]
     res = c.post(f"/api/trading/order-cards/{card['id']}/confirm", json={"fingerprint": card["fingerprint"]})

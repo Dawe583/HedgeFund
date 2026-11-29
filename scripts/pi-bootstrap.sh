@@ -98,22 +98,8 @@ else
 fi
 
 say "5/7 systemd units + journald cap"
+bash "$REPO/scripts/pi-install-units.sh" "$REPO"
 units_dir="$REPO/deploy/systemd"
-[ -d "$units_dir" ] || die "$units_dir missing — incomplete checkout?"
-tmpd=$(mktemp -d)
-for f in hedgefund-web.service hedgefund-engine.service hedgefund-backup.service hedgefund-backup.timer hedgefund-ops-check.service hedgefund-ops-check.timer; do
-  if [ "$USER_NAME" = dawe ] && [ "$HOME_DIR" = /home/dawe ]; then
-    cp "$units_dir/$f" "$tmpd/$f"
-  else
-    # One user, one home: rewrite both. The committed units carry the
-    # owner's (dawe); this is a substitution, not templating.
-    sed -e "s/User=dawe/User=$USER_NAME/" \
-        -e "s|/home/dawe|$HOME_DIR|g" \
-        "$units_dir/$f" > "$tmpd/$f"
-  fi
-done
-sudo install -m 644 "$tmpd"/*.service "$tmpd"/*.timer /etc/systemd/system/
-rm -rf "$tmpd"
 
 # journald: capped, persistent (§5/§8 — the first SD-write measure)
 sudo install -d -m 755 /etc/systemd/journald.conf.d
@@ -122,18 +108,6 @@ sudo mkdir -p /var/log/journal
 sudo systemd-tmpfiles --create --prefix /var/log/journal 2>/dev/null || true
 sudo systemctl restart systemd-journald
 ok "journald capped at 100M, persistent"
-
-# uv path: the units hardcode ~/.local/bin/uv for the owner. If uv landed
-# somewhere else (already-installed system uv), rewrite ExecStart now.
-uv_path=$(command -v uv)
-for unit in hedgefund-web.service hedgefund-engine.service; do
-  if ! grep -q "$uv_path" "/etc/systemd/system/$unit"; then
-    sudo sed -i "s|/home/[^/]*/.local/bin/uv|$uv_path|" "/etc/systemd/system/$unit"
-    echo "   ($unit: uv path rewritten to $uv_path)"
-  fi
-done
-
-sudo systemctl daemon-reload
 sudo systemctl enable hedgefund-web.service hedgefund-engine.service hedgefund-backup.timer hedgefund-ops-check.timer
 sudo systemctl restart hedgefund-web.service hedgefund-engine.service
 sudo systemctl start hedgefund-backup.timer hedgefund-ops-check.timer

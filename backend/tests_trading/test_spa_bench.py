@@ -58,6 +58,14 @@ def test_observed_ties_are_not_significant():
     assert _compare(rows)["p_values"] == {"lower": 1, "consistent": 1, "upper": 1}
 
 
+def test_bootstrap_ties_count_for_sparse_positive_pnl():
+    pnl = np.zeros(128)
+    pnl[16] = 78.125  # exactly representable 1/128 of starting capital
+    rows = [_row("sparse-winner", pnl), _row("idle", np.zeros(128))]
+    # With this seed 86 draws exceed and 177 tie the observed statistic.
+    assert _compare(rows)["p_values"]["consistent"] == pytest.approx((86 + 177 + 1) / 1001)
+
+
 @pytest.mark.parametrize(
     ("damage", "message"),
     [

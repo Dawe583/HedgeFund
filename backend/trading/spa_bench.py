@@ -72,15 +72,19 @@ def strategy_comparison(
         raise ValueError("SPA cannot estimate sampling uncertainty for a constant positive differential")
 
     reps = 1000
-    # ARCH 8 uses strict exceedances; a tied, all-flat tape would otherwise return p=0.
     p_values = dict.fromkeys(("lower", "consistent", "upper"), 1.0)
-    if np.any(mean_improvement > 0):
+    observed = mean_improvement.max()
+    if observed > 0:
         spa = SPA(
             -benchmark_returns, -models, block_size=block_size, reps=reps,
             bootstrap="stationary", nested=True, seed=seed,
         )
         spa.compute()
-        p_values = {key: float((p * reps + 1) / (reps + 1)) for key, p in spa.pvalues.items()}
+        # ARCH 8 has no public draw accessor and drops ties in its p-values.
+        maxima = spa._simulated_vals.max(axis=0)
+        tolerance = 8 * np.finfo(float).eps * np.abs(improvement).max()
+        inclusive_counts = (maxima >= observed - tolerance).sum(axis=0)
+        p_values = dict(zip(p_values, ((inclusive_counts + 1) / (reps + 1)).tolist(), strict=True))
 
     return {
         "methodology": "arch-spa-realized-net-v1",

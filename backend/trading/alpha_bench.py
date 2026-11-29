@@ -75,6 +75,7 @@ def load_panel(
     for name, series in (("mkt_ret", mkt), ("smb", spread), ("hml", mkt.rolling(20).mean() - mkt)):
         panel[name] = pd.DataFrame({s: series for s in live}, index=panel["close"].index)
     panel["close"].attrs["instrument_types"] = {s: frames[s].attrs["instrument_type"] for s in live}
+    panel["close"].attrs["venues"] = {s: frames[s].attrs["venue"] for s in live}
     return panel
 
 
@@ -160,6 +161,11 @@ def run_bench(
         if not close.index.to_series().diff().iloc[1:].eq(pd.Timedelta(timeframe)).all():
             raise ValueError(f"missing or misaligned bars on continuous {timeframe} tape; use a contiguous sample")
     fwd = close.shift(-horizon) / close - 1.0
+    tape = {
+        "timeframe": timeframe, "symbols": list(close.columns),
+        "venues": close.attrs.get("venues", dict.fromkeys(close.columns, venue)),
+        "first_bar": str(close.index[0]), "last_bar": str(close.index[-1]),
+    }
     rows = []
     for alpha_id, compute, meta in zoo:
         if alpha_id not in wanted:
@@ -185,7 +191,7 @@ def run_bench(
     # Untestable factors still count toward the prespecified family size.
     rejected, adjusted, _, _ = multipletests([r.get("p_value", 1.0) for r in rows], method="holm")
     for row, significant, p_adjusted in zip(rows, rejected, adjusted, strict=True):
-        row.update(methodology=METHODOLOGY, family_size=len(rows), horizon=horizon)
+        row.update(methodology=METHODOLOGY, family_size=len(rows), horizon=horizon, tape=tape)
         if "p_value" not in row:
             continue
         row["p_value_adjusted"] = float(p_adjusted)

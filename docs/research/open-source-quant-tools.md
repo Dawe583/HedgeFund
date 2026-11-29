@@ -43,8 +43,9 @@ subset, not to any prior search or other universes or horizons.
   Shortlist only at adjusted p ≤ 0.05, absolute mean IC > 0.02, and at
   least 55% of periods with the corresponding IC sign.
 
-The output records the methodology, horizon, family size and (when
-testable) HAC lags and raw/adjusted p-values. HAC is asymptotic; the
+The output records the methodology, tape (venues, symbols, timeframe
+and first/last bar), horizon, family size and (when testable) HAC lags
+and raw/adjusted p-values. HAC is asymptotic; the
 sample floor is not a power calculation. An IC shortlist is not
 out-of-sample confirmation, evidence of net profitability, or a
 promotion. The [historical bench](alpha-bench-2026-11-26.md) and its

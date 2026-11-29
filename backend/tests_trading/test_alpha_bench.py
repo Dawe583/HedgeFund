@@ -34,7 +34,10 @@ def test_degenerate_or_short_ic_is_untestable(values, horizon):
 
 
 def test_holm_counts_complete_family_before_applying_practical_filters(monkeypatch):
-    frame = pd.DataFrame({s: [1.0, 2.0] for s in "abcd"})
+    times = pd.date_range("2025-01-01", periods=2, freq="4h")
+    frame = pd.DataFrame({s: [1.0, 2.0] for s in "abcd"}, index=times)
+    venues = dict.fromkeys("abcd", "binance-usdm")
+    frame.attrs["venues"] = venues
     monkeypatch.setattr(alpha_bench, "load_panel", lambda *args, **kwargs: {"close": frame})
     factors = [
         ("strong", lambda panel: frame, {}),
@@ -62,6 +65,10 @@ def test_holm_counts_complete_family_before_applying_practical_filters(monkeypat
     assert mostly_zero["verdict"] == "dead"
     assert unavailable["verdict"] == "untestable"
     assert all(row["family_size"] == 5 for row in rows)
+    assert unavailable["tape"] == {
+        "timeframe": "4h", "symbols": list("abcd"), "venues": venues,
+        "first_bar": "2025-01-01 00:00:00", "last_bar": "2025-01-01 04:00:00",
+    }
 
 
 def test_bench_refuses_to_silently_shrink_the_declared_universe(monkeypatch):

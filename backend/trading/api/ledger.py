@@ -3,9 +3,8 @@
 The ledger (data/research.db: search_ledger) is the program's diary:
 every sweep row, verdicts included, plus the power label and the tape
 venue since 2026-11-27. The evidence room renders it publicly; these
-endpoints are the same evidence inside the app — read-only like every
-trading API surface, and honest by construction: a row carries what the
-cell measured, never an interpretation layered after the fact.
+endpoints show both the recorded verdict and whether it was voided,
+without changing the underlying ledger.
 
 The db file is SQLite in WAL mode and opened read-only here — the sweep
 can write while the API reads, and an absent file is an empty ledger,
@@ -38,6 +37,20 @@ def _rows(conn: sqlite3.Connection, q: str, args: tuple = ()) -> list[dict]:
     return [dict(r) for r in conn.execute(q, args).fetchall()]
 
 
+def _ledger_columns(conn: sqlite3.Connection) -> set[str]:
+    return {r[1] for r in conn.execute("PRAGMA table_info(search_ledger)")}
+
+
+def _effective_verdict(columns: set[str]) -> str:
+    model = (
+        "CASE WHEN json_valid(params_json) THEN json_extract(params_json, '$.settlement_model') END"
+        if "params_json" in columns else "NULL"
+    )
+    return f"""CASE WHEN family = 'L-carry' AND verdict != 'error'
+        AND COALESCE(({model}), '') IN ('', 'scheduled-8h-v1', 'scheduled-8h-open-fills-v2')
+        THEN 'void' ELSE verdict END"""
+
+
 @router.get("/verdicts")
 def ledger_verdicts(
     family: str | None = Query(default=None),
@@ -54,16 +67,17 @@ def ledger_verdicts(
         # carry every measured column. Ask SQLite for what this file actually
         # has and project absent additions as NULL: unknown stays unknown on
         # the wire instead of making the whole evidence stream look empty.
-        available = {r[1] for r in conn.execute("PRAGMA table_info(search_ledger)")}
+        available = _ledger_columns(conn)
         wanted = [
             "id", "ts", "family", "candidate", "symbol", "timeframe",
-            "params_json", "phase", "verdict", "trades_n", "min_trades",
+            "params_json", "phase", "trades_n", "min_trades",
             "sharpe", "sharpe_ci_lo", "sharpe_ci_hi", "permutation_p",
             "power_label", "min_detectable_sharpe", "venue", "seed", "elapsed_s",
         ]
         cols = ", ".join(
             name if name in available else f"NULL AS {name}" for name in wanted
         )
+        cols += f", verdict AS recorded_verdict, {_effective_verdict(available)} AS verdict"
         if family:
             rows = _rows(conn, f"SELECT {cols} FROM search_ledger WHERE family = ? ORDER BY id DESC LIMIT ?", (family, limit))
         else:
@@ -78,16 +92,16 @@ def ledger_verdicts(
 
 @router.get("/summary")
 def ledger_summary() -> dict:
-    """Counts by family/phase/verdict — the same shape the evidence room
-    renders, so the app and the public page never disagree about what the
-    ledger says."""
+    """Counts by family/phase/effective verdict; void rows are not survivors."""
     conn = _connect_readonly()
     if conn is None:
         return {"rows": [], "note": "no ledger yet"}
     try:
+        verdict = _effective_verdict(_ledger_columns(conn))
         rows = _rows(
             conn,
-            "SELECT family, phase, verdict, COUNT(*) AS n FROM search_ledger GROUP BY family, phase, verdict",
+            f"SELECT family, phase, {verdict} AS verdict, COUNT(*) AS n FROM search_ledger "
+            f"GROUP BY family, phase, {verdict}",
         )
         return {"rows": rows}
     except sqlite3.OperationalError as exc:

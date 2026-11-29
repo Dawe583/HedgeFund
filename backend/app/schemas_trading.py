@@ -670,6 +670,7 @@ class MLPrediction(BaseModel):
     symbol: str
     timeframe: str
     artifact_kind: str
+    artifact_file: str
     horizon_bars: int
     predicted_return: float
     noise: float
@@ -686,7 +687,7 @@ class MLPrediction(BaseModel):
 
 class MLPredictionsLatest(BaseModel):
     """GET /api/trading/predictions/latest — the newest committed prediction
-    per (symbol, artifact_kind). Empty is first-class: no scanner run means
+    per (symbol, timeframe, artifact_kind). Empty is first-class: no scanner run means
     no instrument reading, never a fabricated zero."""
 
     predictions: list[MLPrediction]

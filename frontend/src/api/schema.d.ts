@@ -1103,6 +1103,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ledger/budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ledger Budgets
+         * @description Declared research budgets against all non-error phase-A attempts.
+         */
+        get: operations["ledger_budgets_api_ledger_budgets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ledger/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ledger Summary
+         * @description Counts by family/phase/verdict — the same shape the evidence room
+         *     renders, so the app and the public page never disagree about what the
+         *     ledger says.
+         */
+        get: operations["ledger_summary_api_ledger_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ledger/verdicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ledger Verdicts
+         * @description Newest-first sweep rows — one row per measured cell with verdict,
+         *     sharpe, trades, power label and venue. The app's answer to 'what has
+         *     the program tried lately'.
+         */
+        get: operations["ledger_verdicts_api_ledger_verdicts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/liabilities": {
         parameters: {
             query?: never;
@@ -1765,6 +1829,14 @@ export interface paths {
          *     tape, so a veto read next to the switch's throw explains itself without
          *     a second panel. Entries halt immediately; protective exits always keep
          *     flowing, because the switch refuses entries, never safety.
+         *
+         *     The re-arm goes through risk.reset_kill_state, never through the manual
+         *     row alone: the drawdown kill-switch's persisted latches (the legacy
+         *     global row and the desk kernel's per-bot `kill_tripped/<bot>` rows)
+         *     clear in the same write, or a restart would silently re-kill the desk
+         *     and 'I turned it off' would be a lie (negative-control verdict
+         *     2026-11-28, defect 2 — reset_kill_state's docstring owns the full
+         *     semantics).
          */
         post: operations["set_kill_switch_api_trading_kill_switch_post"];
         delete?: never;
@@ -1947,7 +2019,7 @@ export interface paths {
         /**
          * Predictions Latest
          * @description The ML track record's current state: one prediction per (symbol,
-         *     artifact_kind), each carrying its noise scale, noise basis, training
+         *     timeframe, artifact_kind), each carrying its noise scale, noise basis, training
          *     boundary and caveat — never a bare number. Empty when no scanner has
          *     ever run: absence is the answer, not an error.
          */
@@ -5102,6 +5174,8 @@ export interface components {
          *     exactly zero, because a tie is not a coin flip.
          */
         MLPrediction: {
+            /** Artifact File */
+            artifact_file: string;
             /** Artifact Kind */
             artifact_kind: string;
             /** Bar Close Time */
@@ -5177,7 +5251,7 @@ export interface components {
         /**
          * MLPredictionsLatest
          * @description GET /api/trading/predictions/latest — the newest committed prediction
-         *     per (symbol, artifact_kind). Empty is first-class: no scanner run means
+         *     per (symbol, timeframe, artifact_kind). Empty is first-class: no scanner run means
          *     no instrument reading, never a fabricated zero.
          */
         MLPredictionsLatest: {
@@ -9876,6 +9950,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IntelligenceMemory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ledger_budgets_api_ledger_budgets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    ledger_summary_api_ledger_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    ledger_verdicts_api_ledger_verdicts_get: {
+        parameters: {
+            query?: {
+                family?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

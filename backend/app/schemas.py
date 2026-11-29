@@ -3457,9 +3457,9 @@ class OverviewTradingEquity(BaseModel):
 class OverviewReconciliation(BaseModel):
     """Ledger statement vs engine equity for the mapped trading account.
 
-    The statement side is the ledger's own reading of the account: projected
-    positions at market plus projected cash, the same arithmetic that feeds
-    net worth, plus the date of the last photograph/balance for provenance.
+    The statement side is the account's observed positions plus projected
+    cash at the last photograph/balance date, compared to engine equity
+    recorded on that UTC day.
     The gap is statement minus engine in the base, and it is None whenever
     either side cannot be measured in it — a gap computed on a dollar figure
     read as euro would be the wrong answer presented as the right one.
@@ -3469,7 +3469,9 @@ class OverviewReconciliation(BaseModel):
     - `no-mapping` — no institution is declared as the trading account;
     - `institution-gone` — the declared institution was deleted;
     - `no-statement` — the account has no situation and no balance yet;
+    - `statement-unconvertible` — part of the statement cannot be converted on its date;
     - `no-engine-equity` — the engine never wrote an equity row;
+    - `no-engine-equity-on-statement-date` — no equity row on the statement's UTC date;
     - `equity-unconvertible` — no rate converts the engine's dollars into the base.
     An empty list means the gap is the figure it carries."""
 

@@ -33,10 +33,10 @@ def _snapshot_with_holding(client, institution_id: int, value: float, date: str 
     assert r.status_code in (200, 201), r.text
 
 
-def _anchor(client, institution_id: int, amount: float, date: str = TODAY) -> None:
+def _anchor(client, institution_id: int, amount: float, date: str = TODAY, currency: str = "EUR") -> None:
     r = client.post(
         f"/api/institutions/{institution_id}/cash-anchors",
-        json={"date": date, "amount": amount, "currency": "EUR"},
+        json={"date": date, "amount": amount, "currency": currency},
     )
     assert r.status_code in (200, 201), r.text
 
@@ -62,11 +62,11 @@ def _equity_point(value: float, ts: str = "2026-11-26 00:19:00") -> None:
         db.commit()
 
 
-def _seed_usd(rate: float = 2.0) -> None:
+def _seed_usd(rate: float = 2.0, day: str = TODAY) -> None:
     """The ECB said two dollars to the euro on the day in force: a dollar
     figure converts at half, and the tests below count on exactly that."""
     with SessionLocal() as db:
-        db.add(models.FxRate(base="EUR", currency="USD", rate=rate, as_of=TODAY,
+        db.add(models.FxRate(base="EUR", currency="USD", rate=rate, as_of=day,
                              fetched_at=datetime.datetime.now(datetime.timezone.utc).isoformat()))
         db.commit()
 
@@ -149,7 +149,7 @@ def test_the_gap_is_the_statement_minus_the_engine(client, engine_tables):
     client.put("/api/overview/trading-account", json={"institution_id": iid})
     _snapshot_with_holding(client, iid, 1000)
     _anchor(client, iid, 500)
-    _equity_point(1200)
+    _equity_point(1200, f"{TODAY} 00:19:00")
     _seed_usd(2.0)  # the engine's 1,200 dollars are 600 euro
 
     recon = _overview(client)["reconciliation"]
@@ -162,6 +162,63 @@ def test_the_gap_is_the_statement_minus_the_engine(client, engine_tables):
     assert recon["engine_equity_base"] == 600
     # Positive: the ledger reads more than the engine believes it holds.
     assert recon["gap"] == pytest.approx(900)
+
+
+@pytest.mark.parametrize("has_later_equity", [False, True])
+def test_reconciliation_uses_the_statement_day_not_later_flows_equity_or_fx(client, engine_tables, has_later_equity):
+    day = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+    iid = _institution(client)
+    other = _institution(client, "Other bank")
+    client.put("/api/overview/trading-account", json={"institution_id": iid})
+    _snapshot_with_holding(client, iid, 1000, day)
+    _anchor(client, iid, 1000, day, "USD")
+    transfer = client.post("/api/transfers", json={
+        "date": TODAY, "from_institution_id": iid, "to_institution_id": other,
+        "amount": 100, "currency": "EUR", "to_currency": "EUR",
+    })
+    assert transfer.status_code in (200, 201), transfer.text
+    _equity_point(1000, f"{day} 09:00:00")
+    _equity_point(1200, f"{day} 22:00:00")
+    if has_later_equity:
+        _equity_point(1600, f"{TODAY} 00:19:00")
+    _seed_usd(2.0, day)
+    _seed_usd(4.0)
+
+    overview = _overview(client)
+    assert overview["trading_equity"]["value"] == (1600 if has_later_equity else 1200)
+    recon = overview["reconciliation"]
+    assert recon["statement_cash"] == 500
+    assert recon["statement_positions"] == 1000
+    assert recon["engine_as_of"] == f"{day}T22:00:00"
+    assert recon["engine_equity_base"] == 600
+    assert recon["gap"] == 900
+
+
+def test_future_fx_cannot_make_historical_statement_comparable(client, engine_tables):
+    day = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+    iid = _institution(client)
+    client.put("/api/overview/trading-account", json={"institution_id": iid})
+    _anchor(client, iid, 500, day, "USD")
+    _equity_point(1200, f"{day} 00:19:00")
+    _seed_usd()
+
+    recon = _overview(client)["reconciliation"]
+    assert recon["statement_total"] is None
+    assert recon["gap"] is None
+    assert "statement-unconvertible" in recon["missing"]
+
+
+def test_no_equity_on_statement_day_means_no_gap(client, engine_tables):
+    day = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+    iid = _institution(client)
+    client.put("/api/overview/trading-account", json={"institution_id": iid})
+    _anchor(client, iid, 500, day)
+    _equity_point(1200, f"{TODAY} 00:19:00")
+    _seed_usd()
+
+    recon = _overview(client)["reconciliation"]
+    assert recon["gap"] is None
+    assert recon["missing"] == ["no-engine-equity-on-statement-date"]
 
 
 def test_an_account_with_nothing_on_record_says_no_statement(client):
@@ -185,7 +242,7 @@ def test_an_unconvertible_engine_figure_blocks_the_gap_honestly(client, engine_t
     iid = _institution(client)
     client.put("/api/overview/trading-account", json={"institution_id": iid})
     _anchor(client, iid, 500)
-    _equity_point(1200)  # no USD rate seeded: nothing converts the dollars
+    _equity_point(1200, f"{TODAY} 00:19:00")  # no USD rate seeded
 
     recon = _overview(client)["reconciliation"]
     assert "equity-unconvertible" in recon["missing"]
@@ -197,7 +254,7 @@ def test_a_cash_only_statement_is_a_statement(client, engine_tables):
     iid = _institution(client)
     client.put("/api/overview/trading-account", json={"institution_id": iid})
     _anchor(client, iid, 800)
-    _equity_point(1600)
+    _equity_point(1600, f"{TODAY} 00:19:00")
     _seed_usd(2.0)
 
     recon = _overview(client)["reconciliation"]

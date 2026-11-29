@@ -1103,6 +1103,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ledger/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ledger Summary
+         * @description Counts by family/phase/verdict — the same shape the evidence room
+         *     renders, so the app and the public page never disagree about what the
+         *     ledger says.
+         */
+        get: operations["ledger_summary_api_ledger_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ledger/verdicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ledger Verdicts
+         * @description Newest-first sweep rows — one row per measured cell with verdict,
+         *     sharpe, trades, power label and venue. The app's answer to 'what has
+         *     the program tried lately'.
+         */
+        get: operations["ledger_verdicts_api_ledger_verdicts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/liabilities": {
         parameters: {
             query?: never;
@@ -1765,6 +1809,14 @@ export interface paths {
          *     tape, so a veto read next to the switch's throw explains itself without
          *     a second panel. Entries halt immediately; protective exits always keep
          *     flowing, because the switch refuses entries, never safety.
+         *
+         *     The re-arm goes through risk.reset_kill_state, never through the manual
+         *     row alone: the drawdown kill-switch's persisted latches (the legacy
+         *     global row and the desk kernel's per-bot `kill_tripped/<bot>` rows)
+         *     clear in the same write, or a restart would silently re-kill the desk
+         *     and 'I turned it off' would be a lie (negative-control verdict
+         *     2026-11-28, defect 2 — reset_kill_state's docstring owns the full
+         *     semantics).
          */
         post: operations["set_kill_switch_api_trading_kill_switch_post"];
         delete?: never;
@@ -5350,9 +5402,9 @@ export interface components {
          * OverviewReconciliation
          * @description Ledger statement vs engine equity for the mapped trading account.
          *
-         *     The statement side is the ledger's own reading of the account: projected
-         *     positions at market plus projected cash, the same arithmetic that feeds
-         *     net worth, plus the date of the last photograph/balance for provenance.
+         *     The statement side is the account's observed positions plus projected
+         *     cash at the last photograph/balance date, compared to engine equity
+         *     recorded on that UTC day.
          *     The gap is statement minus engine in the base, and it is None whenever
          *     either side cannot be measured in it — a gap computed on a dollar figure
          *     read as euro would be the wrong answer presented as the right one.
@@ -5362,7 +5414,9 @@ export interface components {
          *     - `no-mapping` — no institution is declared as the trading account;
          *     - `institution-gone` — the declared institution was deleted;
          *     - `no-statement` — the account has no situation and no balance yet;
+         *     - `statement-unconvertible` — part of the statement cannot be converted on its date;
          *     - `no-engine-equity` — the engine never wrote an equity row;
+         *     - `no-engine-equity-on-statement-date` — no equity row on the statement's UTC date;
          *     - `equity-unconvertible` — no rate converts the engine's dollars into the base.
          *     An empty list means the gap is the figure it carries.
          */
@@ -9876,6 +9930,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IntelligenceMemory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ledger_summary_api_ledger_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    ledger_verdicts_api_ledger_verdicts_get: {
+        parameters: {
+            query?: {
+                family?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

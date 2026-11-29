@@ -22,7 +22,9 @@ const MISSING_LINES: Record<string, string> = {
     "no ledger account is declared as the trading account — the broker statement cannot be read",
   "institution-gone": "the account declared as the trading account no longer exists",
   "no-statement": "the trading account has no situation and no balance yet",
+  "statement-unconvertible": "no rate converts part of the statement into the base on its date",
   "no-engine-equity": NO_DESK_EQUITY,
+  "no-engine-equity-on-statement-date": "the engine recorded no equity on the statement date",
   "equity-unconvertible": "no rate converts the engine's dollars into the base",
 };
 

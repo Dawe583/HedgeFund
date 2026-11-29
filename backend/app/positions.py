@@ -557,10 +557,14 @@ class ProjectionInputs:
     quotes: dict[str, dict]
 
 
-def load_projection_inputs(db: Session) -> ProjectionInputs:
+def load_projection_inputs(db: Session, *, institution_id: int | None = None) -> ProjectionInputs:
     """The three reads `project` needs, in three queries."""
-    snapshots = list(db.scalars(select(models.Snapshot)))
-    txs = list(db.scalars(select(models.Transaction)))
+    snapshots_query, txs_query = select(models.Snapshot), select(models.Transaction)
+    if institution_id is not None:
+        snapshots_query = snapshots_query.where(models.Snapshot.institution_id == institution_id)
+        txs_query = txs_query.where(models.Transaction.institution_id == institution_id)
+    snapshots = list(db.scalars(snapshots_query))
+    txs = list(db.scalars(txs_query))
     # What each ticker actually trades in — the authority for a qty-based
     # holding's book value (see holding_book_in_base) — and its cached price.
     symbols = sorted({h.symbol for snap in snapshots for h in snap.holdings if h.symbol}

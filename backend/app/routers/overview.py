@@ -18,11 +18,11 @@ from __future__ import annotations
 import datetime as dt
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import inspect, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app import analytics, fx, models, positions, schemas
+from app import analytics, dated, fx, models, positions, schemas
 from app.database import commit, get_db
 
 router = APIRouter(prefix="/api/overview", tags=["overview"])
@@ -33,8 +33,8 @@ router = APIRouter(prefix="/api/overview", tags=["overview"])
 MAPPING_KEY = "trading_institution_id"
 
 
-def _engine_equity(db: Session) -> schemas.OverviewTradingEquity:
-    """The latest portfolio equity the engine wrote, or the honest absence.
+def _engine_equity(db: Session, on: str | None = None) -> schemas.OverviewTradingEquity:
+    """The latest portfolio equity overall or on the specified UTC day.
 
     The equity_points table lives in the one shared database (design D3) but
     is written by the engine process, so a wealth-only schema — the test
@@ -50,19 +50,18 @@ def _engine_equity(db: Session) -> schemas.OverviewTradingEquity:
 
     from trading.models import EquityPoint
 
-    row = db.scalars(
-        select(EquityPoint)
-        .where(EquityPoint.bot == "portfolio")
-        .order_by(EquityPoint.ts.desc())
-        .limit(1)
-    ).first()
+    query = select(EquityPoint).where(EquityPoint.bot == "portfolio")
+    if on is not None:
+        start = dt.datetime.combine(dt.date.fromisoformat(on), dt.time.min, tzinfo=dt.UTC)
+        query = query.where(EquityPoint.ts >= start, EquityPoint.ts < start + dt.timedelta(days=1))
+    row = db.scalars(query.order_by(EquityPoint.ts.desc(), EquityPoint.id.desc()).limit(1)).first()
     if row is None:
         return schemas.OverviewTradingEquity(available=False)
 
     # The ts arrives naive out of SQLite; the engine writes UTC, which the
     # frontend renders as such.
     ts = row.ts if isinstance(row.ts, dt.datetime) else None
-    conv = fx.Converter(db)
+    conv = fx.Converter(db, on=on)
     return schemas.OverviewTradingEquity(
         available=True,
         value=row.equity,
@@ -77,12 +76,8 @@ def _engine_equity(db: Session) -> schemas.OverviewTradingEquity:
 def _reconciliation(db: Session, engine: schemas.OverviewTradingEquity | None = None) -> schemas.OverviewReconciliation:
     """Ledger statement vs engine equity for the mapped trading account.
 
-    The statement side is the ledger's own arithmetic — projected positions
-    valued the way net worth values them, plus the cash register's
-    projection — so the gap measures the engine against the same account the
-    consolidated total already contains. `statement_date` says how fresh the
-    photograph half of the comparison is: a gap against last month's
-    statement is time plus divergence, never divergence alone."""
+    Both readings use the latest statement date. When the desk recorded
+    nothing on that UTC day, there is no comparable gap."""
     missing: list[str] = []
     out = schemas.OverviewReconciliation()
 
@@ -100,56 +95,47 @@ def _reconciliation(db: Session, engine: schemas.OverviewTradingEquity | None = 
     if institution_id is not None and inst is None:
         missing.append("institution-gone")
 
-    # The caller hands in the equity it already read, so the figure beside net
-    # worth and the figure inside the gap are the same row on one response —
-    # an engine write between the two reads could otherwise make them disagree.
     if engine is None:
         engine = _engine_equity(db)
     if not engine.available:
         missing.append("no-engine-equity")
 
-    statement_total: float | None = None
     if inst is not None:
         out.institution_id = inst.id
         out.institution_name = inst.name
-        conv = fx.Converter(db)
-
-        anchors = positions.latest_snapshot_by_institution(db)
-        snap = anchors.get(inst.id)
-        held = [p for p in positions.project(db, conv) if p.institution_id == inst.id]
-        if snap is not None or held:
-            out.statement_positions = sum(p.current_value for p in held)
-
-        cash = analytics.compute_cash_position(db, inst.id, conv=conv)
-        statement_cash: float | None = None
-        if cash is not None and cash["anchor_date"] is not None:
-            statement_cash = cash["projected"]
-            out.statement_cash = cash["projected"]
-
-        # Both sides are ISO strings (`snap.date` as stored, the anchor date
-        # as the register parses it back): ISO orders as a string, so the
-        # freshest photograph or balance is the plain maximum.
-        dates = [str(d) for d in (snap.date if snap else None, cash["anchor_date"] if cash else None) if d]
-        if dates:
-            out.statement_date = max(dates)
-
-        if out.statement_positions is None and statement_cash is None:
+        today = dated.today()
+        snap = positions.latest_snapshot_by_institution(db, as_of=today).get(inst.id)
+        cash_day = db.scalar(select(func.max(models.CashAnchor.date)).where(
+            models.CashAnchor.institution_id == inst.id, models.CashAnchor.date <= today,
+        ))
+        day = max(snap.date if snap else "", cash_day or "")
+        if not day:
             missing.append("no-statement")
         else:
-            statement_total = (out.statement_positions or 0.0) + (statement_cash or 0.0)
-            out.statement_total = statement_total
+            out.statement_date = day
+            conv = fx.Converter(db, on=day)
+            inputs = positions.load_projection_inputs(db, institution_id=inst.id)
+            held = positions.project(db, conv, as_of=day, inputs=inputs)
+            cash = analytics.compute_cash_position(db, inst.id, as_of=dt.date.fromisoformat(day), conv=conv)
+            if conv.unconverted:
+                missing.append("statement-unconvertible")
+            else:
+                out.statement_positions = sum(p.current_value for p in held) if snap is not None or held else None
+                out.statement_cash = cash["projected"] if cash and cash["anchor_date"] is not None else None
+                out.statement_total = (out.statement_positions or 0.0) + (out.statement_cash or 0.0)
 
-    engine_base: float | None = None
+    if out.statement_date and engine.available:
+        engine = _engine_equity(db, on=out.statement_date)
+        if not engine.available:
+            missing.append("no-engine-equity-on-statement-date")
     if engine.available:
-        engine_base = fx.Converter(db).to_base(engine.value, "USD")
         out.engine_as_of = engine.as_of
-        if engine_base is None:
+        out.engine_equity_base = engine.value_base
+        if engine.value_base is None:
             missing.append("equity-unconvertible")
-        else:
-            out.engine_equity_base = engine_base
 
-    if statement_total is not None and engine_base is not None:
-        out.gap = statement_total - engine_base
+    if out.statement_total is not None and out.engine_equity_base is not None:
+        out.gap = out.statement_total - out.engine_equity_base
     out.missing = missing
     return out
 

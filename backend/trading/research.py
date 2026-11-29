@@ -426,7 +426,8 @@ def join_funding(df: pd.DataFrame, research_db: str, symbol: str, timeframe: str
     finally:
         engine.dispose()
     tape.index = pd.DatetimeIndex(pd.to_datetime(tape["funding_time"], utc=True, format="mixed"))
-    return attach_funding(df, tape, TIMEFRAME_NS[timeframe])
+    marked_window = tape.loc[tape.index >= CERTIFIABLE_FUNDING_START]
+    return attach_funding(df, marked_window, TIMEFRAME_NS[timeframe])
 
 def clip_certifiable_window(df: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
     """Restrict a funding-bearing frame to the window where settlement marks

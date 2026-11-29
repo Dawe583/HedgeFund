@@ -10,7 +10,7 @@ import pytest
 from trading.backtest.engine import BTConfig, Signal
 from trading.funding import attach_funding, funding_coverage_issue, funding_schedule
 from trading.kernel import TIMEFRAME_NS, run_kernel_backtest
-from trading.research import validate_core
+from trading.research import clip_certifiable_window, join_funding, validate_core
 
 _DAY = pd.Timedelta(days=1)
 _HOUR = pd.Timedelta(hours=1)
@@ -114,6 +114,37 @@ def _candles(days):
 def _attach(frame, events):
     tape = pd.DataFrame(events, columns=["funding_time", "rate", "mark_price"]).set_index("funding_time")
     return attach_funding(frame, tape, TIMEFRAME_NS["1d"])
+
+
+@pytest.mark.parametrize("mark", [110.0, 0.0])
+def test_pre_certification_funding_cannot_break_the_marked_window(tmp_path, mark):
+    from trading.models import init_schema, make_engine, make_session_factory
+    from trading.storage import upsert_funding_rates
+
+    db_url = f"sqlite:///{tmp_path}/research.db"
+    cutoff = pd.Timestamp("2023-11-01", tz="UTC")
+    times = pd.date_range(cutoff - _DAY, cutoff + 2 * _DAY, freq="8h")
+    engine = make_engine(db_url)
+    init_schema(engine)
+    with make_session_factory(engine)() as db:
+        upsert_funding_rates(db, "BTCUSDT", [
+            {"funding_time": t.to_pydatetime(), "rate": 0.001, "mark_price": 0.0 if t < cutoff else mark}
+            for t in times
+        ])
+    engine.dispose()
+    frame = _candles(3).set_axis(pd.date_range(cutoff - _DAY, periods=3, freq="1D"))
+    frame.attrs.update(venue="binance-usdm", instrument_type="perp")
+
+    if not mark:
+        with pytest.raises(ValueError, match="positive marks"):
+            join_funding(frame.loc[cutoff:], db_url, "BTCUSDT", "1d")
+        return
+
+    joined, clipped = clip_certifiable_window(join_funding(frame, db_url, "BTCUSDT", "1d"))
+    assert clipped and joined.index[0] == cutoff
+    schedule = funding_schedule(joined)
+    assert [event[0] for event in schedule] == [t.value for t in times if t > cutoff]
+    assert funding_coverage_issue(joined, schedule, TIMEFRAME_NS["1d"]) is None
 
 
 def test_funding_coverage_checks_exact_events_in_the_measured_window():

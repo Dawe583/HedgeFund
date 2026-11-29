@@ -44,19 +44,15 @@ def _ohlcv(n=700, drift=2.0, seed=11, freq="4h"):
 
 
 class CheatingStrategy:
-    """Reads the future on purpose: signals long whenever the bar 5 ahead is higher.
-    Positional indexing means the truncated harness frame makes every such read
-    raise — inside the strategy's own guard, that is 'no signal'."""
+    """Emit a signal if the engine exposes even the immediately following bar."""
 
     def signal(self, i, df):
+        assert len(df) == i + 1
         try:
-            future_close = df["close"].iloc[i + 5]
-            now_close = df["close"].iloc[i]
-        except Exception:
+            df["close"].iloc[i + 1]
+        except IndexError:
             return None
-        if future_close > now_close * 1.001:
-            return Signal(side="long", confidence=0.9)
-        return None
+        return Signal(side="long", confidence=0.9)
 
 
 class AlwaysLong:
@@ -73,6 +69,15 @@ def test_cheating_strategy_gets_no_future_data_through_the_kernel():
     df = build_features(_ohlcv())
     res = run_kernel_backtest(df, CheatingStrategy(), BTConfig(fee_pct=0.0, slippage_bps=0.0, confidence_min=0.0), "4h")
     assert res.trades == []
+
+
+def test_cheating_strategy_cannot_see_the_next_coarse_bar_with_fine_execution():
+    signal = _flat_daily()
+    execution = _hourly_exec(signal, dip_day=23, dip_hour=4)
+    result = run_kernel_backtest(
+        signal, CheatingStrategy(), _CFG, "1d", exec_df=execution, exec_timeframe="1h",
+    )
+    assert result.trades == []
 
 
 def test_no_fill_precedes_the_bar_after_its_signal():

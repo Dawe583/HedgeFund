@@ -14,6 +14,7 @@ test('only the authenticated same-origin dashboard can relay API requests', asyn
   })
 
   let piRequests = 0
+  let piChatSignal
   t.mock.method(globalThis, 'fetch', async (target, options) => {
     const request = new Request(target, options)
     if (target.hostname === 'service.example') {
@@ -31,6 +32,7 @@ test('only the authenticated same-origin dashboard can relay API requests', asyn
     })
     if (target.pathname === '/api/chat') {
       assert.deepEqual(await request.json(), { message: 'hello' })
+      piChatSignal = request.signal
       return new Response('data: ok\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
     }
     return Response.json({ path: target.pathname, query: target.search }, {
@@ -66,6 +68,19 @@ test('only the authenticated same-origin dashboard can relay API requests', asyn
   })
   assert.equal(stream.headers.get('content-type'), 'text/event-stream')
   assert.equal(await stream.text(), 'data: ok\n\n')
+
+  const stop = new AbortController()
+  const stoppedStream = await browser('/api/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://dashboard.example', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'hello' }),
+    signal: stop.signal,
+  })
+  assert.equal(piChatSignal.aborted, false)
+  stop.abort()
+  assert.equal(piChatSignal.aborted, true)
+  await stoppedStream.body.cancel()
+
   assert.equal((await browser('/api/redirect')).status, 502)
   assert.equal((await browser('/api/html')).status, 502)
 

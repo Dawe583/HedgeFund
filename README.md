@@ -115,5 +115,8 @@ a paper engine with risk rails, and trading sections in the dashboard. The
 architecture, the decisions and the milestone plan live in
 [docs/design/hedge-fund-os.md](docs/design/hedge-fund-os.md); deployment and
 remote access in [docs/design/deployment-and-access.md](docs/design/deployment-and-access.md).
-No strategy reaches paper without passing the gate; nothing reaches live without
-the audit. All verification is local — this project does not use CI services.
+The [local execution roadmap](docs/design/local-execution-handoff.md) tracks
+remaining paper and research work, with commands, pass criteria and stop conditions.
+Research strategies must pass the gate to reach paper; labeled negative controls
+are paper-only. Nothing reaches live without the audit. [GitHub Actions](.github/workflows/ci.yml)
+runs automated checks; venue and host verification is done separately in paper mode.

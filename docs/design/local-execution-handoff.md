@@ -267,9 +267,13 @@ operation. A model can inspect and prepare; David installs on his host.
 
    ```bash
    # Pass the absolute path to a completed backup; rerun for the second DB.
-   umask 077
-   mkdir -p "$RESTORE_DIR"
-   (cd backend && uv run --locked python - "$BACKUP_FILE" "$RESTORE_DIR/restored.db" <<'PY'
+   (
+     set -eu
+     umask 077
+     test -f "$BACKUP_FILE"
+     mkdir "$RESTORE_DIR"
+     cd backend
+     uv run --locked python - "$BACKUP_FILE" "$RESTORE_DIR/restored.db" <<'PY'
    import sqlite3
    import sys
    from pathlib import Path
@@ -343,7 +347,8 @@ RESEARCH_COPY=/absolute/path/to/research-copy.db
    expected series' latest prediction timestamp. Frozen inference can
    advance on new candles; rolling predictions only advance when the
    offline producer refreshes the rolling artifact. An unchanged rolling
-   timestamp after new candles is stale, not a passed freshness check.
+   timestamp after that series' next eligible closed candle is stale,
+   not a passed freshness check.
    Record the producer cadence or leave rolling freshness unverified; do
    not add retraining to the scanner. Roll back by disabling only the job. See
    [scanner docs](../../scripts/scan_predictions.py) for macOS and cron options.

@@ -52,7 +52,7 @@ class FeedHealth:
     """
 
     def __init__(self, timeout_s: float, clock=time.monotonic):
-        self._timeout_s = timeout_s
+        self.timeout_s = timeout_s
         self._clock = clock
         self._last_beat: float | None = None
 
@@ -60,7 +60,7 @@ class FeedHealth:
         self._last_beat = self._clock()
 
     def stale(self) -> bool:
-        return self.stale_for() > self._timeout_s
+        return self.stale_for() > self.timeout_s
 
     def stale_for(self) -> float:
         """Continuous silence in seconds — inf when the feed never delivered.

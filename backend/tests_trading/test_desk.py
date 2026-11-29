@@ -123,6 +123,19 @@ def _stop_node(node):
         pass
 
 
+@pytest.mark.parametrize("timeout_override", [None, 600.0])
+def test_feed_health_uses_each_timeframe_unless_overridden(session_factory, timeout_override):
+    desk = DeskNode(
+        specs=[DeskSpec(bot=tf, symbol="BTCUSDT", timeframe=tf, strategy_cls=AlwaysLong)
+               for tf in ("1m", "1h")],
+        session_factory=session_factory, seed_history=lambda *_: [],
+        **({"feed_stale_after_s": timeout_override} if timeout_override else {}),
+    )
+    desk.build()
+    fast, slow = (desk.feed_health[tf] for tf in ("1m", "1h"))
+    assert [fast.timeout_s, slow.timeout_s] == ([120.0, 5_400.0] if timeout_override is None else [600.0, 600.0])
+
+
 def test_replay_flows_through_real_engine_into_provenance(session_factory):
     """End-to-end: replayed bars -> harness strategy -> sandbox fills ->
     ledger rows. Asserts the full data path exists, not any particular trade

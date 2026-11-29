@@ -30,7 +30,6 @@ def _desk(
     specs = [_spec()]
     return SimpleNamespace(
         specs=specs,
-        feed_stale_after_s=stale_after,
         feed_health=feed_health or {"scalp": FeedHealth(timeout_s=stale_after)},
         instrument_ids=instrument_ids or {"scalp": "BTCUSDT-PERP.BINANCE"},
         quote_beats=quote_beats,
@@ -148,6 +147,26 @@ def test_quote_liveness_window_boundary():
         quote_beats={"BTCUSDT-PERP.BINANCE": now - QUOTE_ALIVE_S - 1},
     )
     assert feed_watchdog_verdict(desk, started_monotonic=now - 7300) is None
+
+
+def test_mixed_timeframes_do_not_restart_a_healthy_slower_stream(monkeypatch):
+    now = 10_000.0
+    monkeypatch.setattr("trading.desk.runner.time.monotonic", lambda: now)
+    fast = FeedHealth(timeout_s=120.0, clock=lambda: now)
+    slow = FeedHealth(timeout_s=5_400.0, clock=lambda: now)
+    fast.beat()
+    instrument = "BTCUSDT-PERP.BINANCE"
+    desk = _desk(
+        stale_after=120.0, feed_health={"fast": fast, "slow": slow},
+        instrument_ids={"fast": instrument, "slow": instrument}, quote_beats={instrument: now},
+    )
+    desk.specs = [_spec("fast"), _spec("slow")]
+    assert feed_watchdog_verdict(desk, started_monotonic=now - 900) is None
+
+    fast._last_beat = now - 300
+    verdict = feed_watchdog_verdict(desk, started_monotonic=now - 900)
+    assert verdict and verdict["bot"] == "fast"
+    assert verdict["stale_after_s"] == 120.0
 
 
 def test_stale_for_semantics():

@@ -81,7 +81,9 @@ def test_manual_halt_check_reads_the_control_book(session_factory):
 def test_reset_watermarks_only_actually_tripped_latches(session_factory):
     """A re-arm must not re-floor an already-clear bot's peak: a fresh
     kill_reset watermark makes the boot reconstruction discard the peak
-    and grants a deeper loss budget. Only latches that were True get one."""
+    and grants a deeper loss budget. A latch that is False but never got
+    its watermark (a reset interrupted mid-sweep) still gets one, or the
+    boot would restore the pre-reset peak and re-trip."""
     from trading.models import get_state, set_state
     from trading.risk import reset_kill_state
 
@@ -89,6 +91,8 @@ def test_reset_watermarks_only_actually_tripped_latches(session_factory):
     try:
         set_state(session, "kill_tripped/tripped-bot", True)
         set_state(session, "kill_tripped/already-clear", False)
+        set_state(session, "kill_reset/already-clear", {"reset_wall_iso": "2026-01-01"})
+        set_state(session, "kill_tripped/interrupted", False)  # cleared, watermark lost
     finally:
         session.close()
 
@@ -97,9 +101,50 @@ def test_reset_watermarks_only_actually_tripped_latches(session_factory):
     session = session_factory()
     try:
         assert get_state(session, "kill_reset/tripped-bot") is not None
-        assert get_state(session, "kill_reset/already-clear") is None
+        assert get_state(session, "kill_reset/already-clear") == {"reset_wall_iso": "2026-01-01"}
+        assert get_state(session, "kill_reset/interrupted") is not None
     finally:
         session.close()
+
+
+def test_failed_hl_sweep_leaves_the_shared_halt_on(tmp_path, monkeypatch):
+    """The Hyperliquid sweep runs before the shared-halt reset, so its
+    failure stops the endpoint before any clearance commits — the halt
+    stays on rather than a cleared halt with no audit row."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.routers.trading import get_trading_db, router
+    from trading.models import init_schema, make_engine, make_session_factory
+    from trading.risk import killswitch_state, set_killswitch
+
+    monkeypatch.setenv("TRADING_ENGINE_TOKEN", "test-write-token")
+    engine = make_engine("sqlite://")
+    init_schema(engine)
+    sf = make_session_factory(engine)
+
+    def override():
+        db = sf()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_trading_db] = override
+    c = TestClient(app, raise_server_exceptions=False)
+    c.headers["Authorization"] = "Bearer test-write-token"
+
+    set_killswitch(sf, True, note="halted")
+    hl_dir = tmp_path / "hl"
+    hl_dir.mkdir()
+    (hl_dir / "desk.db").write_text("not sqlite")  # exists → sweep runs → fails
+    monkeypatch.setattr("trading.desk.runner.hyperliquid_paper_dir", lambda: hl_dir)
+
+    r = c.post("/api/trading/kill-switch", json={"enabled": False, "note": "re-arm"})
+    assert r.status_code >= 500
+    assert killswitch_state(sf)["tripped"] is True
 
 
 def test_reset_kill_state_without_any_trip_is_a_noop(session_factory):

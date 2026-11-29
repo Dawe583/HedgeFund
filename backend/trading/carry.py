@@ -272,7 +272,10 @@ def evaluate_carry_candidate(
     try:
         fr, perp, spot = _load_tapes(research_db, symbol)
         if phase == "A":
+            last_bar = OOS_SPLIT - pd.Timedelta(BAR_INTERVAL)
             perp, spot = perp.loc[perp.index < OOS_SPLIT], spot.loc[spot.index < OOS_SPLIT]
+            if any(not {CERTIFIABLE_FUNDING_START, last_bar}.issubset(leg.index) for leg in (perp, spot)):
+                raise CarryTapeError("paired candles must span the declared phase A window")
         result = run_carry_book(
             fr, perp, spot,
             regime_n=candidate.params.get("regime_n"),

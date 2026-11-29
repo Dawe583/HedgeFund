@@ -109,6 +109,7 @@ def test_invalid_tape_is_ledgered_as_untestable(monkeypatch):
 
 def test_phase_a_only_requires_in_sample_coverage(monkeypatch):
     funding, perp, spot = _tapes([0.001] * 5, first=OOS_SPLIT - pd.Timedelta(hours=16))
+    monkeypatch.setattr(carry, "CERTIFIABLE_FUNDING_START", spot.index[0])
     monkeypatch.setattr(carry, "_load_tapes", lambda *_: (funding.drop(index=2), perp, spot))
     conn = open_ledger(":memory:")
     candidate = carry_candidates()[-1]
@@ -121,4 +122,18 @@ def test_phase_a_only_requires_in_sample_coverage(monkeypatch):
     assert pd.Timestamp(phase_a["data_end"]) < OOS_SPLIT
     assert phase_b["verdict"] == "untestable"
     assert "exactly once" in phase_b["reasons_json"]
+    conn.close()
+
+
+@pytest.mark.parametrize("missing_bar", [0, 3])
+def test_phase_a_rejects_missing_boundary_candle(monkeypatch, missing_bar):
+    funding, perp, spot = _tapes([0.001] * 5, first=OOS_SPLIT - pd.Timedelta(hours=16))
+    monkeypatch.setattr(carry, "CERTIFIABLE_FUNDING_START", spot.index[0])
+    monkeypatch.setattr(carry, "_load_tapes", lambda *_: (funding, perp, spot.drop(spot.index[missing_bar])))
+    conn = open_ledger(":memory:")
+    row = carry.evaluate_carry_candidate(conn, carry_candidates()[-1], phase="A",
+                                         research_db="unused", seed=42, symbol="BTCUSDT")
+
+    assert row["verdict"] == "untestable"
+    assert "declared phase A window" in row["reasons_json"]
     conn.close()

@@ -4,16 +4,18 @@ The router is exercised on its own small FastAPI app against a throwaway
 database — the owner's data.db never appears in this suite.
 """
 
+import datetime as dt
 import json
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.routers.trading import get_trading_db, router
+from app.routers.trading import HEARTBEAT_ALIVE_S, get_trading_db, router
 from trading.models import (
     BacktestRun,
     BacktestValidation,
+    BotStatus,
     init_schema,
     make_engine,
     make_session_factory,
@@ -85,6 +87,37 @@ def test_status_is_first_class_offline(client):
     assert body["db_ok"] is True
     assert body["strategies_registered"] == 0
     assert body["validations_total"] == 0
+
+
+@pytest.mark.parametrize(
+    ("bots", "expected_state"),
+    [
+        ([(True, 5)], "running"),
+        ([(False, 5)], "offline"),
+        ([(True, HEARTBEAT_ALIVE_S + 5)], "offline"),
+        ([(True, 10), (False, 5)], "running"),
+        ([(True, HEARTBEAT_ALIVE_S + 5), (False, 5)], "offline"),
+    ],
+    ids=["active", "clean-stop", "crash-expired", "other-bot-active", "stale-bot-and-clean-stop"],
+)
+def test_status_requires_a_running_bot_with_a_recent_heartbeat(client, bots, expected_state):
+    c, sf = client
+    now = dt.datetime.now(dt.UTC)
+    with sf() as session:
+        for i, (running, age) in enumerate(bots):
+            session.add(BotStatus(
+                name=f"desk-bot-{i}", running=running,
+                last_heartbeat=now - dt.timedelta(seconds=age),
+            ))
+        session.add(BotStatus(name="__state/rails", running=True, last_heartbeat=now))
+        session.commit()
+
+    response = c.get("/api/trading/status")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["engine_state"] == expected_state
+    latest = now - dt.timedelta(seconds=min(age for _, age in bots))
+    assert dt.datetime.fromisoformat(body["last_tick_at"]).replace(tzinfo=dt.UTC) == latest
 
 
 def test_strategies_lists_four_ported_bots(client):

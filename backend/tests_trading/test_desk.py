@@ -17,6 +17,7 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -75,6 +76,21 @@ def _candles_from_df(df):
         }
         for ts, r in df.iterrows()
     ]
+
+
+def test_gap_backfill_counts_only_on_grid_bars_and_appends_them_in_order():
+    raw = _ohlcv(n=5)
+    first, one, two, missing, latest = _candles_from_df(raw)
+    off_grid = dict(missing, open_time=missing["open_time"] + pd.Timedelta(hours=1))
+    frame = IncrementalFrame(pd.Timedelta(hours=4).value,
+                             backfill=lambda *_: [two, off_grid, one, one, latest])
+    frame.seed([first])
+    frame.on_bar_close(SimpleNamespace(ts_event=latest["open_time"].value, **latest))
+
+    assert list(frame.frame().index) == [first["open_time"], one["open_time"],
+                                         two["open_time"], latest["open_time"]]
+    assert frame.backfilled_bars == 2
+    assert frame.missed_bars == 1
 
 
 @pytest.fixture()

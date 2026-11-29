@@ -161,16 +161,17 @@ class IncrementalFrame:
         except Exception:
             log.exception("backfill fetch failed — gap stays missed")
             return missing
-        # strictly-inside filter: REST windows are inclusive and the source
-        # cannot be trusted to exclude the boundary bars — the left one
-        # already sits in the frame, the right one is the live bar whose own
-        # append follows this insertion. Anything outside the open interval
-        # (after, before) is not this gap's to insert.
-        rows = [
-            r for r in rows
-            if after_open_ns < self._key_ns(r["open_time"]) < before_open_ns
-        ]
-        recovered = self._insert_backfilled(rows)
+        # REST windows can include the boundary bars; only count slots inside the gap.
+        on_grid = []
+        for row in rows:
+            key = self._key_ns(row["open_time"])
+            if (
+                after_open_ns < key < before_open_ns
+                and (key - after_open_ns) % self._interval_ns == 0
+            ):
+                on_grid.append((key, row))
+        on_grid.sort(key=lambda item: item[0])
+        recovered = self._insert_backfilled([row for _, row in on_grid])
         self.backfilled_bars += recovered
         if recovered:
             log.warning(

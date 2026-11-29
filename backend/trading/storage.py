@@ -133,10 +133,12 @@ def load_candles_df(
     chunk: int = 5000,
     *,
     venue: str | None = None,
+    open_before: dt.datetime | None = None,
 ) -> pd.DataFrame:
     """Load candles ordered by time. Reads in keyset pages — large tables
     (40k+ rows of 1m) would otherwise die on managed-Postgres poolers that
-    reset long-running single-result transfers.
+    reset long-running single-result transfers. `open_before` is exclusive
+    and also bounds venue discovery.
 
     Venue resolution: explicit `venue` selects exactly that tape. Without it,
     one stored venue is used unambiguously; several resolve by VENUE_PREFERENCE
@@ -145,7 +147,10 @@ def load_candles_df(
     a warning is logged whenever a choice had to be made — silent venue
     mixing is the failure mode this schema exists to end (analysis F-3).
     """
-    q0 = select(Candle.venue).where(Candle.symbol == symbol, Candle.timeframe == timeframe).distinct()
+    filters = [Candle.symbol == symbol, Candle.timeframe == timeframe]
+    if open_before is not None:
+        filters.append(Candle.open_time < open_before)
+    q0 = select(Candle.venue).where(*filters).distinct()
     venues = [r[0] for r in session.execute(q0).all() if r[0] is not None]
     chosen = venue
     if chosen is None:
@@ -165,7 +170,7 @@ def load_candles_df(
     while True:
         q = (
             select(Candle)
-            .where(Candle.symbol == symbol, Candle.timeframe == timeframe)
+            .where(*filters)
             .order_by(Candle.open_time)
         )
         if chosen is not None:

@@ -91,16 +91,37 @@ def research_docs() -> str:
 
 
 def bench_results(bench_path: Path | None = None) -> str:
+    import pandas as pd
+
+    from trading.alpha_bench import METHODOLOGY, phase_a_open_cutoff
+
+    def phase_a(row: dict) -> bool:
+        try:
+            tape = row["tape"]
+            last = tape["last_bar"]
+            venues = tape["venues"]
+            return (
+                row["methodology"] == METHODOLOGY and tape["phase"] == "A"
+                and isinstance(last, str)
+                and isinstance(venues, dict) and venues.keys() == set(tape["symbols"])
+                and pd.to_datetime(last, utc=True) < phase_a_open_cutoff(tape["timeframe"], venues)
+            )
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return False
+
     paths = (bench_path,) if bench_path is not None else (
         Path("/tmp/alpha-bench-crypto-4h.json"), Path("/tmp/alpha-bench-equity-1d.json"),
     )
+    rejected = False
     for p in paths:
         if bench_path is None and not p.exists():
             continue
         rows = json.loads(p.read_text())
+        if not isinstance(rows, list) or not rows or not all(phase_a(row) for row in rows):
+            rejected = True
+            continue
         alive = [r for r in rows if r.get("verdict") in ("alive", "reversed")]
-        methodology = rows[0].get("methodology", "legacy IID, unadjusted") if rows else "n/a"
-        lines = [f"--- alpha bench {p.name}: {len(rows)} factors, {len(alive)} shortlisted ({methodology}) ---"]
+        lines = [f"--- alpha bench {p.name}: {len(rows)} factors, {len(alive)} shortlisted ({METHODOLOGY}) ---"]
         for r in sorted(alive, key=lambda x: -abs(x.get("mean_ic", 0)))[:30]:
             adjusted = r.get("p_value_adjusted")
             p_adj = f"{adjusted:.3g}" if adjusted is not None else "n/a"
@@ -108,6 +129,8 @@ def bench_results(bench_path: Path | None = None) -> str:
                 f"{r['alpha']} | {r['verdict']} | mean_ic {r['mean_ic']:.4f} | adjusted p {p_adj} | {r.get('theme', '')}"
             )
         return "\n".join(lines)
+    if rejected:
+        return "(alpha bench artifact lacks valid phase-A bounds; rerun the screen)"
     return "(alpha bench results not yet available)"
 
 

@@ -102,12 +102,15 @@ cd backend && uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ```bash
 # Terminal B: confirm Terminal A owned the port and completed startup first.
-for route in health trading/status trading/positions trading/rails \
-  trading/divergence trading/predictions/latest ledger/budgets; do
-  printf '\n%s\n' "$route"
-  curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:8000/api/$route" ||
-    { printf 'Stop: %s failed\n' "$route"; break; }
-done
+(
+  set -eu
+  for route in health trading/status trading/positions trading/rails \
+    trading/divergence trading/predictions/latest ledger/budgets; do
+    printf '\n%s\n' "$route"
+    curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:8000/api/$route" ||
+      { printf 'Stop: %s failed\n' "$route" >&2; exit 1; }
+  done
+)
 ```
 
 **Pass:** All endpoints respond with JSON; on a fresh scratch DB there are no

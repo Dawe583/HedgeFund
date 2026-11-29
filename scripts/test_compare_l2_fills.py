@@ -42,3 +42,7 @@ class FillComparisonTests(unittest.TestCase):
         resting = compare(self.events, lots=2)["resting"]["hftbacktest"]
         self.assertEqual(resting["filled_lots"], 1)
         self.assertEqual(resting["average_price_usdt"], 9999.9)
+
+    def test_ignores_empty_snapshot_levels_instead_of_using_them_as_quotes(self):
+        self.events.insert(1, Event(self.before, "snapshot", "bid", 100010, 0))
+        self.assertEqual(compare(self.events, lots=2)["resting"]["limit_usdt"], 9999.9)

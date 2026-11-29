@@ -210,9 +210,9 @@ def compare(events: list[Event], *, lots: int) -> dict:
             raise ValueError("invalid side, price or quantity on the tape")
         if (row.kind == "snapshot") != (row.ns == ns):
             raise ValueError("a single initial snapshot must occur strictly before subsequent updates")
-        if (trade or row.kind == "snapshot") and row.lots == 0:
-            raise ValueError("snapshot levels and trades need positive quantity")
-        if row.kind == "snapshot":
+        if trade and row.lots == 0:
+            raise ValueError("trades need positive quantity")
+        if row.kind == "snapshot" and row.lots:
             if row.ticks in book[row.side]:
                 raise ValueError("duplicate price in the initial snapshot")
             book[row.side][row.ticks] = row.lots
@@ -230,6 +230,7 @@ def compare(events: list[Event], *, lots: int) -> dict:
         "initial_bid_lots": book["bid"][bid], "initial_ask_lots": book["ask"][ask],
         "hftbacktest_version": version("hftbacktest"), "nautilus_version": version("nautilus-trader"),
     }
+    events = [row for row in events if row.kind != "snapshot" or row.lots]
     for name, price, resting in (("marketable", ask, False), ("resting", bid, True)):
         report[name] = {
             "limit_usdt": float(price * TICK),

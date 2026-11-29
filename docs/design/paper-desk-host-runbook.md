@@ -178,8 +178,9 @@ journalctl -u hedgefund-ops-check --since today --no-pager
 
 **Expected:** health 200; **each** unit active — `is-active` exits 0
 when any one unit is, so read the lines; a live heartbeat on
-`/api/trading/status` (aging < a heartbeat interval — the same truth
-the dashboard lamp reads); backup timer producing a copy every 15 min
+`/api/trading/status` (fresh within 120 s — the same tolerance the
+dashboard lamp uses, twice the 60-second STATUS cadence); backup
+timer producing a copy every 15 min
 under `~/hedgefund-backups` and (once `HEDGEFUND_BACKUP_DEST` + ssh
 keys are set) an off-Pi copy.
 

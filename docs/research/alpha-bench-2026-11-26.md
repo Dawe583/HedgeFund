@@ -1,5 +1,8 @@
 # Alpha bench — the vendored zoo measured on our universes
 
+This is the historical IID screen. For new runs, see the
+[HAC/Holm screen and tool shortlist](open-source-quant-tools.md).
+
 Date: 2026-11-26. Methodology: the Vibe-Trading CSI 300 study's own filter
 (mean IC > 0.02, t-stat > 2, positive share >= 55%) applied to rank IC
 against forward returns, honestly adapted — the bench measures what alphas

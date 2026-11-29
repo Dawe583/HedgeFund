@@ -1,12 +1,9 @@
 """Alpha bench — the vendored factor zoos measured on OUR universes.
 
-Methodology follows the Vibe-Trading CSI 300 study (MIT, wiki/research-lab):
-each alpha is scored by its cross-sectional rank IC against forward returns,
-then classified:
-
-    alive    — mean IC > 0.02, t-stat > 2, 55%+ of periods positive
-    reversed — same significance with negative mean IC (contrarian signal)
-    dead     — everything else
+The Vibe-Trading CSI 300 study's rank IC and practical effect thresholds
+are retained. Inference uses Newey–West standard errors across bars and
+Holm correction across the factor family, not the study's IID t-statistic.
+This is a factor screen, not a trading or out-of-sample validation gate.
 
 The honest differences from their study, declared: our universes are small
 (10 crypto / 6 equity-index-metals vs CSI 300), so cross-sectional ranks
@@ -21,6 +18,7 @@ and the honest ceiling for a 6-16 asset universe.
 
 from __future__ import annotations
 
+import argparse
 import importlib
 import json
 import pkgutil
@@ -31,8 +29,12 @@ import pandas as pd
 import trading.factors.zoo.alpha101 as alpha101_pkg
 import trading.factors.zoo.gtja191 as gtja191_pkg
 
+METHODOLOGY = "rank-ic-hac-holm-v1"
 
-def load_panel(research_db: str, symbols: list[str], timeframe: str) -> dict[str, pd.DataFrame]:
+
+def load_panel(
+    research_db: str, symbols: list[str], timeframe: str, *, venue: str | None = None,
+) -> dict[str, pd.DataFrame]:
     """Wide OHLCV panel: column per symbol, aligned on the union index,
     forward-filled — the zoo's input contract. Rows where fewer than half
     the universe has data are dropped rather than filled into fiction."""
@@ -44,7 +46,7 @@ def load_panel(research_db: str, symbols: list[str], timeframe: str) -> dict[str
     frames = {}
     with sf() as session:
         for sym in symbols:
-            df = load_candles_df(session, sym, timeframe)
+            df = load_candles_df(session, sym, timeframe, venue=venue)
             if not df.empty:
                 frames[sym] = df
     engine.dispose()
@@ -89,44 +91,41 @@ def iter_zoo():
 
 def rank_ic_series(alpha_out: pd.DataFrame, fwd: pd.DataFrame) -> pd.Series:
     """Per-bar Spearman rank correlation between alpha values and forward
-    returns across the universe — the information coefficient series."""
-    common = alpha_out.index.intersection(fwd.index)
-    a = alpha_out.loc[common]
-    f = fwd.loc[common]
-    ics = []
-    idx = []
-    for i in range(len(common)):
-        ar = a.iloc[i].rank()
-        fr = f.iloc[i].rank()
-        valid = ar.notna() & fr.notna()
-        if valid.sum() < 4:
-            continue
-        ic = ar[valid].corr(fr[valid])
-        if np.isfinite(ic):
-            ics.append(ic)
-            idx.append(common[i])
-    return pd.Series(ics, index=idx)
+    returns. Rank only jointly observed assets, keeping missing bars as NaN."""
+    alpha = alpha_out.reindex_like(fwd)
+    paired = np.isfinite(alpha) & np.isfinite(fwd)
+    ar = alpha.where(paired).rank(axis=1)
+    fr = fwd.where(paired).rank(axis=1)
+    ar = ar.sub(ar.mean(axis=1), axis=0)
+    fr = fr.sub(fr.mean(axis=1), axis=0)
+    denom = np.sqrt(ar.pow(2).sum(axis=1) * fr.pow(2).sum(axis=1))
+    return (ar * fr).sum(axis=1).div(denom.where((paired.sum(axis=1) >= 4) & (denom > 0)))
 
 
-def classify(ic: pd.Series, horizon: int) -> dict:
-    """alive / reversed / dead from the IC series, Vibe's filter exactly."""
-    n = len(ic)
-    if n < 30:
-        return {"verdict": "untestable", "n_periods": n, "reason": "fewer than 30 measured periods"}
-    mean_ic = float(ic.mean())
-    tstat = float(mean_ic / (ic.std() + 1e-12) * np.sqrt(n))
-    pos_share = float((ic > 0).mean())
-    out = {
-        "mean_ic": round(mean_ic, 4), "tstat": round(tstat, 2),
-        "positive_share": round(pos_share, 3), "n_periods": n, "horizon": horizon,
+def _measure_ic(ic: pd.Series, horizon: int) -> dict:
+    from statsmodels.regression.linear_model import OLS
+
+    observed = ic.notna()
+    measured = ic[observed]
+    n = len(measured)
+    # shortcut: a minimum of five horizons is a screening floor, not calibrated power.
+    minimum = max(30, 5 * horizon)
+    if n < minimum:
+        return {"verdict": "untestable", "n_periods": n, "reason": f"fewer than {minimum} measured periods"}
+
+    lags = max(horizon - 1, int(4 * (n / 100) ** (2 / 9)))
+    # Zero-weight missing bars so they do not enter the mean or collapse time lags.
+    fit = OLS(ic.fillna(0.0).to_numpy(), observed.to_numpy(dtype=float)).fit(
+        cov_type="HAC", cov_kwds={"maxlags": lags}, use_t=False,
+    )
+    if not np.isfinite(fit.bse[0]) or fit.bse[0] <= 1e-12:
+        return {"verdict": "untestable", "n_periods": n, "reason": "degenerate HAC standard error"}
+    return {
+        "mean_ic": float(fit.params[0]), "tstat": float(fit.tvalues[0]),
+        "p_value": float(fit.pvalues[0]), "hac_lags": lags, "n_periods": n,
+        "positive_share": float((measured > 0).mean()),
+        "negative_share": float((measured < 0).mean()),
     }
-    if abs(tstat) > 2 and pos_share >= 0.55 and mean_ic > 0.02:
-        out["verdict"] = "alive"
-    elif abs(tstat) > 2 and (1 - pos_share) >= 0.55 and mean_ic < -0.02:
-        out["verdict"] = "reversed"
-    else:
-        out["verdict"] = "dead"
-    return out
 
 
 def run_bench(
@@ -136,14 +135,28 @@ def run_bench(
     *,
     horizon: int = 1,
     alpha_ids: list[str] | None = None,
+    venue: str | None = None,
 ) -> list[dict]:
-    """The full bench: every zoo alpha against forward `horizon`-bar returns."""
-    panel = load_panel(research_db, symbols, timeframe)
+    """Screen one declared factor family on forward `horizon`-bar returns."""
+    from statsmodels.stats.multitest import multipletests
+
+    if horizon < 1:
+        raise ValueError("horizon must be positive")
+    if len(set(symbols)) < 4:
+        raise ValueError("at least four distinct symbols are required")
+    zoo = list(iter_zoo())
+    wanted = set(alpha_ids) if alpha_ids is not None else {alpha_id for alpha_id, _, _ in zoo}
+    unknown = wanted - {alpha_id for alpha_id, _, _ in zoo}
+    if unknown:
+        raise ValueError(f"unknown alphas: {sorted(unknown)}")
+    panel = load_panel(research_db, symbols, timeframe, venue=venue)
+    missing = set(symbols) - set(panel["close"].columns)
+    if missing:
+        raise ValueError(f"unavailable symbols on declared tape: {sorted(missing)}")
     fwd = panel["close"].shift(-horizon) / panel["close"] - 1.0
     rows = []
-    wanted = set(alpha_ids) if alpha_ids else None
-    for alpha_id, compute, meta in iter_zoo():
-        if wanted and alpha_id not in wanted:
+    for alpha_id, compute, meta in zoo:
+        if alpha_id not in wanted:
             continue
         try:
             out = compute(panel)
@@ -155,10 +168,45 @@ def run_bench(
                 rows.append({"alpha": alpha_id, "verdict": "untestable", "reason": f"finite share {finite_share:.2f}"})
                 continue
             ic = rank_ic_series(out, fwd)
-            verdict = classify(ic, horizon)
-            verdict["alpha"] = alpha_id
-            verdict["theme"] = ",".join(meta.get("theme", [])[:2]) if isinstance(meta.get("theme"), list) else ""
-            rows.append(verdict)
+            stats = _measure_ic(ic, horizon)
+            stats["alpha"] = alpha_id
+            stats["theme"] = ",".join(meta["theme"][:2]) if isinstance(meta.get("theme"), list) else ""
+            rows.append(stats)
         except Exception as exc:
             rows.append({"alpha": alpha_id, "verdict": "untestable", "reason": f"{type(exc).__name__}: {str(exc)[:80]}"})
+    if not rows:
+        return rows
+    # Untestable factors still count toward the prespecified family size.
+    rejected, adjusted, _, _ = multipletests([r.get("p_value", 1.0) for r in rows], method="holm")
+    for row, significant, p_adjusted in zip(rows, rejected, adjusted, strict=True):
+        row.update(methodology=METHODOLOGY, family_size=len(rows), horizon=horizon)
+        if "p_value" not in row:
+            continue
+        row["p_value_adjusted"] = float(p_adjusted)
+        if significant and row["mean_ic"] > 0.02 and row["positive_share"] >= 0.55:
+            row["verdict"] = "alive"
+        elif significant and row["mean_ic"] < -0.02 and row["negative_share"] >= 0.55:
+            row["verdict"] = "reversed"
+        else:
+            row["verdict"] = "dead"
     return rows
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", required=True, help="SQLAlchemy URL for the research database")
+    parser.add_argument("--symbols", required=True, help="comma-separated symbols")
+    parser.add_argument("--timeframe", required=True)
+    parser.add_argument("--venue", required=True, help="use one venue for the entire universe")
+    parser.add_argument("--horizon", type=int, default=1, help="forward return in bars")
+    args = parser.parse_args()
+    symbols = list(dict.fromkeys(s.strip().upper() for s in args.symbols.split(",") if s.strip()))
+    try:
+        rows = run_bench(args.db, symbols, args.timeframe, horizon=args.horizon, venue=args.venue)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print(json.dumps(rows, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

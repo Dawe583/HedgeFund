@@ -97,10 +97,13 @@ def bench_results() -> str:
             continue
         rows = json.loads(p.read_text())
         alive = [r for r in rows if r.get("verdict") in ("alive", "reversed")]
-        lines = [f"--- alpha bench {p.name}: {len(rows)} alphas measured, {len(alive)} significant ---"]
+        methodology = rows[0].get("methodology", "legacy IID, unadjusted") if rows else "n/a"
+        lines = [f"--- alpha bench {p.name}: {len(rows)} factors, {len(alive)} shortlisted ({methodology}) ---"]
         for r in sorted(alive, key=lambda x: -abs(x.get("mean_ic", 0)))[:30]:
+            adjusted = r.get("p_value_adjusted")
+            p_adj = f"{adjusted:.3g}" if adjusted is not None else "n/a"
             lines.append(
-                f"{r['alpha']} | {r['verdict']} | mean_ic {r.get('mean_ic')} | tstat {r.get('tstat')} | pos {r.get('positive_share')} | {r.get('theme', '')}"
+                f"{r['alpha']} | {r['verdict']} | mean_ic {r['mean_ic']:.4f} | adjusted p {p_adj} | {r.get('theme', '')}"
             )
         return "\n".join(lines)
     return "(alpha bench results not yet available)"

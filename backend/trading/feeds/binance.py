@@ -120,7 +120,8 @@ async def fetch_klines(
         raise ValueError(f"unknown market {market!r} — use one of {sorted(MARKET_META)}")
     if interval not in TF_MS:
         raise ValueError(f"unsupported interval {interval}")
-    end = end or dt.datetime.now(dt.UTC)
+    now = dt.datetime.now(dt.UTC)
+    end = min(end, now) if end is not None else now
     start = start or end - dt.timedelta(days=days or 30)
     params = {
         "symbol": symbol.upper(),

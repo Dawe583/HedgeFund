@@ -5,7 +5,9 @@ All endpoints are public (no key). Powers the Coinglass-style panel.
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
+import math
 
 import httpx
 
@@ -155,34 +157,52 @@ async def full_intel(symbol: str = "BTCUSDT") -> dict:
 
 
 async def funding_history_full(symbol: str, days: int) -> list[dict]:
-    """The complete funding-rate history for a symbol, paginated backwards
-    from now — the F2 family's raw ingestion. 1000 rows per request, three
-    settlements a day, so a 3-year pull is a handful of round trips. Each
-    row: funding_time (UTC), rate as a signed decimal fraction, mark_price.
-    Rows are venue truth, unparsed beyond types — provenance beats comfort."""
-    import datetime as dt
-
+    """Fetch the research lookback through one captured UTC cutoff."""
     end_ms = int(dt.datetime.now(dt.UTC).timestamp() * 1000)
-    start_ms = end_ms - days * 86_400_000
+    return await fetch_funding_settlements(symbol, end_ms - days * 86_400_000, end_ms)
+
+
+async def fetch_funding_settlements(symbol: str, start_ms: int, end_ms: int) -> list[dict]:
+    """Fetch realized funding (decimal rates, exact UTC times) in an inclusive window.
+
+    A missing historical mark keeps the storage sentinel 0.0, ineligible for fill certification.
+    """
+    if not 0 <= start_ms <= end_ms:
+        raise ValueError("invalid funding settlement window")
+    symbol = symbol.upper()
+    page_size = 1000
     out: list[dict] = []
     cursor = start_ms
     async with httpx.AsyncClient(timeout=15) as client:
-        while cursor < end_ms:
+        while cursor <= end_ms:
             r = await client.get(
                 f"{FAPI}/fapi/v1/fundingRate",
-                params={"symbol": symbol.upper(), "startTime": cursor, "limit": 1000},
+                params={"symbol": symbol, "startTime": cursor, "endTime": end_ms, "limit": page_size},
             )
             r.raise_for_status()
             rows = r.json()
+            if not isinstance(rows, list):
+                raise ValueError(f"invalid funding settlement response for {symbol}")
             if not rows:
                 break
             for row in rows:
+                try:
+                    ts = row["fundingTime"]
+                    rate = float(row["fundingRate"])
+                    raw_mark = row.get("markPrice")
+                    mark = float(raw_mark) if raw_mark not in (None, "") else None
+                    if (row["symbol"] != symbol or type(ts) is not int or not cursor <= ts <= end_ms
+                            or not math.isfinite(rate)
+                            or (mark is not None and (not math.isfinite(mark) or mark <= 0))):
+                        raise ValueError
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise ValueError(f"invalid funding settlement row for {symbol}") from exc
                 out.append({
-                    "funding_time": dt.datetime.fromtimestamp(int(row["fundingTime"]) / 1000, dt.UTC),
-                    "rate": float(row["fundingRate"]),
-                    "mark_price": float(row.get("markPrice") or 0.0),
+                    "funding_time": dt.datetime.fromtimestamp(ts // 1000, dt.UTC).replace(
+                        microsecond=ts % 1000 * 1000,
+                    ),
+                    "rate": rate,
+                    "mark_price": mark if mark is not None else 0.0,
                 })
-            cursor = int(rows[-1]["fundingTime"]) + 1
-            if len(rows) < 1000:
-                break
+                cursor = ts + 1
     return out

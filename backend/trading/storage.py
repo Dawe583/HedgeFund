@@ -24,11 +24,11 @@ def _ts(value) -> int:
     return int(pd.Timestamp(value).timestamp())
 
 
-def _insert_stmt(session: Session):
+def _insert_stmt(session: Session, model=Candle):
     bind = session.get_bind()
     if bind is not None and hasattr(bind, "dialect") and bind.dialect.name == "postgresql":
-        return pg_insert(Candle)
-    return sqlite_insert(Candle)
+        return pg_insert(model)
+    return sqlite_insert(model)
 
 
 def upsert_candles(
@@ -253,15 +253,13 @@ def upsert_funding_rates(session: Session, symbol: str, rows: list[dict]) -> int
         {"symbol": symbol, "funding_time": r["funding_time"], "rate": r["rate"], "mark_price": r["mark_price"]}
         for r in rows
     ]
-    before = session.query(FundingRate).filter_by(symbol=symbol).count()
-    for row in fresh:
-        exists = (
-            session.query(FundingRate)
-            .filter_by(symbol=row["symbol"], funding_time=row["funding_time"])
-            .first()
+    inserted = 0
+    for i in range(0, len(fresh), 200):
+        stmt = (
+            _insert_stmt(session, FundingRate)
+            .values(fresh[i:i + 200])
+            .on_conflict_do_nothing(index_elements=["symbol", "funding_time"])
         )
-        if not exists:
-            session.add(FundingRate(**row))
+        inserted += int(session.execute(stmt).rowcount or 0)
     session.commit()
-    after = session.query(FundingRate).filter_by(symbol=symbol).count()
-    return after - before
+    return inserted

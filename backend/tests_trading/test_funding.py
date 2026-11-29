@@ -1,5 +1,9 @@
+import datetime as dt
 import math
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
+import httpx
 import pandas as pd
 import pytest
 
@@ -10,6 +14,95 @@ from trading.research import validate_core
 
 _DAY = pd.Timedelta(days=1)
 _HOUR = pd.Timedelta(hours=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_page", [999, 1000])
+async def test_realized_funding_requests_keep_a_fixed_cutoff_and_preserve_precision(monkeypatch, first_page):
+    from trading.feeds import binance_futures
+
+    floor = 1_767_225_600_000
+    end = floor + 1_000
+    seen = []
+
+    def respond(request):
+        seen.append(dict(request.url.params))
+        start = int(request.url.params["startTime"])
+        count = first_page if start == floor else 1
+        return httpx.Response(200, json=[
+            {"symbol": "BTCUSDT", "fundingTime": ts,
+             "fundingRate": "-0.00001234", "markPrice": "101.23"}
+            for ts in range(start, min(start + count, end + 1))
+        ])
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(binance_futures.httpx, "AsyncClient", lambda **_: client)
+    rows = await binance_futures.fetch_funding_settlements("btcusdt", floor, end)
+    starts = [floor, *range(floor + first_page, end + 1)]
+    assert [(p["startTime"], p["endTime"]) for p in seen] == [(str(start), str(end)) for start in starts]
+    assert len(rows) == 1_001
+    assert rows[-1]["funding_time"] == dt.datetime.fromtimestamp(end / 1000, dt.UTC)
+    assert rows[-1]["rate"] == -0.00001234
+    assert rows[-1]["mark_price"] == 101.23
+
+
+@pytest.mark.asyncio
+async def test_realized_funding_keeps_rates_without_historical_marks(monkeypatch):
+    from trading.feeds import binance_futures
+
+    floor = 1_767_225_600_000
+    next_settlement = floor + 8 * 3_600_000
+    raw = {"symbol": "BTCUSDT", "fundingRate": "0.0001"}
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=[
+        dict(raw, fundingTime=floor, markPrice=""),
+        dict(raw, fundingTime=next_settlement, markPrice="101.23"),
+    ]))
+    client = httpx.AsyncClient(transport=transport)
+    monkeypatch.setattr(binance_futures.httpx, "AsyncClient", lambda **_: client)
+    rows = await binance_futures.fetch_funding_settlements("BTCUSDT", floor, next_settlement)
+    assert [r["mark_price"] for r in rows] == [0.0, 101.23]
+    assert [r["rate"] for r in rows] == [0.0001, 0.0001]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("override", [
+    {"markPrice": "0"}, {"fundingRate": "NaN"}, {"symbol": "ETHUSDT"},
+    {"fundingTime": 1_767_225_600_002},
+])
+async def test_realized_funding_rejects_unusable_venue_rows(monkeypatch, override):
+    from trading.feeds import binance_futures
+
+    floor = 1_767_225_600_000
+    row = {"symbol": "BTCUSDT", "fundingTime": floor, "fundingRate": "0.0001", "markPrice": "101.23"}
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=[dict(row, **override)]))
+    client = httpx.AsyncClient(transport=transport)
+    monkeypatch.setattr(binance_futures.httpx, "AsyncClient", lambda **_: client)
+    with pytest.raises(ValueError, match="funding settlement"):
+        await binance_futures.fetch_funding_settlements("BTCUSDT", floor, floor + 1)
+
+
+def test_funding_import_counts_only_new_rows_without_overwriting(tmp_path):
+    from sqlalchemy import select
+
+    from trading.models import FundingRate, init_schema, make_engine, make_session_factory
+    from trading.storage import upsert_funding_rates
+
+    engine = make_engine(f"sqlite:///{tmp_path}/funding.db")
+    init_schema(engine)
+    row = {"funding_time": dt.datetime(2026, 1, 1, tzinfo=dt.UTC), "rate": 0.0001, "mark_price": 100.0}
+    factory = make_session_factory(engine)
+    start = Barrier(2)
+
+    def import_row(_):
+        with factory() as db:
+            start.wait(timeout=5)
+            return upsert_funding_rates(db, "BTCUSDT", [row, row])
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(import_row, range(2))) == [0, 1]
+    with factory() as db:
+        assert upsert_funding_rates(db, "BTCUSDT", [dict(row, rate=0.001)]) == 0
+        assert db.scalar(select(FundingRate.rate)) == row["rate"]
 
 
 def _candles(days):

@@ -74,6 +74,7 @@ def load_panel(
     spread = rets.std(axis=1)
     for name, series in (("mkt_ret", mkt), ("smb", spread), ("hml", mkt.rolling(20).mean() - mkt)):
         panel[name] = pd.DataFrame({s: series for s in live}, index=panel["close"].index)
+    panel["close"].attrs["instrument_types"] = {s: frames[s].attrs["instrument_type"] for s in live}
     return panel
 
 
@@ -150,10 +151,15 @@ def run_bench(
     if unknown:
         raise ValueError(f"unknown alphas: {sorted(unknown)}")
     panel = load_panel(research_db, symbols, timeframe, venue=venue)
-    missing = set(symbols) - set(panel["close"].columns)
+    close = panel["close"]
+    missing = set(symbols) - set(close.columns)
     if missing:
         raise ValueError(f"unavailable symbols on declared tape: {sorted(missing)}")
-    fwd = panel["close"].shift(-horizon) / panel["close"] - 1.0
+    instrument_types = set(close.attrs.get("instrument_types", {}).values())
+    if instrument_types and instrument_types <= {"spot", "perp"}:
+        if not close.index.to_series().diff().iloc[1:].eq(pd.Timedelta(timeframe)).all():
+            raise ValueError(f"missing or misaligned bars on continuous {timeframe} tape; use a contiguous sample")
+    fwd = close.shift(-horizon) / close - 1.0
     rows = []
     for alpha_id, compute, meta in zoo:
         if alpha_id not in wanted:

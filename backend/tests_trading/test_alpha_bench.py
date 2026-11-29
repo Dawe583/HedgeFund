@@ -75,3 +75,14 @@ def test_bench_refuses_to_silently_shrink_the_declared_universe(monkeypatch):
     monkeypatch.setattr(alpha_bench, "load_panel", load_panel)
     with pytest.raises(ValueError, match="unavailable symbols.*'d'"):
         alpha_bench.run_bench("db", list("abcd"), "4h", venue="test-venue")
+
+
+def test_bench_rejects_a_gap_shared_by_all_continuous_tapes(monkeypatch):
+    times = pd.date_range("2025-01-01", periods=4, freq="4h").delete(2)
+    frame = pd.DataFrame(1.0, index=times, columns=list("abcd"))
+    frame.attrs["instrument_types"] = dict.fromkeys("abcd", "perp")
+    monkeypatch.setattr(alpha_bench, "load_panel", lambda *args, **kwargs: {"close": frame})
+    monkeypatch.setattr(alpha_bench, "iter_zoo", lambda: iter([]))
+
+    with pytest.raises(ValueError, match="missing or misaligned bars on continuous 4h tape"):
+        alpha_bench.run_bench("db", list("abcd"), "4h", venue="binance-usdm")

@@ -28,7 +28,9 @@ uv run --locked python -m trading.alpha_bench \
 Declare the universe, sample and factor family before looking at results.
 The command requires one explicit venue and rejects an incomplete declared
 universe. It runs the full vendored zoo for one universe and horizon. The
-existing panel calendar and forward fill are unchanged. The Python API can
+bench refuses a continuous spot/perp tape if a bar is missing across all
+symbols, rather than compressing time. Equity tapes are measured in
+observed sessions, and per-symbol forward fill is unchanged. The Python API can
 screen a declared subset, but the correction then applies only to that
 subset, not to any prior search or other universes or horizons.
 

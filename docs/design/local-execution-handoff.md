@@ -266,14 +266,13 @@ operation. A model can inspect and prepare; David installs on his host.
    via SQLite's online backup API and run `PRAGMA quick_check;` there:
 
    ```bash
-   # Pass the absolute path to a completed backup; rerun for the second DB.
+   # Run from the repo root; rerun for the second DB.
    (
      set -eu
      umask 077
      test -f "$BACKUP_FILE"
      mkdir "$RESTORE_DIR"
-     cd backend
-     uv run --locked python - "$BACKUP_FILE" "$RESTORE_DIR/restored.db" <<'PY'
+     uv run --locked --project backend python - "$BACKUP_FILE" "$RESTORE_DIR/restored.db" <<'PY'
    import sqlite3
    import sys
    from pathlib import Path

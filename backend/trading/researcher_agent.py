@@ -99,10 +99,12 @@ def bench_results(bench_path: Path | None = None) -> str:
         try:
             tape = row["tape"]
             last = tape["last_bar"]
+            venues = tape["venues"]
             return (
                 row["methodology"] == METHODOLOGY and tape["phase"] == "A"
                 and isinstance(last, str)
-                and pd.to_datetime(last, utc=True) < phase_a_open_cutoff(tape["timeframe"])
+                and isinstance(venues, dict) and venues.keys() == set(tape["symbols"])
+                and pd.to_datetime(last, utc=True) < phase_a_open_cutoff(tape["timeframe"], venues)
             )
         except (KeyError, TypeError, ValueError, OverflowError):
             return False

@@ -31,12 +31,19 @@ import trading.factors.zoo.gtja191 as gtja191_pkg
 from trading.search import OOS_SPLIT
 
 METHODOLOGY = "rank-ic-hac-holm-phase-a-v2"
+YAHOO_US_DAILY = {"SPY", "QQQ", "IWM", "DIA", "GLD", "SLV"}
 
 
-def phase_a_open_cutoff(timeframe: str) -> pd.Timestamp:
-    duration = pd.Timedelta(timeframe)
+def phase_a_open_cutoff(timeframe: str, venues: dict[str, str | None]) -> pd.Timestamp:
+    duration = pd.Timedelta(timeframe.removesuffix("d") + "D" if timeframe.endswith("d") else timeframe)
     if pd.isna(duration) or duration <= pd.Timedelta(0):
         raise ValueError("timeframe must be a positive fixed bar duration")
+    # Yahoo labels these daily US sessions by date, and they close the same UTC day.
+    if (
+        duration == pd.Timedelta(days=1) and venues.keys() <= YAHOO_US_DAILY
+        and set(venues.values()) == {"yahoo"}
+    ):
+        return OOS_SPLIT
     # A candle that closes at the split is excluded along with later candles.
     return OOS_SPLIT - duration
 
@@ -164,7 +171,7 @@ def run_bench(
     unknown = wanted - {alpha_id for alpha_id, _, _ in zoo}
     if unknown:
         raise ValueError(f"unknown alphas: {sorted(unknown)}")
-    open_before = phase_a_open_cutoff(timeframe)
+    open_before = phase_a_open_cutoff(timeframe, dict.fromkeys(symbols, venue))
     panel = load_panel(research_db, symbols, timeframe, venue=venue, open_before=open_before)
     close = panel["close"]
     missing = set(symbols) - set(close.columns)

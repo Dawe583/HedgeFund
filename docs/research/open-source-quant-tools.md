@@ -35,7 +35,9 @@ Declare the universe, sample and factor family before looking at results.
 The command requires one explicit venue and rejects an incomplete declared
 universe. It runs the full vendored zoo for one universe and horizon. Both
 factor inputs and forward-return endpoints use only candles whose scheduled
-close is strictly before the fixed phase-B split. The researcher agent skips
+close is strictly before the fixed phase-B split. Yahoo daily bars for
+SPY, QQQ, IWM, DIA, GLD and SLV are US session-date labels and retain the
+last session before the split. The researcher agent skips
 legacy alpha-bench artifacts without those phase-A bounds; rerun the command
 to replace them. The bench refuses a continuous spot/perp tape if a bar is missing across all
 symbols, rather than compressing time. Equity tapes are measured in

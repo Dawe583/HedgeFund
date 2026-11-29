@@ -265,6 +265,8 @@ def main(argv=None) -> int:
         raise SystemExit(f"unknown family {args.family!r}; declared families: {sorted(GRIDS)}")
 
     candidates = grid_fn()
+    if args.spa_out and any(c.bot_key in {"alphabasket", "carrybook", "xsbasket"} for c in candidates):
+        p.error("SPA currently supports only single-instrument kernel strategies")
     if args.candidates:
         wanted = set(args.candidates.split(","))
         candidates = [c for c in candidates if c.name in wanted]
@@ -273,6 +275,8 @@ def main(argv=None) -> int:
             raise SystemExit(f"unknown candidates: {sorted(missing)}")
     if args.symbols:
         override = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
+        if args.spa_out and any(not set(override).issubset(c.symbols) for c in candidates):
+            p.error("SPA needs a symbol declared by every candidate in the grid")
         for c in candidates:
             c.symbols = override
     if not candidates:
@@ -330,8 +334,8 @@ def main(argv=None) -> int:
     if args.spa_out:
         if len(cells) != len(candidates) or len({(c["symbol"], c["timeframe"]) for c in cells}) != 1:
             p.error("SPA needs a single symbol and timeframe (use --symbols SYMBOL)")
-        if any(c["bot_key"] == "carrybook" for c in cells):
-            p.error("SPA currently supports only single-instrument kernel backtests")
+        if any(c.venue not in (None, args.venue) for c in candidates):
+            p.error("SPA needs a venue compatible with every declared candidate")
         names = {c.name for c in candidates}
         if len(names) != len(candidates) or "cash" in names:
             p.error("SPA requires unique candidate names other than the reserved 'cash'")

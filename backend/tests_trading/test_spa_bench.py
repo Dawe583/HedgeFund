@@ -144,3 +144,22 @@ def test_sweep_rejects_selection_or_holdout_before_any_backtests(tmp_path, scope
             "--spa-block-size", "6", "--spa-out", str(tmp_path / "report.json"), *scope,
         ])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("family", "message"),
+    [
+        ("F3", "single-instrument kernel strategies"),
+        ("F11", "single-instrument kernel strategies"),
+        ("H", "symbol declared by every candidate"),
+    ],
+)
+def test_sweep_rejects_noncomparable_declared_grids(tmp_path, capsys, family, message):
+    with pytest.raises(SystemExit) as exc:
+        sweep.main([
+            "--family", family, "--phase", "A", "--symbols", "BTCUSDT", "--venue", "binance-usdm",
+            "--spa-benchmark", "cash", "--spa-block-size", "6",
+            "--spa-out", str(tmp_path / "report.json"),
+        ])
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err

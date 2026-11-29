@@ -1029,6 +1029,16 @@ def set_kill_switch(
 
         reset = reset_kill_state(sessionmaker(bind=db.get_bind(), expire_on_commit=False), note)
         out_note = reset["note"]
+        # A venue with a separate book (Hyperliquid) keeps its drawdown-trip
+        # latches in that book — sweep it too, or the API answers re-armed
+        # while that desk's bots still veto entries. The desk's own latch
+        # check re-reads at entry cadence, so no restart is needed.
+        from trading.desk.runner import hyperliquid_paper_dir
+        from trading.models import make_engine, make_session_factory
+
+        hl_db = hyperliquid_paper_dir() / "desk.db"
+        if hl_db.exists():
+            reset_kill_state(make_session_factory(make_engine(f"sqlite:///{hl_db}")), note)
     # the audit seam: risk_events with rail manual_killswitch, decision
     # tripped/cleared, bot __control__ — the control surface as its own
     # actor on the same tape the rails write. Chosen over a separate

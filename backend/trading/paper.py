@@ -2,7 +2,7 @@
 
 Single asyncio process:
 1. streams live BTCUSDT candles (WS) and persists them
-2. every tick evaluates each bot against the latest CLOSED candle
+2. every tick catches up protective exits, then evaluates entries on closed candles
 3. simulates fills (fees + slippage), manages SL/TP, records trades/equity
 """
 
@@ -360,6 +360,31 @@ class PaperEngine:
             gap_fill = max(candle["open"], stop)
             return gap_fill * (1 + slip)
         return take * (1 - slip) if side == "long" else take * (1 + slip)
+
+    async def _catch_up_exits(self, session, bot: str, now: dt.datetime) -> bool:
+        oldest_entry = session.scalar(
+            select(OpenPosition.opened_at)
+            .where(OpenPosition.bot == bot, OpenPosition.symbol == SYMBOL)
+            .order_by(OpenPosition.opened_at)
+            .limit(1)
+        )
+        if oldest_entry is None:
+            return False
+        timeframe = BOT_SPECS[bot]["timeframe"]
+        interval = dt.timedelta(minutes=_TF_MINUTES[timeframe])
+        query = select(Candle.open_time, Candle.open, Candle.high, Candle.low, Candle.close).where(
+            Candle.symbol == SYMBOL, Candle.timeframe == timeframe,
+            Candle.open_time >= oldest_entry, Candle.open_time <= now - interval,
+        )
+        checkpoint = get_state(session, f"pbar_{bot}_{SYMBOL}")
+        if checkpoint is not None:
+            query = query.where(Candle.open_time > dt.datetime.fromtimestamp(checkpoint, dt.UTC))
+        bars = session.execute(query.order_by(Candle.open_time, Candle.id.desc())).mappings().all()
+        closed = False
+        for bar in bars:
+            if await self._maybe_close_positions(session, bot, bar):
+                closed = True
+        return closed
 
     async def _maybe_close_positions(self, session, bot: str, last_candle: dict) -> bool:
         bar_open = last_candle["open_time"]
@@ -771,6 +796,8 @@ class PaperEngine:
                 # during network flaps meant HFT never saw its signals)
                 try:
                     interval = dt.timedelta(minutes=_TF_MINUTES[spec["timeframe"]])
+                    if await self._catch_up_exits(session, bot, now):
+                        any_closed = True
                     rows_q = (
                         select(Candle)
                         .where(
@@ -799,8 +826,6 @@ class PaperEngine:
                     if latest_close_at is None or close_at > latest_close_at:
                         latest_close_at = close_at
                         self._last_close_seen = float(last["close"])
-                    if await self._maybe_close_positions(session, bot, last):
-                        any_closed = True
                     if len(candles) < 200:
                         continue
                     feats = build_features(candles_to_df(rows))

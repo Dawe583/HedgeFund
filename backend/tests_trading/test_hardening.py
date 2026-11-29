@@ -151,8 +151,9 @@ def test_exit_price_gap_through():
 
 
 @pytest.mark.parametrize(("fully_post_entry_high", "timed"), [(None, False), (101, False), (110, False), (101, True)])
+@pytest.mark.parametrize("catch_up", [False, True])
 def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
-    session_factory, monkeypatch, fully_post_entry_high, timed,
+    session_factory, monkeypatch, fully_post_entry_high, timed, catch_up,
 ):
     import asyncio
 
@@ -163,7 +164,7 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
     class Clock(dt.datetime):
         @classmethod
         def now(cls, tz=None):
-            return dt.datetime(2026, 11, 29, 15, 44, 30, tzinfo=tz)
+            return dt.datetime(2026, 11, 29, 15, 45 if catch_up else 44, 30, tzinfo=tz)
 
     base = dt.datetime(2026, 11, 29, 15, 40, tzinfo=dt.UTC)
     monkeypatch.setattr(paper, "dt", SimpleNamespace(datetime=Clock, timedelta=dt.timedelta, UTC=dt.UTC))
@@ -208,7 +209,9 @@ def test_legacy_exit_uses_only_the_own_bots_closed_post_entry_bar(
         upsert_candles(session, "BTCUSDT", "5m",
                        [bar(n, 101) for n in range(-1000, -5, 5)] + [dict(bar(-5, 110), close=101)],
                        venue="hyperliquid", instrument_type="perp")
-        one_minute = [bar(2, 110), bar(4, 110)]
+        one_minute = [bar(2, 110), bar(4, 101 if catch_up else 110)]
+        if catch_up:
+            one_minute.append(bar(5, 110))
         if timed:
             one_minute.extend(bar(n, 101) for n in range(-200, 2))
         if fully_post_entry_high is not None:

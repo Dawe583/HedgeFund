@@ -103,10 +103,15 @@ def test_invalid_fundamentals_do_not_rank(facts, defect):
         screen.trailing_fundamentals(1, recent(reports), facts, as_of)
 
 
-def test_yahoo_snapshot_skips_unfinished_session_and_stale_quote(monkeypatch):
+def test_yahoo_snapshot_uses_actual_close_and_observation_time(monkeypatch):
+    now = AS_OF.replace(hour=18, minute=30)
+
     class Listing:
         info = {"symbol": "ACME", "quoteType": "EQUITY", "currency": "USD", "sector": "Technology",
-                "marketCap": 1000, "regularMarketTime": AS_OF.timestamp() - 86_400}
+                "marketCap": 1000, "regularMarketTime": now.replace(minute=10).timestamp()}
+        history_metadata = {"currentTradingPeriod": {"regular": {
+            "end": pd.Timestamp("2026-11-10T13:00:00", tz=screen.NYSE_TIME),
+        }}}
 
         def history(self, **kwargs):
             assert kwargs["auto_adjust"] is True
@@ -115,7 +120,12 @@ def test_yahoo_snapshot_skips_unfinished_session_and_stale_quote(monkeypatch):
             return pd.DataFrame({"Close": prices}, index=dates)
 
     monkeypatch.setattr(screen.yf, "Ticker", lambda _: Listing())
-    quote = screen.yahoo_snapshot("ACME", AS_OF.replace(hour=18))
+    listing = Listing()
+    monkeypatch.setattr(screen.yf, "Ticker", lambda _: listing)
+    quote = screen.yahoo_snapshot("ACME", now)
+    assert quote["price_date"] == "2026-11-10"
+    listing.history_metadata = {}
+    quote = screen.yahoo_snapshot("ACME", now)
     assert quote["price_date"] == "2026-11-09"
     assert quote["return_126_sessions"] == 0.25
     with pytest.raises(ValueError, match="stale"):
@@ -161,7 +171,7 @@ def test_scan_reports_coverage_source_failures_and_selection(facts, monkeypatch)
         return httpx.Response(200, json={"facts": {"us-gaap": facts}})
 
     monkeypatch.setattr(screen.time, "sleep", lambda _: None)
-    monkeypatch.setattr(screen, "yahoo_snapshot", lambda ticker, _: {
+    monkeypatch.setattr(screen, "yahoo_snapshot", lambda ticker: {
         "market_cap_usd": 1000 if ticker == "ACME" else 5000, "return_126_sessions": 0.0,
     })
     with httpx.Client(transport=httpx.MockTransport(upstream)) as client:

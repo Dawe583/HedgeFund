@@ -158,7 +158,7 @@ def trailing_fundamentals(cik: int, recent: dict, facts: dict, as_of: date) -> d
     }
 
 
-def yahoo_snapshot(ticker: str, now: datetime) -> dict:
+def yahoo_snapshot(ticker: str, now: datetime | None = None) -> dict:
     listing = yf.Ticker(ticker)
     info = listing.info
     if info.get("symbol") != ticker or info.get("quoteType") != "EQUITY" or info.get("currency") != "USD":
@@ -168,11 +168,16 @@ def yahoo_snapshot(ticker: str, now: datetime) -> dict:
         raise ValueError("sector missing or not comparable by operating cash flow")
     market_cap = number(info.get("marketCap"))
     quote_time = datetime.fromtimestamp(number(info.get("regularMarketTime")), UTC)
+    closes = listing.history(period="1y", auto_adjust=True, timeout=10)["Close"].dropna().sort_index()
+    regular = listing.history_metadata.get("currentTradingPeriod", {}).get("regular", {})
+    now = now or datetime.now(UTC)
     if market_cap <= 0 or not timedelta() <= now - quote_time <= timedelta(days=5):
         raise ValueError("market cap is invalid or the underlying quote is stale")
-    closes = listing.history(period="1y", auto_adjust=True, timeout=10)["Close"].dropna().sort_index()
     ny = now.astimezone(NYSE_TIME)
-    last_complete = ny.date() - timedelta(days=int(ny.hour < 17))
+    close_time = regular.get("end")
+    if not isinstance(close_time, datetime) or close_time.date() != ny.date():
+        close_time = ny.replace(hour=16, minute=0, second=0, microsecond=0)
+    last_complete = ny.date() - timedelta(days=int(ny < close_time))
     closes = closes[closes.index.date <= last_complete]
     if len(closes) < 127 or (last_complete - closes.index[-1].date()).days > 5:
         raise ValueError("insufficient recent adjusted daily closes")
@@ -181,6 +186,7 @@ def yahoo_snapshot(ticker: str, now: datetime) -> dict:
         raise ValueError("non-positive adjusted close")
     return {
         "market_cap_usd": market_cap, "sector": sector, "quote_time": quote_time.isoformat(),
+        "observed_at_utc": now.isoformat(timespec="seconds"),
         "price_date": closes.index[-1].date().isoformat(), "return_126_sessions": latest / past - 1,
         "quote_url": f"https://finance.yahoo.com/quote/{ticker}/",
     }
@@ -247,7 +253,7 @@ def screen(client: httpx.Client, user_agent: str, symbols: list[str], now: datet
             rows = issuer["filings"]["recent"]
             company_facts = sec(f"{EDGAR}/api/xbrl/companyfacts/CIK{cik:010}.json")
             row["fundamentals"] = trailing_fundamentals(cik, rows, company_facts["facts"]["us-gaap"], as_of)
-            row["underlying"] = yahoo_snapshot(ticker, now)
+            row["underlying"] = yahoo_snapshot(ticker)
             row.update(opportunity(row["fundamentals"], row["underlying"]))
         except httpx.HTTPStatusError as exc:
             row.update(status="unavailable", detail=f"{exc.request.url.host} HTTP {exc.response.status_code}")

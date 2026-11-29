@@ -44,7 +44,7 @@ def test_warmup_refuses_missing_history(monkeypatch):
         hl.seed_history("xyz:UNKNOWN", "1h")
 
 
-def test_hyperliquid_boot_has_only_public_data_and_usdc_sandbox(monkeypatch):
+def test_hyperliquid_boot_has_only_public_data_and_usd_sandbox(monkeypatch):
     from nautilus_trader.adapters.hyperliquid.factories import HyperliquidLiveDataClientFactory
     from nautilus_trader.adapters.sandbox.config import SandboxExecutionClientConfig
 
@@ -66,7 +66,8 @@ def test_hyperliquid_boot_has_only_public_data_and_usdc_sandbox(monkeypatch):
     assert set(config["exec_config"]) == {"HYPERLIQUID"}
     execution = config["exec_config"]["HYPERLIQUID"]
     assert isinstance(execution, SandboxExecutionClientConfig)
-    assert execution.starting_balances == ["1000.00 USDC"]
+    assert execution.starting_balances == ["1000.00 USD"]
+    assert execution.base_currency == "USD"
     assert not execution.bar_execution
 
 

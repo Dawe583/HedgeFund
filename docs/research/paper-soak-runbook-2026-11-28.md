@@ -151,8 +151,9 @@ trades, worker lock and `HALT` file under `hyperliquid-paper/` regardless of
 
 Nautilus's Rust-backed data adapter uses public mainnet quotes and publishes
 a closed candle when the next period first trades. Missing bars are recovered
-from the same market where available, never synthesized. The USDC sandbox
-uses quotes for simulated execution, not the elapsed candle's intrabar prices.
+from the same market where available, never synthesized. The sandbox accounts
+in simulated USD, matching Nautilus's fee and P&L units for these contracts.
+Execution uses quotes, not the elapsed candle's intrabar prices.
 No wallet, order route or funded orders are involved. This is a wiring
 test; it does not validate an alpha strategy or model funding, real margin,
 queue position or market impact.

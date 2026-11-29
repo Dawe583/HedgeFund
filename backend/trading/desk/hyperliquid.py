@@ -100,7 +100,8 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs
     desk.build(
         # A Hyperliquid candle arrives after the first print of the next period.
         # Do not replay that candle's already elapsed price path into the order book.
-        exec_config=make_exec_config(desk.initial_equity, venue=VENUE, currency="USDC", bar_execution=False),
+        # Match Nautilus's USD fee and PnL units without inventing an FX rate.
+        exec_config=make_exec_config(desk.initial_equity, venue=VENUE, currency="USD", bar_execution=False),
         data_config={VENUE: data_config},
         data_factories={VENUE: HyperliquidLiveDataClientFactory},
     )

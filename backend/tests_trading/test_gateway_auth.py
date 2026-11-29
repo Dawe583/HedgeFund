@@ -9,8 +9,11 @@ from trading.api import app as gateway
 
 @pytest.mark.parametrize("path, body", [
     ("/api/agents/tick", None),
+    ("/api/agents/tuning", {}),
+    ("/api/bots/test/toggle", None),
     ("/api/live/order", {}),
     ("/api/live/close/BTC", None),
+    ("/api/risk/killswitch", {"tripped": True}),
 ])
 @pytest.mark.parametrize("token, header, status", [
     (None, None, 503),
@@ -23,12 +26,19 @@ def test_gateway_writes_require_configured_bearer(monkeypatch, path, body, token
 
     monkeypatch.setattr(gateway, "get_settings", lambda: SimpleNamespace(engine_token=token))
     monkeypatch.setattr(gateway, "session_factory", do_not_execute)
+    monkeypatch.setattr(gateway, "set_killswitch", lambda *_: do_not_execute())
     monkeypatch.setitem(sys.modules, "trading.venues.hyperliquid_live", SimpleNamespace(get_live=do_not_execute))
     headers = {"Authorization": header} if header else {}
     response = TestClient(gateway.app).post(path, json=body, headers=headers)
     assert response.status_code == status
 
 
-def test_gateway_accepts_configured_bearer_without_invoking_any_action(monkeypatch):
+def test_emergency_halt_still_trips_with_configured_bearer(monkeypatch):
     monkeypatch.setattr(gateway, "get_settings", lambda: SimpleNamespace(engine_token="configured"))
-    gateway._require_engine_token("Bearer configured")
+    monkeypatch.setattr(gateway, "set_killswitch", lambda _, tripped, note: {"tripped": tripped, "note": note})
+    response = TestClient(gateway.app).post(
+        "/api/risk/killswitch", json={"tripped": True, "note": "emergency"},
+        headers={"Authorization": "Bearer configured"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"tripped": True, "note": "emergency"}

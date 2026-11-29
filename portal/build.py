@@ -187,7 +187,8 @@ def voided_ids(rows: list[dict]) -> set[int]:
         out |= {r.get("id", 0) for r in rows if r.get("id", 0) <= cutoff and str(r.get("family", "")).startswith("F7")}
     out |= {
         r["id"] for r in rows
-        if r["family"] == "L-carry" and not json.loads(r.get("params_json") or "{}").get("settlement_model")
+        if r["family"] == "L-carry" and r["verdict"] != "error"
+        and not json.loads(r.get("params_json") or "{}").get("settlement_model")
     }
     return out
 
@@ -272,7 +273,8 @@ def build() -> None:
     for fam, rs in sorted(families.items()):
         current = [r for r in rs if r.get("id") not in voids]
         val = sum(r["verdict"] == "validated" for r in current)
-        fam_summary.append((fam, len(rs), val, bool(current)))
+        has_current = len(current) == len(rs) or any(r["verdict"] in ("rejected", "validated") for r in current)
+        fam_summary.append((fam, len(rs), val, has_current))
 
     idx = ["<h1>HEDGEFUND — the evidence room</h1>"]
     idx.append(

@@ -180,11 +180,11 @@ def replay(tape, signal, start, capital, leverage, rate):
         rate_units = -units * tape.funding[i, 1:]
         intraday = rate_units * np.where(rate_units < 0, hi, lo)
         adverse = lo if units >= 0 else hi
-        worst = min(before, opening, cash + units * adverse + np.minimum(intraday, 0).sum())
+        adverse_equity = cash + units * adverse + np.minimum(intraday, 0).sum()
+        worst = min(opening, adverse_equity)
         # Use equity and maintenance at the same price, not independent extremes.
         if units and min(opening - MAINTENANCE * abs(units * o),
-                         cash + units * adverse + np.minimum(intraday, 0).sum()
-                         - MAINTENANCE * abs(units * adverse)) <= 0:
+                         adverse_equity - MAINTENANCE * abs(units * adverse)) <= 0:
             result.wiped = True
             result.marks[j, :2] = (before, opening)
             break

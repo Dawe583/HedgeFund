@@ -93,6 +93,17 @@ def test_ruin_frequency_includes_starting_peak():
     assert replay.ruin_frequency(np.full(10, -.50), 7) == 1
 
 
+def test_opening_funding_credit_does_not_create_a_false_drawdown():
+    source = tape(31)
+    source.funding[2, 0] = -.10
+    signals = np.zeros(len(source.time))
+    signals[1::6] = 1
+    sleeve = replay.replay(source, signals, 0, replay.CAPITAL, 1, 0)
+    summary = replay.summarize(source.time, [sleeve])
+    assert summary["net"] == pytest.approx(.1)
+    assert summary["adverse_drawdown"] == pytest.approx(0)
+
+
 def test_holdout_refuses_unfrozen_inputs_before_fetching(monkeypatch):
     def unexpected(*args):
         pytest.fail("queried the holdout before verifying the development lock")

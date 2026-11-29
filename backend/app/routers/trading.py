@@ -68,8 +68,8 @@ from trading.research import STRATEGIES
 
 router = APIRouter(prefix="/api/trading", tags=["trading"])
 
-# A heartbeat older than this no longer means a running engine; the paper
-# worker ticks every 10 seconds, so a minute of silence is death, not lag.
+# A worker that exits without marking itself stopped goes offline once its
+# heartbeat expires. The desk writes a heartbeat every 60 seconds.
 HEARTBEAT_ALIVE_S = 120
 
 
@@ -485,15 +485,17 @@ def trading_status(db: Session = Depends(get_trading_db)) -> dict:
                     BotStatus.name.notlike("\\_\\_%", escape="\\"), BotStatus.last_heartbeat.isnot(None)
                 )
             ).scalars().all()
-            beats = [r.last_heartbeat for r in rows if r.last_heartbeat is not None]
-            if beats:
-                last_heartbeat = max(beats)
-                ref = last_heartbeat
-                if ref.tzinfo is None:
-                    ref = ref.replace(tzinfo=dt.UTC)
-                age = (dt.datetime.now(dt.UTC) - ref).total_seconds()
-                if age <= HEARTBEAT_ALIVE_S:
-                    engine_state = "running"
+            last_heartbeat = max(
+                (r.last_heartbeat for r in rows if r.last_heartbeat is not None),
+                default=None,
+            )
+            now = dt.datetime.now(dt.UTC)
+            if any(
+                r.running and r.last_heartbeat is not None
+                and (now - _aware(r.last_heartbeat)).total_seconds() <= HEARTBEAT_ALIVE_S
+                for r in rows
+            ):
+                engine_state = "running"
             validations_total = len(db.execute(select(BacktestValidation.id)).all())
         except OperationalError:
             present = False

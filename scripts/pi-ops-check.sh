@@ -41,10 +41,8 @@ else
 fi
 
 # --- engine heartbeat -------------------------------------------------------
-# Health is freshness, not process existence (§5): the engine is healthy when
-# heartbeat rows are fresh for its tick cadence. /api/trading/status does this
-# arithmetic already (HEARTBEAT_ALIVE_S=120); the ops check reads the same
-# answer rather than computing its own.
+# The engine is healthy when a worker reports running and its heartbeat is
+# fresh. /api/trading/status owns that decision; use the same answer here.
 status=$(curl -fsS -m 8 "http://localhost:$WEB_PORT/api/trading/status" 2>/dev/null || echo '{}')
 engine=$(printf '%s' "$status" | python3 -c '
 import json, sys

@@ -248,10 +248,10 @@ def feed_watchdog_verdict(desk, started_monotonic: float) -> dict | None:
     return None
 
 def write_heartbeats(desk, running: bool) -> None:
-    """One BotStatus row per bot — the /api/trading/status engine lamp reads
-    heartbeat recency (HEARTBEAT_ALIVE_S=120, the 60s monitor cadence fits
-    with slack). A failed write must never kill the monitor loop: the lamp
-    going dark is a symptom to log, not a failure to propagate."""
+    """One BotStatus row per bot — /api/trading/status uses the running flag
+    and heartbeat recency (120s timeout for the 60s monitor cadence). A failed
+    write must never kill the monitor loop: the lamp going dark is a symptom
+    to log, not a failure to propagate."""
     import datetime as dt
 
     from trading.models import BotStatus

@@ -361,11 +361,20 @@ class PaperEngine:
             return gap_fill * (1 + slip)
         return take * (1 - slip) if side == "long" else take * (1 + slip)
 
-    async def _maybe_close_positions(self, session, last_candle: dict):
-        positions = session.execute(select(OpenPosition)).scalars().all()
+    async def _maybe_close_positions(self, session, bot: str, last_candle: dict) -> bool:
+        bar_open = last_candle["open_time"]
+        bar_open_utc = bar_open.replace(tzinfo=dt.UTC) if bar_open.tzinfo is None else bar_open
+        interval_mins = _TF_MINUTES[BOT_SPECS[bot]["timeframe"]]
+        close_at = bar_open_utc + dt.timedelta(minutes=interval_mins)
+        positions = session.scalars(select(OpenPosition).where(
+            OpenPosition.bot == bot, OpenPosition.symbol == SYMBOL,
+        )).all()
         closed: list[Trade] = []
         trail_mult = float(getattr(self.s, "trailing_stop_atr_mult", 1.0))
         for p in positions:
+            entry = p.opened_at.replace(tzinfo=dt.UTC) if p.opened_at.tzinfo is None else p.opened_at
+            if bar_open_utc < entry:
+                continue  # An overlapping bar's high and low may predate the fill.
             # trailing stop: once open profit exceeds trail_mult × risk distance,
             # ratchet SL to breakeven (+10% of the profit) — locks winners, rides trend.
             try:
@@ -399,15 +408,9 @@ class PaperEngine:
             except Exception:
                 pass
             # Time stop (pure helper): stale positions exit at market even if
-            # neither SL nor TP was touched. Candle open_time (not wall clock)
+            # neither SL nor TP was touched. Candle close time (not wall clock)
             # so WS gaps/backfills cannot prematurely age positions.
-            try:
-                _tfm = _TF_MINUTES.get((BOT_SPECS.get(p.bot) or {}).get("timeframe", "1m"), 1)
-                time_expired = time_stop_bars(
-                    last_candle.get("open_time"), p.opened_at, _tfm, _TIME_STOP_BARS
-                )
-            except Exception:
-                time_expired = False
+            time_expired = time_stop_bars(close_at, entry, interval_mins, _TIME_STOP_BARS)
             hit_sl = (
                 last_candle["low"] <= p.stop_loss
                 if p.side == "long"
@@ -449,7 +452,6 @@ class PaperEngine:
             closed.append(trade)
             log.info("%s CLOSE @ %.2f pnl=%.4f", p.bot, exit_px, pnl)
         session.commit()
-        # self-learning loop: store outcomes/lessons, reflect every N trades
         now_ts = dt.datetime.now(dt.UTC).timestamp()
         for t in closed:
             await self.learning.record_outcome(t)
@@ -461,8 +463,7 @@ class PaperEngine:
                 )
             except Exception:
                 log.exception("loss-streak guard record failed")
-        if closed:
-            await self.learning.maybe_extended_reflect()
+        return bool(closed)
 
     def _tuning(self, session) -> dict:
         """Live kv overrides from the dashboard (SET/autopilot) — no restart needed."""
@@ -767,19 +768,27 @@ class PaperEngine:
             stale = self._stale_feed(session)
             if stale:
                 log.warning("stale feed: newest 1m candle older than %ds", STALE_CANDLE_S)
+            now = dt.datetime.now(dt.UTC)
+            latest_close_at = None
+            entry_frames = []
+            any_closed = False
             for bot, spec in BOT_SPECS.items():
                 # per-bot isolation: one DB/feed hiccup must not kill the
                 # whole tick — other bots keep evaluating (118 dead ticks
                 # during network flaps meant HFT never saw its signals)
                 try:
+                    interval = dt.timedelta(minutes=_TF_MINUTES[spec["timeframe"]])
                     rows_q = (
                         select(Candle)
-                        .where(Candle.symbol == SYMBOL, Candle.timeframe == spec["timeframe"])
+                        .where(
+                            Candle.symbol == SYMBOL, Candle.timeframe == spec["timeframe"],
+                            Candle.open_time <= now - interval,
+                        )
                         .order_by(Candle.open_time.desc())
                         .limit(1000)
                     )
                     candles = list(reversed(session.execute(rows_q).scalars().all()))
-                    if len(candles) < 200:
+                    if not candles:
                         continue
                     rows = [
                         {
@@ -792,11 +801,16 @@ class PaperEngine:
                         }
                         for c in candles
                     ]
-                    feats = build_features(candles_to_df(rows))
                     last = rows[-1]
-                    self._last_close_seen = float(last["close"])
-
-                    await self._maybe_close_positions(session, last)
+                    close_at = last["open_time"] + interval
+                    if latest_close_at is None or close_at > latest_close_at:
+                        latest_close_at = close_at
+                        self._last_close_seen = float(last["close"])
+                    if await self._maybe_close_positions(session, bot, last):
+                        any_closed = True
+                    if len(candles) < 200:
+                        continue
+                    feats = build_features(candles_to_df(rows))
 
                     status = session.get(BotStatus, bot)
                     status.last_heartbeat = dt.datetime.now(dt.UTC)
@@ -806,10 +820,16 @@ class PaperEngine:
                     status.note = note
                     session.commit()
 
-                    if not self.killed:
-                        await self._maybe_open_position(session, bot, feats, last["close"])
+                    entry_frames.append((bot, feats, last["close"]))
                 except Exception:
                     log.exception("evaluate %s failed — bot skipped this tick", bot)
+            for bot, feats, price in entry_frames:
+                if self.killed:
+                    break
+                try:
+                    await self._maybe_open_position(session, bot, feats, price)
+                except Exception:
+                    log.exception("entry %s failed — bot skipped this tick", bot)
 
             try:
                 eq, _ = self._equity_now(session)
@@ -837,6 +857,8 @@ class PaperEngine:
             except Exception:
                 log.exception("equity point write failed")
                 session.rollback()
+            if any_closed:
+                await self.learning.maybe_extended_reflect()
         finally:
             session.close()
 

@@ -41,7 +41,7 @@ WINDOW_END = "2025-11-01"
 
 def load_symbol(conn: sqlite3.Connection, symbol: str) -> dict:
     fr = pd.read_sql(
-        "select funding_time, rate from funding_rates where symbol=?"
+        "select * from funding_rates where symbol=?"
         " and funding_time >= ? and funding_time < ? order by funding_time",
         conn, params=(symbol, WINDOW_START, WINDOW_END),
     )

@@ -145,7 +145,9 @@ def test_failed_hl_sweep_leaves_the_shared_halt_on(tmp_path, monkeypatch):
     monkeypatch.setattr("trading.desk.runner.hyperliquid_paper_dir", lambda: hl_dir)
 
     r = c.post("/api/trading/kill-switch", json={"enabled": False, "note": "re-arm"})
-    assert r.status_code >= 500
+    # exactly 500: a schema-check failure is a 503 and would pass a looser
+    # check without exercising the sweep
+    assert r.status_code == 500
     assert killswitch_state(sf)["tripped"] is True
 
 

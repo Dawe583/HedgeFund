@@ -31,6 +31,9 @@ dev = [
     "pytest>=9.0.3",
     "pytest-asyncio>=1.4",
 ]
+research = [
+    "skfolio>=1.10,<2",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "tests_trading"]

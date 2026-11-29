@@ -8,8 +8,8 @@ performance improvements.
 | Priority | Tool and provenance | Fit and acceptance test |
 |---|---|---|
 | Integrated | [Statsmodels](https://github.com/statsmodels/statsmodels) (BSD), inspired by [ML4T Diagnostic](https://github.com/ml4t/diagnostic) (MIT) | Repair significance in the existing alpha screen without importing another factor stack. The test suite checks overlapping and missing bars and family-wide correction. |
-| Next: selection | [ARCH](https://github.com/bashtage/arch) (NCSA), Kevin Sheppard | Use [SPA/StepM](https://arch.readthedocs.io/en/stable/multiple-comparison/multiple-comparison_examples.html) for a predeclared family of synchronized, net strategy returns against one explicit benchmark. Export the full comparable return matrix first; ledger summary rows alone cannot supply it. Check rejection rates on correlated nulls before treating it as a gate. |
-| Next: portfolio | [skfolio](https://skfolio.org/) (BSD) and [pysystemtrade](https://github.com/pst-group/pysystemtrade) (GPLv3), Rob Carver's independent system | Test constrained allocation versus equal-weight and inverse-volatility baselines in one shared book, after fees, funding, turnover, and liquidity. Use Carver's risk design as a reference; do not vendor GPL code into the MIT repo or replace Nautilus. |
+| Integrated: selection | [ARCH](https://github.com/bashtage/arch) (NCSA), Kevin Sheppard | [SPA reports](arch-strategy-comparison.md) compare synchronized net strategy returns against an explicit benchmark. Check rejection rates on correlated nulls before treating it as a gate. |
+| Integrated: spot prototype | [skfolio](https://skfolio.org/) (BSD) and [pysystemtrade](https://github.com/pst-group/pysystemtrade) (GPLv3), Rob Carver's independent system | A costed, shared-cash spot benchmark compares capped minimum variance with equal weight and inverse volatility. Perp positions, funding, execution replay and aggregate deployment limits remain out of scope. Use Carver's risk design as a reference; do not vendor GPL code into the MIT repo or replace Nautilus. |
 | Next: execution | [HftBacktest](https://github.com/nkaz001/hftbacktest) (MIT) | An independent L2/tick replay oracle for queue position and latency. Compare fills, not strategy returns, against Nautilus on identical recorded events. An OHLC tape cannot validate either queue model. |
 | Later: data | [DuckDB + Parquet](https://duckdb.org/docs/stable/data/parquet/overview) (MIT for DuckDB); [Man Group ArcticDB](https://github.com/man-group/ArcticDB) | Benchmark partitioned replay data independently of the transactional ledger before changing storage. ArcticDB is a useful versioned time-series design reference; current releases use [BSL terms](https://github.com/man-group/ArcticDB/blob/master/LICENSE.txt), not an unrestricted open-source license on release. |
 | Not now | Two Sigma's [Flint](https://github.com/twosigma/flint) (Apache 2.0); Quantopian's [Alphalens](https://github.com/quantopian/alphalens) (Apache 2.0) | Flint targets distributed Spark, which this single-host workload does not need today. Alphalens is a factor-report design reference; its core IC workflow already exists here. |
@@ -53,3 +53,35 @@ sample floor is not a power calculation. An IC shortlist is not
 out-of-sample confirmation, evidence of net profitability, or a
 promotion. The [historical bench](alpha-bench-2026-11-26.md) and its
 ledger results retain their original methodology and have not been rerun.
+
+## Run the spot allocation benchmark
+
+From `backend/`, on a frozen research SQLite database with complete Binance
+**spot** daily candles for every declared USDT symbol:
+
+```sh
+uv run --locked --group research python -m trading.allocation_bench \
+  --db /absolute/path/to/research.db --symbols BTCUSDT,ETHUSDT,SOLUSDT \
+  --start 2024-01-01 --end 2025-10-31 --train-bars 90 --rebalance-bars 7 \
+  --max-weight 0.50 --cost-bps 12 --initial-cash 10000 --max-participation 0.001
+```
+
+Declare the universe, dates, and settings before inspecting the results. All
+dates, including the last mark, are strictly before the phase-B split. The
+rolling fit uses open-to-open returns ending at the **previous** day's open.
+Each model rebalances on the same schedule from its own shared cash balance:
+equal weight, capped inverse volatility, and capped minimum variance using
+skfolio with Ledoit–Wolf covariance. The cap applies to target weights; actual
+weights can drift or miss target when trading capacity binds.
+
+The simulation charges the declared one-way fee/slippage proxy on purchases
+and sales, including entry. It scales the whole rebalance down when any
+order exceeds its limit: a fraction of **prior-day** base volume times the
+prior close. This is a capacity proxy, not executable depth at the open.
+Unspent cash earns no interest, spot has no funding, fills are fractional at
+the modeled open, and the final portfolio is marked without liquidation.
+Report output includes input fingerprints, daily equity, post-cost NAV, cash,
+position units, turnover and cost. The database is opened read-only; the
+command does not write the ledger, consume the phase-B holdout, or run Nautilus.
+It is not evidence of achievable fills, historical profitability, or permission
+to change paper or live portfolios.

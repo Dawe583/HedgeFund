@@ -57,6 +57,9 @@ Sources: [public candle and funding API](https://hyperliquid.gitbook.io/hyperliq
 Selected **trend at 1×**: +0.16% geometric monthly under stress,
 7.81% adverse drawdown, and zero wiped sleeves. The canonical development
 JSON SHA-256 is
-`d9bf7e92e600356f6711086861a77aafb74dcf6e2d01be5118c4170c7e584567`.
+`4adb411d097f19489272988fff10180908532129f26f4bbd2e4fc269c2028bb6`.
 The replay script SHA-256 is
-`f73b0537da9bf682a8ba3751c4bce05779d8feb54842a8b0eedd79885531a01b`.
+`1abc578fdd9f1439a9f5bb89f164722d24127cce7b3d10fec4b7b4e90b201509`.
+The first holdout fetch was rate-limited and returned no scores. Pacing the
+API requests changed the script hash; development was rerun and all input
+hashes, scores and the selection matched before retrying the holdout.

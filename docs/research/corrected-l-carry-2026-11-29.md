@@ -38,7 +38,8 @@ export CARRY_PY="$PWD/.venv/bin/python"
 git fetch origin pull/2/head
 git worktree add --detach ../.worktrees/l-carry-engine 6fcc8d26168ec33cd5726b5a3a1914d6f7ad3947
 cd ../.worktrees/l-carry-engine/backend
-"$CARRY_PY" -m trading.sweep --family L --phase A --seed 42 --db "sqlite:///$CARRY_DB"
+"$CARRY_PY" -m trading.sweep --family L --phase A --seed 42 --db "sqlite:///$CARRY_DB" \
+  --snapshot-out "${CARRY_DB%.sqlite}-phase-A.json"
 ```
 
 Verify that each registered candidate/symbol pair has exactly one passing A row
@@ -60,7 +61,8 @@ PY
 Only if the check succeeds:
 
 ```sh
-"$CARRY_PY" -m trading.sweep --family L --phase B --seed 42 --db "sqlite:///$CARRY_DB"
+"$CARRY_PY" -m trading.sweep --family L --phase B --seed 42 --db "sqlite:///$CARRY_DB" \
+  --snapshot-out "${CARRY_DB%.sqlite}-ledger.json"
 ```
 
 Retain the scratch ledger and archive fingerprint rather than overwriting the

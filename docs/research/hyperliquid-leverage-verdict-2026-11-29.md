@@ -31,7 +31,7 @@ conditional paths, not absence of risk.
 | **Trend 1× (frozen)** | −0.69% / −0.70% | −1.82% / −1.83% | 8.44% / 10.96% | 0% / 0% |
 | Trend 2× | −0.62% / −0.67% | −2.89% / −2.94% | 13.93% / 18.46% | 10.55% / 5.30% |
 | Trend 3× | +0.26% / +0.11% | −3.15% / −3.33% | 17.22% / 23.30% | 35.35% / 26.90% |
-| Trend 5× | +4.33% / +3.67% | −1.52% / −2.32% | 23.50% / 28.93% | 63.25% / 55.15% |
+| Trend 5× | +4.33% / +3.67% | −1.52% / −2.32% | 23.50% / 28.92% | 63.25% / 55.15% |
 | Breakout 1× | −2.93% / −2.93% | −4.72% / −4.72% | 9.99% / 13.80% | 9.80% / 8.35% |
 | Breakout 2× | −5.79% / −5.79% | −9.28% / −9.29% | 18.72% / 25.74% | 99.80% / 99.85% |
 | Breakout 3× | −8.56% / −8.56% | −13.68% / −13.68% | 26.38% / 36.05% | 100% / 100% |
@@ -94,7 +94,7 @@ results, monthly breakdowns, opening/closing drawdown, turnover and funding.
 The tapes were complete on their expected 4-hour candle and hourly funding
 grids. The API caps candles to the latest 5,000 per interval; these exact
 windows will eventually require archived input. The canonical holdout result
-digest is `5eb690194954514af7328596667213cfd2004eb1af5810dd7219fee593eb9700`.
+digest is `d40ec9e56ec44d264b60667a24432863433c21695d023a207d4c3db2d7e22f92`.
 
 This is a retrospective, fixed-universe experiment, not a point-in-time
 listing census, live fill study or estimate of an account's actual liquidation

@@ -128,10 +128,25 @@ def reset_kill_state(session_factory, note: str = "") -> dict:
             _select(BotStatus).where(BotStatus.name.like("__state_kill_tripped%"))
         ).scalars().all()
         cleared = []
+        pending_resets = []
+        from trading.models import get_state
+
         for row in rows:
             key = row.name[len("__state_"):]
+            was_tripped = get_state(session, key) is True
             set_state(session, key, False)
             cleared.append(key)
+            if not key.startswith("kill_tripped/"):
+                continue
+            bot = key[len("kill_tripped/"):]
+            # watermark a real clear — or a latch that is already False
+            # but never got its watermark (an earlier reset stopped
+            # mid-sweep; without one, boot reconstruction restores the
+            # pre-reset peak and re-trips the bot). A bot that already has
+            # a reset is skipped: a fresh one would floor the rail peak at
+            # now and grant a deeper loss budget it never earned.
+            if was_tripped or get_state(session, f"kill_reset/{bot}") is None:
+                pending_resets.append((key, bot))
         # the reset act itself becomes boot-visible evidence (2026-11-29,
         # defect D2): the boot reconstruction floors the rail peak at the
         # realized curve SINCE THE LAST RESET, and a desk that was stopped
@@ -139,13 +154,11 @@ def reset_kill_state(session_factory, note: str = "") -> dict:
         # event — this record is the only watermark that path has. Written
         # per slashed latch, keyed like the latch: `kill_reset/<bot>`.
         reset_wall_iso = dt.datetime.now(dt.UTC).isoformat()
-        for key in cleared:
-            if key.startswith("kill_tripped/"):
-                bot = key[len("kill_tripped/"):]
-                set_state(session, f"kill_reset/{bot}", {
-                    "reset_wall_iso": reset_wall_iso,
-                    "note": note,
-                })
+        for _, bot in pending_resets:
+            set_state(session, f"kill_reset/{bot}", {
+                "reset_wall_iso": reset_wall_iso,
+                "note": note,
+            })
     finally:
         session.close()
     return {**out, "auto_trip_cleared": True, "latches_cleared": cleared}

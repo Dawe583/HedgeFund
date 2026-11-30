@@ -102,6 +102,7 @@ class DeskNode:
         instrument_ids: dict[str, str] | None = None,
         frame_backfills: dict[str, object] | None = None,
         halt_sentinel_path: Path | None = None,
+        control_session_factory=None,
     ):
         """
         seed_history: fn(symbol, timeframe) -> list of candle dicts, newest-last,
@@ -152,10 +153,19 @@ class DeskNode:
 
         self.halt_sentinel_path = str(halt_sentinel_path or Path(_gs().data_dir) / "HALT")
 
+        self.control_session_factory = control_session_factory
+
         def _manual_halt_check() -> bool:
             from trading.risk import killswitch_state
 
-            return bool(killswitch_state(self.session_factory)["tripped"])
+            # The dashboard's kill-switch writes the desk's control book —
+            # for a venue with a separate book (Hyperliquid) the runner
+            # passes the dashboard DB as control_session_factory, or the
+            # API's halt would never reach this desk's entry check.
+            factories = [self.session_factory]
+            if self.control_session_factory is not None:
+                factories.append(self.control_session_factory)
+            return any(killswitch_state(factory)["tripped"] for factory in factories)
 
         self._manual_halt_check = _manual_halt_check
 

@@ -152,7 +152,12 @@ as an offline test (it fetches Binance Futures history).
 
 **Owner:** David or a local model in an authorized host/session. The
 executable host path for P2+P3 is
-[paper-desk-host-runbook.md](paper-desk-host-runbook.md). **Requires:**
+[paper-desk-host-runbook.md](paper-desk-host-runbook.md) — since
+2026-11-29 it runs the **Hyperliquid** desk as primary (`--venue
+hyperliquid`; the Binance block below is now the optional path the
+runbook keeps). The API kill-switch drill below works for the
+Hyperliquid desk unchanged: its halt check reads the same control DB
+the API writes. **Requires:**
 P1 green, a fresh private scratch DB, no existing runner on that scratch
 directory. Read [the soak runbook](../research/paper-soak-runbook-2026-11-28.md)
 sections 5–7 for drills and scoring; use the isolation steps below instead of
@@ -255,7 +260,8 @@ or healthy. A Mac foreground run does not verify continuous supervised
 operation. A model can inspect and prepare; David installs on his host.
 
 1. Fill a host sheet: OS/arch, storage paths, all db owners, single supervisor,
-   Binance REST and closed-bar results, app reachability, backup location.
+   venue (probe result and date) and closed-bar results, app reachability,
+   backup location.
    For Linux, inspect `hedgefund-engine.service`, `hedgefund-web.service`,
    `hedgefund-backup.timer` and `hedgefund-ops-check.timer`. Render host-local
    paths on copies and run `systemd-analyze verify` on the rendered units

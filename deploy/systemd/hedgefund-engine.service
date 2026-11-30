@@ -21,7 +21,10 @@ Wants=network-online.target
 User=dawe
 WorkingDirectory=/home/dawe/HedgeFund/backend
 EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
-ExecStart=/home/dawe/.local/bin/uv run python -m trading.desk.runner
+# --venue hyperliquid: the primary desk (indices/stocks/gold perps); its
+# book lives under backend/data/hyperliquid-paper/, separate from the
+# Binance book the dashboard reads.
+ExecStart=/home/dawe/.local/bin/uv run python -m trading.desk.runner --venue hyperliquid
 Restart=always
 RestartSec=10
 

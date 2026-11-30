@@ -161,6 +161,13 @@ if ! ssh $ssh_opts "$host" 'systemctl list-unit-files hedgefund-web.service 2>/d
   exit 2
 fi
 
+# Reinstall the units from the tree just synced — deploy/rsync updates
+# ~/HedgeFund/deploy/systemd/ only; without this an ExecStart change (e.g.
+# the venue flag) never reaches the running service.
+say "reinstall systemd units (no-op when unchanged)"
+ssh $ssh_opts "$host" 'bash ~/HedgeFund/scripts/pi-install-units.sh' \
+  || fail "unit reinstall failed — services left on the previous units; read the error above"
+
 say "restart: web first (stateless), engine second (restart-safe per M3)"
 ssh $ssh_opts "$host" 'sudo -n systemctl restart hedgefund-web' \
   || fail "could not restart hedgefund-web (sudo -n failed? the bootstrap checks this) — engine untouched"

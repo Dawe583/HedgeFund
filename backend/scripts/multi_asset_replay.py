@@ -19,8 +19,8 @@ ASSETS = ("SPY", "QQQ", "IWM", "XLF", "XLU", "GLD", "TLT")
 BENCHMARK = "^SP500TR"
 REFERENCES = ("VIX", "BAA10Y", "^TNX", "^IRX")
 WINDOWS = {
-    "develop": ("2006-01-01", "2007-01-01", "2019-01-01",
-                "5628e859a68efb65787c3b0032c83c2fbdf83b1ae506ee18c2e2859cd9bed3ac"),
+    "develop": ("2005-12-01", "2007-01-01", "2019-01-01",
+                "d2644a6bae9ffcb2627bce1f588eced09cae55bce88de87f6664f2b800de56e5"),
     "test": ("2017-10-01", "2019-01-01", "2026-11-01",
              "4bf4a4b70faed65f5ed1b47004a7b60125da3b241bf07de880ee5ef53f915a52"),
 }
@@ -209,6 +209,8 @@ def evaluate(rows, window, selected=None, development_eligible=True):
     result["books"] = {}
     for name in books:
         targets = weights(prices[:, 3], macro, name)[book]
+        if np.isnan(targets[0]).any():
+            raise ValueError(f"{name}: insufficient warm-up for the first trading session")
         if name == "passive_spy":
             targets[1:] = np.nan
         result["books"][name] = {}

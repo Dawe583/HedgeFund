@@ -9,7 +9,7 @@ This is an ETF proxy study, not evidence about execution on Hyperliquid.
   exposures rather than hindsight-selected individual stocks. The fixed
   roster still does not represent a survivorship-free universe of funds.
 - **Windows:** 2007–2018 development, 2019 through October 2026 test. Warm-up
-  starts January 2006 and October 2017, respectively. Download no test
+  starts December 2005 and October 2017, respectively. Download no test
   outcomes before writing the development selection. Start each book flat;
   no carryover or test-window parameter selection. Prior S&P 500-only
   research overlaps this test; this is a split for this study, not wholly
@@ -55,7 +55,7 @@ This is an ETF proxy study, not evidence about execution on Hyperliquid.
 | Development rule | Stress CAGR | Stress adverse drawdown | Eligible |
 | --- | ---: | ---: | --- |
 | 126-session momentum | 8.56% | 24.32% | Yes — selected |
-| 252-session momentum | 5.48% | 22.33% | Yes |
+| 252-session momentum | 5.65% | 22.33% | Yes |
 | 126-session momentum with macro filter | 7.20% | 24.32% | Yes |
 | 1.25× 126-session momentum with macro filter | 8.03% | 30.49% | No |
 
@@ -63,8 +63,16 @@ Across 3,020 development sessions, the S&P 500 total return CAGR was
 7.12%. The test evaluates the 126-session rule without the macro overlay;
 the two filtered variants were only tested on development data.
 
-- Code SHA-256: `eecf292cb71b1d7bceec095aba817ddbc1143f6fc4e296e7a0fc45e643af0be4`
-- Development input roster SHA-256: `9f48ab76fcc1251e4b70cf2da558ad857cfe1179e29bd6364e2e7db5618ea4e6`
+The [original selection](https://github.com/Dawe583/HedgeFund/commit/81c1ae6)
+preceded the test download. Review found the 252-session candidate skipped
+January 2007 because it lacked two prior closes. Extending development
+warm-up by a month corrected its CAGR from 5.48% to 5.65%; the winner and
+decision were unchanged on the original archived test rows. No test data
+were refreshed or used to choose the correction. The hashes below are for
+the corrected run.
+
+- Code SHA-256: `1372f3e7911aec6aadc48b716e18c6cc4ebe673ffecec7571a4e2491bc37c504`
+- Development input roster SHA-256: `0d1e46af46c459488c8baf78a1147640853a0ad5119d415c5b77b4b32a66357e`
 
 ## Test verdict: no outperformance
 
@@ -111,5 +119,5 @@ archives and per-source hashes in each JSON report pin the original inputs.
 Both offline replays matched byte-for-byte in the cloud. Archive file
 SHA-256 hashes:
 
-- Development: `a8fa7c7d05c7d9093901d83f76bc257b19cf07cab4a245ba81ac8171f31cef10`
+- Development: `dfe039eeffb57ca1d752fa8cf1e91ffbd166a6ee3f7694ffd121f1421d0ba8c3`
 - Test: `1b606fef7dc080169effc8270b1aad8e7018a5c83c3144c18d5f31c86134aad5`

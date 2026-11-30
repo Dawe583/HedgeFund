@@ -77,6 +77,16 @@ def test_selection_excludes_drawdown_breach_despite_higher_cagr():
     assert study.select(result) == ("valid", False)
 
 
+def test_short_warmup_cannot_silently_start_a_candidate_in_cash(monkeypatch):
+    dates = pd.bdate_range(end="2007-01-03", periods=253)
+    benchmark = pd.Series(100., index=dates)
+    prices = np.ones((len(dates), 4, len(study.ASSETS)))
+    macro = pd.DataFrame({"VIX": 20., "yield_change": 0., "BAA10Y": 1.}, index=dates)
+    monkeypatch.setattr(study, "inputs", lambda *_: (benchmark, prices, macro, dates >= dates[-2]))
+    with pytest.raises(ValueError, match="momentum_252: insufficient warm-up"):
+        study.evaluate({}, study.WINDOWS["develop"], "momentum_252")
+
+
 def test_test_phase_checks_code_lock_before_downloading(monkeypatch, tmp_path):
     lock = tmp_path / "lock.json"
     lock.write_text(json.dumps({"code_sha256": "wrong"}))

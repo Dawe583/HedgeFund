@@ -34,8 +34,10 @@ Run from `backend/`:
 ```
 
 The JSON includes SHA-256 per source, per-feature coverage and timestamped values.
-The exact downloads are saved separately so old results can be replayed without network
-access; keep the archive private if the vendor's redistribution terms require it.
+The archive contains the exact normalized inputs to the panel, not the original
+provider responses. Live ingestion checks exact venue settlement timestamps before
+normalizing them to hourly bins; offline replay verifies the bins but cannot audit
+the original settlement times. Keep the archive private if redistribution terms require it.
 
 Data: [Hyperliquid public info API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint),
 [Yahoo S&P 500 prices](https://finance.yahoo.com/quote/%5EGSPC/history/) and

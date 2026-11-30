@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from trading.backtest.engine import BTConfig
-from trading.harness import wrap as harness_wrap
 from trading.desk.worker import FeedHealth
 from trading.divergence import DivergenceBudget, budget_breaches, dev_ticks, reference_price
 from trading.kernel import (
@@ -855,7 +854,7 @@ class DeskNode:
                     # the registered version's parameter set, proven to
                     # construct at registration time — params are part of what
                     # the lifecycle validated, never a runtime opinion
-                    pure_strategy=harness_wrap(spec.strategy_cls(**spec.strategy_params)),
+                    pure_strategy=spec.strategy_cls(**spec.strategy_params),
                     bt_config=spec.bt_config,
                 )
             )

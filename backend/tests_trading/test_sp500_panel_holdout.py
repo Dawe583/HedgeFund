@@ -25,7 +25,7 @@ def test_unfinished_holdout_reads_neither_network_nor_archive(monkeypatch, capsy
     monkeypatch.setattr(sys, "argv", ["study", *args])
     with pytest.raises(SystemExit, match="2"):
         study.main()
-    assert "Holdout is sealed until 2027-06-07" in capsys.readouterr().err
+    assert "Window is sealed until 2027-06-07" in capsys.readouterr().err
 
 
 def test_trials_use_only_their_own_frozen_feature_thresholds():
@@ -60,9 +60,10 @@ def test_bootstrap_pairs_common_market_returns_and_keeps_both_blocks():
 def test_frozen_runner_uses_funding_costs_weekly_benchmark_and_all_trials():
     closed = {"2026-11-26", "2026-12-25", "2027-01-01", "2027-01-18",
               "2027-02-15", "2027-03-26", "2027-05-31"}
-    weekdays = pd.bdate_range(study.REFERENCE_START, study.END, inclusive="left").strftime("%Y-%m-%d")
+    window = study.PROSPECTIVE
+    weekdays = pd.bdate_range(window.reference_start, window.end, inclusive="left").strftime("%Y-%m-%d")
     dates = [day for day in weekdays if day not in closed]
-    times = list(range(ms(study.VENUE_START), ms(study.END), BAR))
+    times = list(range(ms(window.venue_start), ms(window.end), BAR))
     total_return = np.linspace(100., 108., len(dates))
     inputs = {
         "venue": [times, [[100., 100., 100., 100., 1.]] * len(times),
@@ -72,6 +73,7 @@ def test_frozen_runner_uses_funding_costs_weekly_benchmark_and_all_trials():
         "benchmark": [dates, total_return.tolist()],
     }
     result = study.evaluate(inputs)
+    assert result["mode"] == "prospective_holdout"
     assert json.loads(json.dumps(result, allow_nan=False)) == result
     assert result["benchmark"]["net"] == pytest.approx(total_return[-1] / total_return[5] - 1)
     for scenario in result["scenarios"].values():

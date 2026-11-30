@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 import time
+from typing import NamedTuple
 
 import httpx
 import numpy as np
@@ -16,24 +17,33 @@ from scripts.hyperliquid_feature_panel import (
 )
 from scripts.hyperliquid_leverage import BAR, CAPITAL, digest, fetch_tape, ms, replay, ruin_frequency
 
-START, END = "2026-12-07", "2027-06-07"
-VENUE_START, REFERENCE_START = "2026-11-29", "2026-11-26"
-XNYS_SHA256 = "8a53eb5669eb54f317a1f6010884f1a362e31d5ec9980821e1e486cc05a7244b"
+class Window(NamedTuple):
+    start: str
+    end: str
+    venue_start: str
+    reference_start: str
+    xnys_sha256: str
+
+
+PROSPECTIVE = Window("2026-12-07", "2027-06-07", "2026-11-29", "2026-11-26",
+                     "8a53eb5669eb54f317a1f6010884f1a362e31d5ec9980821e1e486cc05a7244b")
+HISTORICAL = Window("2026-04-06", "2026-11-30", "2026-03-29", "2026-03-26",
+                    "75f6193843ada1af66b2af2497db79358be1d4986fc9e50e60d736122ad0402a")
 TRIALS = ("funding", "volatility", "cross_market")
 SCENARIOS = {"base": 14, "stress": 47}
 HURDLE = .03
 
 
-def download_inputs():
+def download_inputs(window):
     cash = {}
     for name, symbol in (("sp500", "^GSPC"), ("benchmark", "^SP500TR")):
-        close = yf.Ticker(symbol).history(start=REFERENCE_START, end=END, auto_adjust=False)["Close"]
+        close = yf.Ticker(symbol).history(start=window.reference_start, end=window.end, auto_adjust=False)["Close"]
         cash[name] = [close.index.strftime("%Y-%m-%d").tolist(), close.tolist()]
-    vix = download_vix(REFERENCE_START, END)
+    vix = download_vix(window.reference_start, window.end)
     vix = vix.loc[vix.index.strftime("%Y-%m-%d").isin(cash["sp500"][0])]
     cash["vix"] = [vix.index.strftime("%Y-%m-%d").tolist(), vix.tolist()]
     with httpx.Client(timeout=30, event_hooks={"request": [lambda _: time.sleep(2.5)]}) as client:
-        tape = fetch_tape(client, "xyz:SP500", ms(VENUE_START), ms(END))
+        tape = fetch_tape(client, "xyz:SP500", ms(window.venue_start), ms(window.end))
     return cash | {"venue": [tape.time.tolist(), tape.ohlcv.tolist(), tape.funding.tolist()]}
 
 
@@ -95,11 +105,11 @@ def score(book):
     }
 
 
-def evaluate(inputs):
-    tape = decode_tape(inputs["venue"], VENUE_START, END)
-    sp500, vix, benchmark = [decode_reference(inputs[key], XNYS_SHA256, key)
+def evaluate(inputs, window=PROSPECTIVE):
+    tape = decode_tape(inputs["venue"], window.venue_start, window.end)
+    sp500, vix, benchmark = [decode_reference(inputs[key], window.xnys_sha256, key)
                              for key in ("sp500", "vix", "benchmark")]
-    start, end = pd.Timestamp(START, tz="UTC"), pd.Timestamp(END, tz="UTC")
+    start, end = pd.Timestamp(window.start, tz="UTC"), pd.Timestamp(window.end, tz="UTC")
     decisions = pd.date_range(start + pd.Timedelta(hours=4), end, freq="D", inclusive="left")
     candidate_exposures = exposures(build_panel(decisions, tape, sp500, vix))
     endpoints = pd.date_range(start, end, freq="7D")
@@ -117,7 +127,7 @@ def evaluate(inputs):
         for name, sizing in candidate_exposures.items():
             signal = np.zeros(len(tape.time))
             signal[np.searchsorted(tape.time, decisions_ms)] = sizing
-            book = replay(tape, signal, ms(START), CAPITAL, 1, rate / 10_000)
+            book = replay(tape, signal, ms(window.start), CAPITAL, 1, rate / 10_000)
             weekly[name], metrics[name] = score(book)
             metrics[name]["annualized_excess_vs_index"] = metrics[name]["annualized"] - benchmark_annual
             metrics[name]["reduced_exposure_days"] = int(np.count_nonzero(sizing < 1))
@@ -126,12 +136,14 @@ def evaluate(inputs):
             for name in TRIALS:
                 run = metrics[name]
                 run["annualized_excess_lower_bounds"] = bounds[name]
-                run["cleared_gate"] = (min(bounds[name].values()) > HURDLE
-                                       and run["annualized"] > metrics["baseline"]["annualized"]
-                                       and not run["wiped"] and run["adverse_drawdown"] < .25)
+                decision = "cleared_exploratory_screen" if window == HISTORICAL else "cleared_gate"
+                run[decision] = (min(bounds[name].values()) > HURDLE
+                                 and run["annualized"] > metrics["baseline"]["annualized"]
+                                 and not run["wiped"] and run["adverse_drawdown"] < .25)
         results[scenario] = metrics
     return {
-        "window": [START, END],
+        "window": [window.start, window.end],
+        "mode": "historical_reused_data" if window == HISTORICAL else "prospective_holdout",
         "source_sha256": {key: digest(inputs[key]) for key in ("venue", "sp500", "vix", "benchmark")},
         "benchmark": {"net": float(benchmark_marks[-1] / benchmark_marks[0] - 1),
                       "annualized": benchmark_annual},
@@ -141,14 +153,16 @@ def evaluate(inputs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--history", action="store_true", help="score the reused 2026 sample")
     archive = parser.add_mutually_exclusive_group()
     archive.add_argument("--save-input", type=Path)
     archive.add_argument("--read-input", type=Path)
     args = parser.parse_args()
-    if datetime.now(UTC).date().isoformat() < END:
-        parser.exit(2, f"Holdout is sealed until {END} 00:00 UTC; no data read.\n")
-    inputs = json.loads(args.read_input.read_text()) if args.read_input else download_inputs()
-    output = evaluate(inputs)
+    window = HISTORICAL if args.history else PROSPECTIVE
+    if datetime.now(UTC).date().isoformat() < window.end:
+        parser.exit(2, f"Window is sealed until {window.end} 00:00 UTC; no data read.\n")
+    inputs = json.loads(args.read_input.read_text()) if args.read_input else download_inputs(window)
+    output = evaluate(inputs, window)
     if args.save_input:
         with args.save_input.open("x") as stream:
             json.dump(inputs, stream, allow_nan=False, separators=(",", ":"))

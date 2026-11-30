@@ -1,5 +1,11 @@
 # Hyperliquid S&P 500 panel: prospective holdout
 
+The separate `--history` mode applies the same fixed rules to the 34 weeks
+from April 6 to November 30, 2026 (end exclusive), using the same execution
+and benchmarks. This period overlaps earlier research. Its corrected
+bootstrap bounds are descriptive and cannot establish independent evidence
+or clear the prospective gate.
+
 **No result yet.** The pre-April venue tape starts March 18, 2026 and leaves
 only 14 days before earlier work began. April–November data were used for
 previous studies or panel validation and are not an independent holdout.

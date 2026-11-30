@@ -65,3 +65,51 @@ the two filtered variants were only tested on development data.
 
 - Code SHA-256: `eecf292cb71b1d7bceec095aba817ddbc1143f6fc4e296e7a0fc45e643af0be4`
 - Development input roster SHA-256: `9f48ab76fcc1251e4b70cf2da558ad857cfe1179e29bd6364e2e7db5618ea4e6`
+
+## Test verdict: no outperformance
+
+January 2, 2019–October 30, 2026, 1,969 NYSE sessions. All return
+and drawdown figures below include modeled costs where applicable.
+
+| Book | Base CAGR | Stress CAGR | Stress net return | Stress excess | Stress marked/adverse drawdown | Modeled 50% drawdown (20/60 days) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| S&P 500 total return | 16.97% | 16.97% | +240.87% | — | 33.79% / — | 0.05% / 0% |
+| Passive SPY | 16.85% | 16.82% | +237.49% | −0.15 pp | 33.72% / 35.11% | 0.05% / 0% |
+| Monthly equal weight | 13.12% | 13.05% | +161.19% | −3.91 pp | 25.16% / 27.65% | 0% / 0% |
+| Selected 126-session momentum | 10.29% | 9.64% | +105.47% | −7.33 pp | 24.98% / 28.50% | 0% / 0% |
+
+The selected strategy missed +3 pp; its lower bounds were −14.05 pp and
+−13.80 pp. It reduced drawdown relative to passive SPY, but lagged
+the equal-weight control and had higher adverse drawdown. No test book
+borrowed or wiped; the levered candidate did borrow during development
+and was screened out. The bootstrap frequencies are conditional on the
+observed paths and cost model, not estimates of actual ruin probability.
+This study validates neither individual stocks nor Hyperliquid fills,
+basis, funding, or venue liquidation. No desk settings changed.
+
+## Reproduce
+
+From `backend/`, capture into a fresh private directory. The test runner
+checks the development selection and code fingerprint before loading
+test data. Vendor corrections may affect a fresh download; the normalized
+archives and per-source hashes in each JSON report pin the original inputs.
+
+```sh
+(
+  set -e
+  out=$(mktemp -d)
+  echo "$out"
+  uv run --locked python -m scripts.multi_asset_replay develop --lock "$out/selection.json" --save-input "$out/development-inputs.json" > "$out/development.json"
+  uv run --locked python -m scripts.multi_asset_replay test --lock "$out/selection.json" --save-input "$out/test-inputs.json" > "$out/test.json"
+  uv run --locked python -m scripts.multi_asset_replay develop --lock "$out/selection.json" --read-input "$out/development-inputs.json" > "$out/development-replayed.json"
+  uv run --locked python -m scripts.multi_asset_replay test --lock "$out/selection.json" --read-input "$out/test-inputs.json" > "$out/test-replayed.json"
+  cmp "$out/development.json" "$out/development-replayed.json"
+  cmp "$out/test.json" "$out/test-replayed.json"
+)
+```
+
+Both offline replays matched byte-for-byte in the cloud. Archive file
+SHA-256 hashes:
+
+- Development: `a8fa7c7d05c7d9093901d83f76bc257b19cf07cab4a245ba81ac8171f31cef10`
+- Test: `1b606fef7dc080169effc8270b1aad8e7018a5c83c3144c18d5f31c86134aad5`

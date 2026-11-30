@@ -57,6 +57,26 @@ def test_paired_bootstrap_identical_curves_have_zero_excess():
     assert study.lower_bounds(curve, curve, dates, 1.) == {"3": 0., "6": 0.}
 
 
+def test_missing_fund_session_is_not_filled():
+    dates = ["2024-01-02", "2024-01-03"]
+    rows = {s: [dates, [[1.] * 4] * 2] for s in study.ASSETS}
+    rows[study.BENCHMARK] = [dates, [[1.], [1.]]]
+    rows.update({s: [dates, [1., 1.]] for s in study.REFERENCES})
+    rows["GLD"] = [dates[:1], [[1.] * 4]]
+    with pytest.raises(ValueError, match="fund calendar"):
+        study.inputs(rows, ("2024-01-01", dates[0], "2024-02-01", study.digest(dates)))
+
+
+def test_selection_excludes_drawdown_breach_despite_higher_cagr():
+    result = {"books": {
+        "valid": {"stress": {"wiped": False, "adverse_drawdown": .25, "cagr": .06}},
+        "breach": {"stress": {"wiped": False, "adverse_drawdown": .31, "cagr": .12}},
+    }}
+    assert study.select(result) == ("valid", True)
+    result["books"]["valid"]["stress"]["adverse_drawdown"] = .30
+    assert study.select(result) == ("valid", False)
+
+
 def test_test_phase_checks_code_lock_before_downloading(monkeypatch, tmp_path):
     lock = tmp_path / "lock.json"
     lock.write_text(json.dumps({"code_sha256": "wrong"}))

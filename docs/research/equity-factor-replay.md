@@ -34,7 +34,8 @@ costs? This tests live fund implementation, not a new stock-ranking model.
   adverse drawdown for diagnosis only. On test require stress adverse
   drawdown below 30%, no wipe and both 95% one-sided lower bounds of
   the paired excess CAGR above +3 pp. Use seeded circular bootstraps
-  with 3- and 6-month blocks and 20,000 draws each. There is one test
+  with 3- and 6-month blocks and 20,000 draws each. Resample gross market
+  returns and apply one round trip of costs per path. There is one test
   comparison; the other factors and the SPY control are not alternate
   ways to pass. Report marked/adverse drawdown, wipes and modeled
   252-session frequency of a 50% peak drawdown under 7- and 14-session
@@ -58,7 +59,7 @@ The factor ETFs' largest adverse drawdowns included vendor-reported lows on
 Daily lows are adverse marks, not asserted as fill prices.
 MTUM is the only factor fund that will be downloaded and scored on test.
 
-- Code fingerprint: `ca3911f580fdfea8844b368e429bcc81b307e7dcb0b22e7668e26c412b0c793f`
+- Code fingerprint: `8df6e77aba6329edcc28ad5ec64a156720060d333d1798b785dd3553370091e8`
 - Development roster fingerprint: `66ec20175b8fc8e72367e5ea2065ec1a8cd77f96d10c090dc2579da313fcf07b`
 
 ## Test verdict: momentum missed the hurdle
@@ -73,11 +74,14 @@ reinvested dividends. The two funds include modeled entry and exit costs.
 | MTUM | 15.60% | 15.57% | +210.26% | 34.08% / 35.20% | 0% / 0.05% |
 
 MTUM lagged the benchmark by 1.40 pp a year in stress. The one-sided
-lower confidence bounds on excess CAGR were −8.27 pp and −8.13 pp;
+lower confidence bounds on excess CAGR were −8.25 pp and −8.11 pp;
 neither exceeded +3 pp and adverse drawdown exceeded the risk limit.
 No book wiped. This rejects promotion of this implementation, not the
 existence of an equity momentum effect. Value, minimum volatility and
-quality were not evaluated on test data.
+quality were not evaluated on test data. A post-review correction applied
+one round trip per bootstrap path instead of resampling entry and exit
+fees. It reused the original archived inputs; selection, realized metrics
+and the gate decision were unchanged.
 
 ## Reproduce
 

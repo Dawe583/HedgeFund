@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from scripts.hyperliquid_leverage import CAPITAL, digest
 from scripts.multi_asset_replay import BENCHMARK, HURDLE, MAX_ADVERSE, lower_bounds, select
@@ -23,6 +24,12 @@ COSTS = {"base": .0005, "stress": .0015}
 
 def roster(winner):
     return (*FACTORS, "SPY", BENCHMARK) if winner is None else (winner, "SPY", BENCHMARK)
+
+
+def fixed_cost_curve(close, dates, fee):
+    # Every bootstrap path has the same month count, so the round-trip cost is paid once.
+    month, unique = pd.factorize(dates.to_period("M"))
+    return CAPITAL * (close / close[0]) * ((1 - fee) / (1 + fee)) ** ((month + 1) / len(unique))
 
 
 def evaluate(rows, window, winner=None, development_eligible=True):
@@ -55,7 +62,8 @@ def evaluate(rows, window, winner=None, development_eligible=True):
                          wiped=bool((lows <= 0).any()))
             result["books"][symbol][name] = stats
             if symbol == winner and name == "stress":
-                bounds = lower_bounds(marks[:, -1], benchmark, dates, years)
+                curve = fixed_cost_curve(prices["Close"].to_numpy(), dates, fee)
+                bounds = lower_bounds(curve, benchmark, dates, years)
                 stats["lower_95pct_excess_cagr"] = bounds
                 result["cleared_historical_screen"] = (
                     development_eligible and not stats["wiped"]

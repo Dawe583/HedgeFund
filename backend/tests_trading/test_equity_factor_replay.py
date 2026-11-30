@@ -22,6 +22,11 @@ def test_replay_only_scores_locked_factor_and_control_and_charges_both_sides():
     assert report["books"]["MTUM"]["stress"]["net"] == pytest.approx(expected)
     assert report["books"]["MTUM"]["stress"]["financing_usd"] == 0.
     assert report["benchmark"]["net"] == pytest.approx(.1)
+    # Same gross fund/index returns in every month, so equal-length samples differ only by a fixed fee.
+    flat = np.full(len(days), 100.)
+    curve = study.fixed_cost_curve(flat, dates, .0015)
+    bounds = study.lower_bounds(curve, np.full(len(days), study.CAPITAL), dates, 1.)
+    assert bounds == pytest.approx({str(b): (1 - .0015) / (1 + .0015) - 1 for b in (3, 6)})
     assert report["cleared_historical_screen"] is False
     rows["QUAL"] = [days, ohlc]
     with pytest.raises(ValueError, match="roster"):

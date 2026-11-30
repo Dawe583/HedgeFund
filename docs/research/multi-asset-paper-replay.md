@@ -49,3 +49,19 @@ This is an ETF proxy study, not evidence about execution on Hyperliquid.
   modeled 252-session frequency of a 50% peak drawdown using 20-/60-session
   blocks. Low power or failure to pass is not proof of zero edge. Even a
   pass would need independent replication before any paper promotion.
+
+## Selection frozen before reading the test window
+
+| Development rule | Stress CAGR | Stress adverse drawdown | Eligible |
+| --- | ---: | ---: | --- |
+| 126-session momentum | 8.56% | 24.32% | Yes — selected |
+| 252-session momentum | 5.48% | 22.33% | Yes |
+| 126-session momentum with macro filter | 7.20% | 24.32% | Yes |
+| 1.25× 126-session momentum with macro filter | 8.03% | 30.49% | No |
+
+Across 3,020 development sessions, the S&P 500 total return CAGR was
+7.12%. The test evaluates the 126-session rule without the macro overlay;
+the two filtered variants were only tested on development data.
+
+- Code SHA-256: `eecf292cb71b1d7bceec095aba817ddbc1143f6fc4e296e7a0fc45e643af0be4`
+- Development input roster SHA-256: `9f48ab76fcc1251e4b70cf2da558ad857cfe1179e29bd6364e2e7db5618ea4e6`

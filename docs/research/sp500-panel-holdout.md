@@ -7,7 +7,8 @@ The new test is paper-only and exclusive to `xyz:SP500`.
 
 - **Holdout:** December 7, 2026 00:00 UTC – June 7, 2027 00:00 UTC, end
   exclusive, 26 complete seven-day weeks. The CLI cannot score a partial
-  window. November 29 onward is inputs-only warm-up, never a return sample.
+  window. Venue warm-up starts November 29 and the cash reference dates
+  start November 27; neither counts as a return sample.
   Run no variants, previews or retuning against the holdout before it closes.
 - **Baseline:** target 1× long each day, no added features. Start all books
   flat with identical equity and resize at 04:00 UTC; signals use only data

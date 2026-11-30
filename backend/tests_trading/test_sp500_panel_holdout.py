@@ -1,0 +1,78 @@
+import json
+import sys
+from datetime import UTC, datetime
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from scripts import sp500_panel_holdout as study
+from scripts.hyperliquid_leverage import BAR, digest, ms
+
+
+def test_unfinished_holdout_reads_neither_network_nor_archive(monkeypatch, capsys):
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return datetime(2027, 6, 6, 23, 59, 59, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(study, "datetime", Clock)
+    monkeypatch.setattr(sys, "argv", ["study", "--read-input", "nonexistent.json"])
+    with pytest.raises(SystemExit, match="2"):
+        study.main()
+    assert "Holdout is sealed until 2027-06-07" in capsys.readouterr().err
+
+
+def test_trials_use_only_their_own_frozen_feature_thresholds():
+    panel = pd.DataFrame({
+        "venue_funding_24h_bps": [3., 3.01, 1.],
+        "venue_realized_vol_24h_pct": [1., .99, 1.01],
+        "sp500_return_5_sessions_pct": [-1., 0., 1.],
+        "vix_close": [20., 25., 21.],
+    })
+    assert {k: v.tolist() for k, v in study.exposures(panel).items()} == {
+        "baseline": [1., 1., 1.],
+        "funding": [1., .5, 1.],
+        "volatility": [1., 1., .5],
+        "cross_market": [.5, 1., 1.],
+    }
+    panel.iloc[0, 0] = np.nan
+    with pytest.raises(ValueError, match="required feature missing"):
+        study.exposures(panel)
+
+
+def test_bootstrap_pairs_common_market_returns_and_keeps_both_blocks():
+    index = np.linspace(-.03, .04, 26)
+    weekly = {name: index.copy() for name in study.TRIALS}
+    bounds = study.compare(weekly, index)
+    assert all(result == {"2": 0., "4": 0.} for result in bounds.values())
+    weekly["funding"] += .002
+    bounds = study.compare(weekly, index)
+    assert min(bounds["funding"].values()) > study.HURDLE
+    assert bounds["volatility"] == {"2": 0., "4": 0.}
+
+
+def test_frozen_runner_uses_funding_costs_weekly_benchmark_and_all_trials(monkeypatch):
+    dates = pd.bdate_range(study.REFERENCE_START, study.END, inclusive="left").strftime("%Y-%m-%d").tolist()
+    monkeypatch.setattr(study, "XNYS_SHA256", digest(dates))
+    times = list(range(ms(study.VENUE_START), ms(study.END), BAR))
+    total_return = np.linspace(100., 108., len(dates))
+    inputs = {
+        "venue": [times, [[100., 100., 100., 100., 1.]] * len(times),
+                  [[.00015] * 4] * len(times)],
+        "sp500": [dates, [100.] * len(dates)],
+        "vix": [dates, [19.] * len(dates)],
+        "benchmark": [dates, total_return.tolist()],
+    }
+    result = study.evaluate(inputs)
+    assert json.loads(json.dumps(result, allow_nan=False)) == result
+    assert result["benchmark"]["net"] == pytest.approx(total_return[-1] / total_return[6] - 1)
+    for scenario in result["scenarios"].values():
+        assert set(scenario) == {"baseline", *study.TRIALS}
+        assert scenario["funding"]["reduced_exposure_days"] == 182
+        assert scenario["baseline"]["funding_usd"] < scenario["funding"]["funding_usd"] < 0
+        assert scenario["volatility"]["reduced_exposure_days"] == 0
+        assert scenario["volatility"]["net"] == scenario["baseline"]["net"]
+    stress = result["scenarios"]["stress"]
+    assert stress["baseline"]["net"] < result["scenarios"]["base"]["baseline"]["net"]
+    assert all(not stress[name]["cleared_gate"] for name in study.TRIALS)

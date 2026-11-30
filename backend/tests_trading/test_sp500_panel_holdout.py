@@ -10,14 +10,19 @@ from scripts import sp500_panel_holdout as study
 from scripts.hyperliquid_leverage import BAR, ms
 
 
-def test_unfinished_holdout_reads_neither_network_nor_archive(monkeypatch, capsys):
+@pytest.mark.parametrize("args", [[], ["--read-input", "nonexistent.json"]])
+def test_unfinished_holdout_reads_neither_network_nor_archive(monkeypatch, capsys, args):
     class Clock:
         @staticmethod
         def now(tz):
             return datetime(2027, 6, 6, 23, 59, 59, tzinfo=UTC).astimezone(tz)
 
     monkeypatch.setattr(study, "datetime", Clock)
-    monkeypatch.setattr(sys, "argv", ["study", "--read-input", "nonexistent.json"])
+    def unexpected_download(*args):
+        pytest.fail("holdout downloaded before close")
+
+    monkeypatch.setattr(study, "download_inputs", unexpected_download)
+    monkeypatch.setattr(sys, "argv", ["study", *args])
     with pytest.raises(SystemExit, match="2"):
         study.main()
     assert "Holdout is sealed until 2027-06-07" in capsys.readouterr().err

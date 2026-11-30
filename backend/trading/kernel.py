@@ -1069,14 +1069,14 @@ def _make_strategy_class():
 
         # -- bookkeeping ----------------------------------------------------
 
-        def _advance_funding(self, through_ns: int) -> None:
+        def _advance_funding(self, through_ns: int, pull: bool = True) -> None:
             # Settle before a fill at the same modeled timestamp. This is
             # a replay tie convention, not a claim about exchange priority.
             state = self._state
             cursor = state.funding_cursor
             tape = state.funding_schedule
             pos = self._open_pos
-            if state.funding_feed is not None and pos is not None:
+            if pull and state.funding_feed is not None and pos is not None:
                 tape.extend(state.funding_feed(through_ns))
             if pos is not None and pos.get("pending") and pos.get("original_entry_ts_event"):
                 # a re-arm still pending owes the downtime settlements once it fills
@@ -1118,7 +1118,8 @@ def _make_strategy_class():
                 "confidence": meta.get("confidence", 0.0),
             }
             if self._state.funding_schedule or self._state.funding_feed is not None:
-                self._advance_funding(fill["ts_event"])
+                # an entry owes no earlier settlement; fetching would delay its protective orders
+                self._advance_funding(fill["ts_event"], pull=meta["role"] not in ("entry", "rearm"))
             self._state.fills.append(fill)
             pos = self._open_pos
             if pos is None:

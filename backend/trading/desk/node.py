@@ -102,6 +102,7 @@ class DeskNode:
         frame_backfills: dict[str, object] | None = None,
         halt_sentinel_path: Path | None = None,
         control_session_factory=None,
+        funding_feeds: dict[str, object] | None = None,
     ):
         """
         seed_history: fn(symbol, timeframe) -> list of candle dicts, newest-last,
@@ -123,6 +124,8 @@ class DeskNode:
         self.venue = venue
         self.instrument_ids = instrument_ids or {}
         self.frame_backfills = frame_backfills or {}
+        # per-bot factory(start_ns) -> kernel funding_feed; absent means no funding
+        self.funding_feeds = funding_feeds or {}
         if initial_equity is None:
             # the paper desk's equity is the validation equity: sizing parity
             # between backtest and paper is meaningless otherwise
@@ -292,6 +295,54 @@ class DeskNode:
                     ledger.equity_point(self._realized_total())
             except Exception:
                 log.exception("provenance write failed for %s — desk state and DB now diverge", spec.bot)
+
+        return hook
+
+    def _open_funding(self, spec: DeskSpec, row_id: int) -> dict | None:
+        """Funding booked on the open ledger row `row_id`, or None."""
+        from trading.models import get_state
+
+        session = self.session_factory()
+        try:
+            kv = get_state(session, f"funding_open/{spec.bot}")
+        finally:
+            session.close()
+        return kv if isinstance(kv, dict) and kv.get("ledger_row_id") == row_id else None
+
+    def _funding_start_ns(self, spec: DeskSpec) -> int:
+        """Book from the last persisted settlement of the open position, from its
+        entry when none was persisted (downtime settlements are still owed), or
+        from now when flat."""
+        import time as _time
+
+        import pandas as pd
+
+        for row in self.ledger.open_positions(spec.bot):
+            kv = self._open_funding(spec, row.id)
+            if kv is not None:
+                return int(kv["through_ns"])
+            if row.opened_at is not None:
+                ts = pd.Timestamp(row.opened_at)
+                ts = ts if ts.tzinfo is not None else ts.tz_localize("UTC")
+                return int(ts.value) + TIMEFRAME_NS[spec.timeframe]
+        return _time.time_ns()
+
+    def _make_funding_hook(self, spec: DeskSpec):
+        from trading.models import set_state
+
+        def hook(pos: dict, ts_ns: int, cash: float) -> None:
+            session = self.session_factory()
+            try:
+                set_state(session, f"funding_open/{spec.bot}", {
+                    "ledger_row_id": pos.get("ledger_row_id"),
+                    "funding_pnl": float(pos["funding_pnl"]),
+                    "through_ns": int(ts_ns),
+                })
+            except Exception:
+                session.rollback()
+                log.exception("funding persist failed for %s — a restart re-books from the entry", spec.bot)
+            finally:
+                session.close()
 
         return hook
 
@@ -498,13 +549,10 @@ class DeskNode:
         realized_net = initial + Σ pnl of this bot's kernel-written trades,
         summed in row-id order — the exact sequence the never-restarted run
         incremented, so the reconstruction is bit-identical, not approximate.
-        EXACT because the desk never settles funding today: the funding
-        schedule is a backtest-only wiring (the desk frame carries no
-        funding_rate column), so a trade row's pnl IS the kernel's
-        realized_net increment. When funding reaches the desk tape this
-        reconstruction breaks (open-position funding never lands in any row
-        until close) — the desk frame's funding wiring must extend the
-        ledger in the same change, or the restart goes silently wrong again.
+        A closed trade row's pnl includes its funding, so it IS the kernel's
+        realized_net increment. Funding on a still-open position lands in no
+        row until close; the funding hook persists it as kv
+        `funding_open/<bot>` and the walk adds it back.
 
         The operator reset is part of the book's truth (defect D2): the
         peak floor is the maximum of the realized curve since the LAST
@@ -653,6 +701,12 @@ class DeskNode:
                         if (day_start - day_running) >= day_start * rails.daily_loss_pct:
                             day_breach = True
 
+            # open-position funding is already in the never-restarted run's
+            # realized_net; its trade row carries it only at close
+            for open_row in self.ledger.open_positions(spec.bot):
+                kv = self._open_funding(spec, open_row.id)
+                if kv is not None:
+                    running += float(kv["funding_pnl"])
             state.realized_net = running
             # last_marked is realized until the first bar-close mark corrects
             # it — settle semantics. Without this the boot-time snapshot's
@@ -841,6 +895,9 @@ class DeskNode:
                 timeout_s = max(120.0, 1.5 * TIMEFRAME_NS[spec.timeframe] / 1e9)
             health = FeedHealth(timeout_s=timeout_s)
             state.on_bar_processed = self._make_bar_watch(spec, health)
+            if spec.bot in self.funding_feeds:
+                state.funding_feed = self.funding_feeds[spec.bot](self._funding_start_ns(spec))
+                state.on_funding = self._make_funding_hook(spec)
             self.feed_health[spec.bot] = health
             self.states[spec.bot] = state
 
@@ -917,6 +974,7 @@ class DeskNode:
                     ledger_row_id=row.id,
                     entry_price=row.entry_price,
                     entry_ts_event=entry_ts,
+                    funding_pnl=float((self._open_funding(spec, row.id) or {}).get("funding_pnl", 0.0)),
                 )
 
     def _strategy_for(self, bot: str):

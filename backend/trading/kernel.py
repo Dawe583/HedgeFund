@@ -217,6 +217,11 @@ class HarnessRunState:
         self.funding_cash: list[tuple[int, float]] = []
         self.funding_ambiguous_exits = 0
         self.bar_interval_ns = 0
+        # live funding (desk only): funding_feed(through_ns) returns settlements
+        # newer than any it returned before; on_funding(pos, ts_ns, cash) persists
+        # each booked payment. Backtests pass neither and attach the tape upfront.
+        self.funding_feed = None
+        self.on_funding = None
         # the veto tape: every entry the exposure caps refuse lands here with
         # its numbers — a cap that cannot explain itself is removed, not
         # trusted (design §6). Visible in run state, and the desk's veto
@@ -556,6 +561,8 @@ def _make_strategy_class():
             # the rails in backtest and paper alike
             close_ns = max(int(bar.ts_event), int(bar.ts_init))
             self._last_bar_close_s = close_ns / 1e9
+            if self._state.funding_feed is not None:
+                self._state.funding_schedule.extend(self._state.funding_feed(close_ns))
             if self._state.funding_schedule:
                 self._advance_funding(close_ns)
             df = self._frame_source.frame()
@@ -695,6 +702,7 @@ def _make_strategy_class():
             ledger_row_id: int,
             entry_price: float = 0.0,
             entry_ts_event: int = 0,
+            funding_pnl: float = 0.0,
         ) -> None:
             """Re-arm an open position the DB says survived a restart. The
             kernel starts flat, so this is a market re-entry tagged 'rearm' —
@@ -734,6 +742,8 @@ def _make_strategy_class():
                 # ORIGINAL entry's, so the original fill time rides alongside
                 # the original price; the rearm print's bar never enters cost
                 "original_entry_ts_event": entry_ts_event,
+                # funding already booked before the restart; the trade row owes it
+                "funding_pnl": funding_pnl,
             }
             # the rearm order is NOT submitted here: rearm runs at boot,
             # before the first quote exists, and every venue rejects a market
@@ -1081,6 +1091,8 @@ def _make_strategy_class():
                 state.realized_net += cash
                 pos["funding_pnl"] = pos.get("funding_pnl", 0.0) + cash
                 state.funding_cash.append((ts, cash))
+                if state.on_funding is not None:
+                    state.on_funding(pos, ts, cash)
             state.funding_cursor = cursor
 
         def on_order_filled(self, event):

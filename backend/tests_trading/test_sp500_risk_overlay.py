@@ -5,6 +5,25 @@ import pytest
 from scripts import sp500_risk_overlay as model
 
 
+def test_adjusted_ohlc_allows_roundoff_but_not_invalid_bounds(monkeypatch):
+    raw = pd.DataFrame([[100., 105., 99., np.nextafter(105., np.inf)]],
+                       index=pd.to_datetime(["2026-01-05"], utc=True), columns=model.OHLC)
+
+    class Ticker:
+        def __init__(self, symbol):
+            assert symbol == "SPY"
+
+        def history(self, **kwargs):
+            assert kwargs["auto_adjust"]
+            return raw
+
+    monkeypatch.setattr(model.yf, "Ticker", Ticker)
+    assert len(model.history("SPY", "2026-01-05", "2026-01-06", model.OHLC)) == 1
+    raw.loc[:, "Close"] = 106.
+    with pytest.raises(ValueError, match="inconsistent OHLC"):
+        model.history("SPY", "2026-01-05", "2026-01-06", model.OHLC)
+
+
 def test_signal_uses_last_session_strictly_before_fill(monkeypatch):
     monkeypatch.setattr(model, "LOOKBACK", 2)
     close = pd.Series([100, 120, 60, 200], index=pd.to_datetime(

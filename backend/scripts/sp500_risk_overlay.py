@@ -36,7 +36,9 @@ def history(symbol, start, end, columns):
         raise ValueError(f"{symbol}: invalid dated prices")
     if columns == OHLC:
         o, h, low, c = values.T
-        if (low > np.minimum(o, c)).any() or (h < np.maximum(o, c)).any():
+        # Yahoo adjusts Close separately, which can move a tied value by a few ulps.
+        tolerance = 1 + 8 * np.finfo(float).eps
+        if (low > np.minimum(o, c) * tolerance).any() or (h * tolerance < np.maximum(o, c)).any():
             raise ValueError(f"{symbol}: inconsistent OHLC")
     return frame
 

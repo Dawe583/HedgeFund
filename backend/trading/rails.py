@@ -203,11 +203,14 @@ class RailBook:
             return False
         return (self.day_start_equity - realized_net) >= self.day_start_equity * self.daily_loss_pct
 
-    def begin_cash_flow(self, now_s: float, equity_before: float) -> None:
+    def begin_cash_flow(self, now_s: float, equity_before: float, cash: float = 0.0) -> None:
         """Anchor a new UTC day before applying a standalone cash flow. A
-        late-booked settlement from an earlier day never rewinds the window."""
+        late-booked settlement from an earlier day never rewinds the window;
+        it belongs to that day, so today's baseline moves with it."""
         if self._day is None or _utc_day(now_s) >= self._day:
             self._roll_day(now_s, equity_before)
+        else:
+            self.day_start_equity += cash
 
     # ---------------------------------------------------------------- settle
     def settle(self, pnl: float, now_s: float, realized_net: float, *, cash_delta: float | None = None) -> list[dict]:

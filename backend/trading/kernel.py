@@ -1090,7 +1090,7 @@ def _make_strategy_class():
                 direction = 1 if pos["side"] == "long" else -1
                 cash = -direction * entry["qty"] * mark * rate
                 unrealized = direction * entry["qty"] * (mark - entry["price"])
-                self._rails.begin_cash_flow(ts / 1e9, state.realized_net + unrealized)
+                self._rails.begin_cash_flow(ts / 1e9, state.realized_net + unrealized, cash)
                 state.realized_net += cash
                 pos["funding_pnl"] = pos.get("funding_pnl", 0.0) + cash
                 state.funding_cash.append((ts, cash))

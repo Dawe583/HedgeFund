@@ -635,5 +635,5 @@ def test_late_funding_never_rewinds_the_daily_loss_day():
     rails = RailBook(1000.0, killswitch_dd_pct=0.12, daily_loss_pct=0.05)
     rails.begin_cash_flow(pd.Timestamp("2026-01-02 01:00", tz="UTC").timestamp(), 1_000.0)
     rails.daily_breached = True
-    rails.begin_cash_flow(pd.Timestamp("2026-01-01 23:00", tz="UTC").timestamp(), 900.0)
-    assert (rails._day, rails.day_start_equity, rails.daily_breached) == ("2026-01-02", 1_000.0, True)
+    rails.begin_cash_flow(pd.Timestamp("2026-01-01 23:00", tz="UTC").timestamp(), 900.0, -5.0)
+    assert (rails._day, rails.day_start_equity, rails.daily_breached) == ("2026-01-02", 995.0, True)

@@ -17,6 +17,10 @@ from scripts.hyperliquid_leverage import (
 
 WINDOW = ("2007-01-01", "2026-01-01")
 VENUE_WINDOW = ("2026-11-01", "2026-11-29")
+SPY_START = "2006-01-01"
+VENUE_SPY_START = "2025-01-01"
+HISTORICAL_SESSIONS = "08a9a1dd4f0d5a389909aa8f54ecb1d1267e766b3c4c56bdbc176b0a05fb586f"
+VENUE_SESSIONS = "6cb821a1137896721b17e6ba6d65a81ce16e3a636e2d1f6672fe21f8aa5c9f5c"
 LOOKBACK = 200
 OHLC = ["Open", "High", "Low", "Close"]
 SCENARIOS = {"base": (5, 14), "stress": (15, 47)}
@@ -45,6 +49,10 @@ def history(symbol, start, end, columns):
 
 def fingerprint(frame):
     return digest([frame.index.strftime("%Y-%m-%d").tolist(), frame.to_numpy().tolist()])
+
+
+def session_digest(dates):
+    return digest(dates.strftime("%Y-%m-%d").tolist())
 
 
 def exposures(close, dates):
@@ -109,10 +117,8 @@ def metrics(marks, worst, horizon, bars_per_day, open_marks=1):
 
 def historical(spy, index):
     test = spy.loc[spy.index >= WINDOW[0]]
-    if (test.empty or not test.index.equals(index.index)
-            or test.index[0] >= pd.Timestamp(WINDOW[0]) + pd.Timedelta(days=7)
-            or test.index[-1] < pd.Timestamp(WINDOW[1]) - pd.Timedelta(days=7)):
-        raise ValueError("SPY and S&P 500 Total Return sessions must cover the same evaluation dates")
+    if session_digest(spy.index) != HISTORICAL_SESSIONS or not test.index.equals(index.index):
+        raise ValueError("SPY or S&P 500 Total Return sessions do not match the frozen NYSE calendar")
     target = exposures(spy["Close"], test.index)
     years = (test.index[-1] - test.index[0]).days / 365.2425
 
@@ -143,6 +149,8 @@ def historical(spy, index):
 
 
 def venue(spy, tape):
+    if session_digest(spy.index) != VENUE_SESSIONS:
+        raise ValueError("SPY sessions do not match the frozen NYSE calendar")
     trade = tape.time % DAY == BAR
     dates = pd.to_datetime(tape.time[trade], unit="ms").normalize()
     signal = np.zeros(len(tape.time))
@@ -169,11 +177,11 @@ def main():
     parser.add_argument("phase", choices=("historical", "venue"))
     phase = parser.parse_args().phase
     if phase == "historical":
-        spy = history("SPY", "2006-01-01", WINDOW[1], OHLC)
+        spy = history("SPY", SPY_START, WINDOW[1], OHLC)
         index = history("^SP500TR", *WINDOW, ["Close"])
         result = historical(spy, index)
     else:
-        spy = history("SPY", "2025-01-01", VENUE_WINDOW[1], OHLC)
+        spy = history("SPY", VENUE_SPY_START, VENUE_WINDOW[1], OHLC)
         with httpx.Client(timeout=30, event_hooks={"request": [lambda _: time.sleep(2.5)]}) as client:
             tape = fetch_tape(client, "xyz:SP500", *map(ms, VENUE_WINDOW))
         result = venue(spy, tape)

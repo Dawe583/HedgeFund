@@ -43,3 +43,7 @@ untuned proxy test, not proof of venue execution or isolation from public
 knowledge of past market regimes. Data sources: [SPY](https://finance.yahoo.com/quote/SPY/history/),
 [S&P 500 Total Return](https://finance.yahoo.com/quote/%5ESP500TR/history/),
 [Hyperliquid market-data API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint).
+
+Session completeness is checked against hashes of the ordered ISO session dates
+from [exchange-calendars v4.11.3](https://github.com/gerrymanoim/exchange_calendars/tree/4.11.3)
+(`XNYS`), for the fixed SPY history and venue signal windows, including warm-up.

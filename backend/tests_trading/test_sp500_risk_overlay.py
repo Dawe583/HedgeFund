@@ -52,6 +52,7 @@ def test_total_return_comparison_requires_identical_sessions(monkeypatch):
     monkeypatch.setattr(model, "LOOKBACK", 2)
     monkeypatch.setattr(model, "WINDOW", ("2026-01-01", "2026-01-06"))
     dates = pd.bdate_range("2025-12-29", "2026-01-05")
+    monkeypatch.setattr(model, "HISTORICAL_SESSIONS", model.session_digest(dates))
     spy = pd.DataFrame(100., index=dates, columns=model.OHLC)
     benchmark = pd.DataFrame({"Close": [100., 104., 105.]}, index=dates[-3:])
     result = model.historical(spy, benchmark)
@@ -61,8 +62,11 @@ def test_total_return_comparison_requires_identical_sessions(monkeypatch):
         result["runs"]["stress"]["overlay"]["cagr"] - result["benchmark"]["cagr"]
     ))
     assert not result["passes_stress_hurdle"]
-    with pytest.raises(ValueError, match="same evaluation dates"):
+    with pytest.raises(ValueError, match="frozen NYSE calendar"):
         model.historical(spy, benchmark.iloc[1:])
+    missing = benchmark.index[1]
+    with pytest.raises(ValueError, match="frozen NYSE calendar"):
+        model.historical(spy.drop(missing), benchmark.drop(missing))
 
 
 def test_ruin_includes_the_initial_equity_peak():

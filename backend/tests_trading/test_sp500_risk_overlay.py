@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -62,6 +64,9 @@ def test_total_return_comparison_requires_identical_sessions(monkeypatch):
         result["runs"]["stress"]["overlay"]["cagr"] - result["benchmark"]["cagr"]
     ))
     assert not result["passes_stress_hurdle"]
+    archived = json.loads(json.dumps({"SPY": model.price_rows(spy), "^SP500TR": model.price_rows(benchmark)}))
+    replayed = model.run("historical", archived)
+    assert {key: replayed[key] for key in result} == result
     with pytest.raises(ValueError, match="frozen NYSE calendar"):
         model.historical(spy, benchmark.iloc[1:])
     missing = benchmark.index[1]

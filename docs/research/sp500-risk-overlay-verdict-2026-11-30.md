@@ -46,13 +46,21 @@ were not verified.
 
 ## Reproduce from `backend/`
 
+Download each frozen window once, then replay your archived inputs offline:
+
 ```sh
-uv run --locked python -m scripts.sp500_risk_overlay historical > historical.json
-uv run --locked python -m scripts.sp500_risk_overlay venue > venue.json
+for phase in historical venue; do
+  uv run --locked python -m scripts.sp500_risk_overlay "$phase" --save-input "$phase-inputs.json" > "$phase.json"
+  uv run --locked python -m scripts.sp500_risk_overlay "$phase" --read-input "$phase-inputs.json" | cmp "$phase.json"
+done
 ```
 
-The cloud output SHA-256 hashes were
-`b7f890a5622127abc01468be12941fe1c534f91453653fafb4acaaf98443cca0` (historical)
-and `0ea447ab15b27b66d37b01db1634983c3be5f34531c8f9b1d0efd0f7e9415d85`
-(venue). Each result reports code and market-data fingerprints. Provider
-adjustments or revisions can change data hashes on a later download.
+Both offline cloud runs reproduced their archived outputs byte-for-byte.
+Market-data snapshots are retained in the research session, not distributed
+in the repository. Updated provider data can change the hashes on download.
+Each output includes code and individual source hashes.
+
+| Phase | Input archive SHA-256 | Output SHA-256 |
+| --- | --- | --- |
+| Historical | `a70e2803da69d9820513fa285baf4a4d2a0bb3179b8a4aa775f4b409245d48b3` | `4c81c744b0ed172f7835736531e51e087f984ae76be527e6e40f8919c14452de` |
+| Venue | `21adb24ae0da7f6c6d684f5a28e52551c6360af4e700a2b238b6114553259773` | `f031c193bb20ab7602ef6cdb19c2dfca6cdc7b68341a4e2393e94de792d6f102` |

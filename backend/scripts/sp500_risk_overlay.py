@@ -12,7 +12,7 @@ import pandas as pd
 import yfinance as yf
 
 from scripts.hyperliquid_leverage import (
-    BAR, CAPITAL, DAY, digest, fetch_tape, ms, replay, resize,
+    BAR, CAPITAL, DAY, Tape, digest, fetch_tape, ms, replay, resize,
 )
 
 WINDOW = ("2007-01-01", "2026-01-01")
@@ -32,13 +32,17 @@ def history(symbol, start, end, columns):
         raise ValueError(f"{symbol}: missing daily history")
     frame = raw[columns].copy()
     frame.index = frame.index.tz_localize(None).normalize()
+    return validate_prices(frame, symbol, start, end)
+
+
+def validate_prices(frame, symbol, start, end):
     values = frame.to_numpy()
-    if (not frame.index.is_unique or not frame.index.is_monotonic_increasing
+    if (frame.empty or not frame.index.is_unique or not frame.index.is_monotonic_increasing
             or frame.index.min() < pd.Timestamp(start)
             or frame.index.max() >= pd.Timestamp(end)
             or not np.isfinite(values).all() or (values <= 0).any()):
         raise ValueError(f"{symbol}: invalid dated prices")
-    if columns == OHLC:
+    if frame.columns.tolist() == OHLC:
         o, h, low, c = values.T
         # Yahoo adjusts Close separately, which can move a tied value by a few ulps.
         tolerance = 1 + 8 * np.finfo(float).eps
@@ -47,8 +51,30 @@ def history(symbol, start, end, columns):
     return frame
 
 
-def fingerprint(frame):
-    return digest([frame.index.strftime("%Y-%m-%d").tolist(), frame.to_numpy().tolist()])
+def price_rows(frame):
+    return [frame.index.strftime("%Y-%m-%d").tolist(), frame.to_numpy().tolist()]
+
+
+def frozen_prices(rows, symbol, start, end, columns):
+    dates, values = rows
+    frame = pd.DataFrame(values, index=pd.to_datetime(dates, format="%Y-%m-%d"),
+                         columns=columns, dtype=float)
+    return validate_prices(frame, symbol, start, end)
+
+
+def frozen_tape(rows):
+    start, end = map(ms, VENUE_WINDOW)
+    timestamps, prices, funding = (np.array(row) for row in rows)
+    bars = (end - start) // BAR
+    if (not np.array_equal(timestamps, np.arange(start, end, BAR))
+            or prices.shape != (bars, 5) or funding.shape != (bars, 4)
+            or not np.isfinite(prices).all() or not np.isfinite(funding).all()):
+        raise ValueError("archive has invalid Hyperliquid prices, funding or timestamps")
+    o, h, low, c, v = prices.T
+    if ((low <= 0).any() or (v < 0).any() or (low > np.minimum(o, c)).any()
+            or (h < np.maximum(o, c)).any()):
+        raise ValueError("archive has inconsistent Hyperliquid OHLCV")
+    return Tape(timestamps, prices, funding)
 
 
 def session_digest(dates):
@@ -139,7 +165,7 @@ def historical(spy, index):
         "window": WINDOW,
         "sessions": len(test),
         "half_exposure_sessions": int((target[:-1] == .5).sum()),
-        "source_sha256": {"SPY": fingerprint(spy), "^SP500TR": fingerprint(index)},
+        "source_sha256": {"SPY": digest(price_rows(spy)), "^SP500TR": digest(price_rows(index))},
         "benchmark": benchmark,
         "runs": runs,
         "passes_stress_hurdle": stress["excess_cagr_pp"] >= 3 and (
@@ -167,28 +193,51 @@ def venue(spy, tape):
     return {
         "window": VENUE_WINDOW,
         "half_exposure_days": int((signal == .5).sum()),
-        "source_sha256": {"SPY": fingerprint(spy), "xyz:SP500": tape.digest()},
+        "source_sha256": {"SPY": digest(price_rows(spy)), "xyz:SP500": tape.digest()},
         "runs": runs,
     }
+
+
+def input_rows(phase):
+    if phase == "historical":
+        spy = history("SPY", SPY_START, WINDOW[1], OHLC)
+        index = history("^SP500TR", *WINDOW, ["Close"])
+        return {"SPY": price_rows(spy), "^SP500TR": price_rows(index)}
+    spy = history("SPY", VENUE_SPY_START, VENUE_WINDOW[1], OHLC)
+    with httpx.Client(timeout=30, event_hooks={"request": [lambda _: time.sleep(2.5)]}) as client:
+        tape = fetch_tape(client, "xyz:SP500", *map(ms, VENUE_WINDOW))
+    return {"SPY": price_rows(spy), "xyz:SP500": [
+        tape.time.tolist(), tape.ohlcv.tolist(), tape.funding.tolist(),
+    ]}
+
+
+def run(phase, rows):
+    if phase == "historical":
+        spy = frozen_prices(rows["SPY"], "SPY", SPY_START, WINDOW[1], OHLC)
+        index = frozen_prices(rows["^SP500TR"], "^SP500TR", *WINDOW, ["Close"])
+        result = historical(spy, index)
+    else:
+        spy = frozen_prices(rows["SPY"], "SPY", VENUE_SPY_START, VENUE_WINDOW[1], OHLC)
+        result = venue(spy, frozen_tape(rows["xyz:SP500"]))
+    result["code_sha256"] = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in (Path(__file__), Path(__file__).with_name("hyperliquid_leverage.py"))
+    }
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("historical", "venue"))
-    phase = parser.parse_args().phase
-    if phase == "historical":
-        spy = history("SPY", SPY_START, WINDOW[1], OHLC)
-        index = history("^SP500TR", *WINDOW, ["Close"])
-        result = historical(spy, index)
-    else:
-        spy = history("SPY", VENUE_SPY_START, VENUE_WINDOW[1], OHLC)
-        with httpx.Client(timeout=30, event_hooks={"request": [lambda _: time.sleep(2.5)]}) as client:
-            tape = fetch_tape(client, "xyz:SP500", *map(ms, VENUE_WINDOW))
-        result = venue(spy, tape)
-    result["code_sha256"] = {
-        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (Path(__file__), Path(__file__).with_name("hyperliquid_leverage.py"))
-    }
+    archive = parser.add_mutually_exclusive_group()
+    archive.add_argument("--save-input", type=Path, help="archive exact source rows to a new JSON file")
+    archive.add_argument("--read-input", type=Path, help="replay archived JSON without network access")
+    args = parser.parse_args()
+    rows = json.loads(args.read_input.read_text()) if args.read_input else input_rows(args.phase)
+    result = run(args.phase, rows)
+    if args.save_input:
+        with args.save_input.open("x", encoding="utf-8") as output:
+            json.dump(rows, output, separators=(",", ":"), allow_nan=False)
     print(json.dumps(result, indent=2, allow_nan=False))
 
 

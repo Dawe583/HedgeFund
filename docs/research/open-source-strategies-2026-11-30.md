@@ -135,7 +135,10 @@ not to select a new winner.
 ```
 
 Both development and holdout runs reproduced byte-for-byte offline from their
-archived inputs:
+archived inputs. Market-data snapshots are retained in the research session, not
+distributed in the repository; fresh downloads from Yahoo may produce different
+hashes if provider data is restated, while `--read-input` verifies offline
+determinism against any saved archive:
 
 | Artifact | SHA-256 |
 | --- | --- |

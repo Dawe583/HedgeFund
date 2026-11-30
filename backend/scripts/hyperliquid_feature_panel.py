@@ -88,13 +88,17 @@ def build_panel(decisions, tape, sp500, vix):
     )
 
 
-def download_inputs():
+def download_vix(start, end):
     with httpx.Client(timeout=30) as client:
         response = client.get(VIX_URL, follow_redirects=True)
         response.raise_for_status()
         vix = pd.read_csv(StringIO(response.text), usecols=["DATE", "CLOSE"])
     vix.index = pd.to_datetime(vix["DATE"], format="%m/%d/%Y")
-    vix = vix.loc[(vix.index >= REFERENCE_START) & (vix.index < WINDOW[1]), "CLOSE"]
+    return vix.loc[(vix.index >= start) & (vix.index < end), "CLOSE"]
+
+
+def download_inputs():
+    vix = download_vix(REFERENCE_START, WINDOW[1])
     sp500 = yf.Ticker("^GSPC").history(start=REFERENCE_START, end=WINDOW[1], auto_adjust=False)["Close"]
     with httpx.Client(timeout=30, event_hooks={"request": [lambda _: time.sleep(2.5)]}) as client:
         tape = fetch_tape(client, "xyz:SP500", ms(VENUE_START), ms(WINDOW[1]))
@@ -105,9 +109,9 @@ def download_inputs():
     }
 
 
-def report(inputs):
-    times, prices, funding = map(np.asarray, inputs["xyz:SP500"])
-    grid = np.arange(ms(VENUE_START), ms(WINDOW[1]), BAR)
+def decode_tape(rows, start, end):
+    times, prices, funding = map(np.asarray, rows)
+    grid = np.arange(ms(start), ms(end), BAR)
     if (times.dtype.kind not in "iu" or not np.array_equal(times, grid)
             or prices.shape != (len(grid), 5) or funding.shape != (len(grid), 4)
             or not all(a.dtype.kind in "fiu" and np.isfinite(a).all() for a in (prices, funding))):
@@ -115,16 +119,25 @@ def report(inputs):
     o, h, low, c, v = prices.T
     if np.any((low <= 0) | (low > np.minimum(o, c)) | (np.maximum(o, c) > h) | (v < 0)):
         raise ValueError("invalid venue OHLCV")
+    return Tape(times, prices, funding)
+
+
+def decode_reference(rows, expected, name):
+    days, values = rows
+    values = np.asarray(values)
+    if digest(days) != expected or values.shape != (len(days),) or values.dtype.kind not in "fiu":
+        raise ValueError(f"{name}: invalid prices or incomplete session calendar")
+    return pd.Series(values, index=pd.to_datetime(days, format="%Y-%m-%d"))
+
+
+def report(inputs):
+    tape = decode_tape(inputs["xyz:SP500"], VENUE_START, WINDOW[1])
     references = []
     for name, expected in REFERENCE_DATES.items():
-        days, values = inputs[name]
-        values = np.asarray(values)
-        if digest(days) != expected or values.shape != (len(days),) or values.dtype.kind not in "fiu":
-            raise ValueError(f"{name}: invalid prices or incomplete session calendar")
-        references.append(pd.Series(values, index=pd.to_datetime(days, format="%Y-%m-%d")))
+        references.append(decode_reference(inputs[name], expected, name))
     start, end = map(pd.Timestamp, WINDOW)
     decisions = pd.date_range(start + pd.Timedelta(hours=4), end, freq="D", tz="UTC", inclusive="left")
-    panel = build_panel(decisions, Tape(times, prices, funding), *references)
+    panel = build_panel(decisions, tape, *references)
     features = panel.select_dtypes(include="number")
     return {
         "window": WINDOW,

@@ -132,7 +132,7 @@ export function FundOverviewRows({ overview, institutions, onDeclare }: {
       </dl>
 
       {reading.kind === "measured" && recon.gap != null && (
-        <p className="mt-1.5 font-mono text-[0.65rem] text-ink-faint">
+        <p className="mt-1.5 tnum text-[0.65rem] text-ink-faint">
           {recon.institution_name ?? "the trading account"}: ledger {inBase.format(recon.statement_total ?? 0)}
           {" "}({recon.statement_date ?? "no statement date"}) − engine {inBase.format(recon.engine_equity_base ?? 0)}
           {" "}({recon.engine_as_of ? engineStamp(recon.engine_as_of) : "no engine date"})
@@ -160,11 +160,11 @@ function MappingControl({
   const [chosen, setChosen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs">
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 tnum text-xs">
       <span className="text-ink-faint">which account is the trading desk?</span>
       <select
         aria-label="Trading account"
-        className="max-w-full rounded-sm border border-rule bg-surface px-2 py-1 font-mono text-xs outline-none focus:border-olive"
+        className="max-w-full rounded-sm border border-rule bg-surface px-2 py-1 tnum text-xs outline-none focus:border-olive"
         value={chosen ?? ""}
         onChange={(e) => setChosen(e.target.value ? Number(e.target.value) : null)}
       >
@@ -178,7 +178,7 @@ function MappingControl({
       <button
         type="button"
         disabled={chosen == null || busy}
-        className="rounded-sm bg-olive px-2 py-1 font-mono text-xs font-medium text-on-accent transition hover:bg-olive-deep disabled:opacity-50"
+        className="rounded-sm bg-olive px-2 py-1 tnum text-xs font-medium text-on-accent transition hover:bg-olive-deep disabled:opacity-50"
         onClick={() => {
           if (chosen == null) return;
           setBusy(true);
@@ -228,7 +228,7 @@ export default function FundOverview() {
 
   if (failed) {
     return (
-      <p className="font-mono text-xs text-warn" role="status">
+      <p className="tnum text-xs text-warn" role="status">
         The fund overview did not answer — the desk's figures are unknown, not absent.
       </p>
     );

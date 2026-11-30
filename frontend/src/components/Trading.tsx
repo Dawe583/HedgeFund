@@ -131,10 +131,10 @@ function EngineHeader({ status, error }: { status: TradingStatus | null; error: 
         {status && error === null && (
           <span className="ml-auto flex flex-wrap gap-x-6 text-xs text-ink-soft">
             <span className="flex items-baseline gap-2">
-              Strategies <span className="font-mono text-base text-ink">{status.strategies_registered}</span>
+              Strategies <span className="tnum text-base text-ink">{status.strategies_registered}</span>
             </span>
             <span className="flex items-baseline gap-2">
-              Validations <span className="font-mono text-base text-ink">{status.validations_total}</span>
+              Validations <span className="tnum text-base text-ink">{status.validations_total}</span>
             </span>
           </span>
         )}
@@ -214,7 +214,7 @@ export function RunDetail({ id }: { id: number }) {
         {Object.keys(detail.params).length === 0 ? (
           <p className="mt-1 text-sm text-ink-soft">No parameters recorded.</p>
         ) : (
-          <dl className="mt-1 space-y-0.5 font-mono text-xs">
+          <dl className="mt-1 space-y-0.5 tnum text-xs">
             {Object.entries(detail.params).map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3">
                 <dt className="text-ink-soft">{k}</dt>
@@ -233,7 +233,7 @@ export function RunDetail({ id }: { id: number }) {
         {!detail.provenance ? (
           <p className="mt-1 text-sm text-ink-soft">No provenance — the validation gate never ran on this backtest.</p>
         ) : (
-          <dl className="mt-1 space-y-0.5 font-mono text-xs">
+          <dl className="mt-1 space-y-0.5 tnum text-xs">
             {PROVENANCE_LABELS.map(([key, label]) => {
               const provenance = detail.provenance;
               const value = provenance ? provenance[key] : null;
@@ -261,7 +261,7 @@ export function RunDetail({ id }: { id: number }) {
           </dl>
         )}
         <h4 className={statLabelClass + " mt-4"}>Metrics</h4>
-        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs">
+        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 tnum text-xs">
           {(Object.keys(detail.metrics) as (keyof RunMetrics)[]).map((k) => (
             <MetricFigure key={k} k={k} v={detail.metrics[k]} />
           ))}
@@ -301,7 +301,7 @@ export function RunDetail({ id }: { id: number }) {
           ) : (
             <>
               <EquityFanChart fan={detail.equity_fan} height={220} />
-              <p className="mt-1 font-mono text-[0.7rem] text-ink-faint">
+              <p className="mt-1 tnum text-[0.7rem] text-ink-faint">
                 x is the trade step, not a clock — every permutation of the same {detail.trades_count} trades,
                 percentile bands p5/p25/p50/p75/p95 over {detail.equity_fan.initial_capital.toFixed(0)} initial
                 capital, the run&apos;s actual path in the accent. The fan answers where the path could
@@ -630,7 +630,7 @@ export function PositionsBlotter({
                 <td className="px-3 py-1 text-right tabular-nums text-up">{p.take_profit}</td>
                 <td
                   className={
-                    "px-3 py-1 text-right tabular-nums font-mono " +
+                    "px-3 py-1 text-right tabular-nums tnum " +
                     (breaching ? "font-medium text-down" : dev === null || dev === undefined ? "text-ink-faint" : "text-ink-soft")
                   }
                   title={devTitle}
@@ -707,7 +707,7 @@ function RecentTradesStrip({ trades, budgets }: { trades: TradingClosedTrade[]; 
                   </td>
                   <td
                     className={
-                      "px-3 py-1 text-right tabular-nums font-mono " +
+                      "px-3 py-1 text-right tabular-nums tnum " +
                       (breaching ? "font-medium text-down" : "text-ink-faint")
                     }
                     title={devTitle}
@@ -772,7 +772,7 @@ export function RailsStrip({ rails }: { rails: TradingRailsStatus }) {
       {/* the desk-wide external halts first — they outrank every per-bot
           number below, and the strip says so before anything else */}
       {(rails.manual_killswitch || rails.halt_sentinel) && (
-        <div className="mb-2 border-l-2 border-down bg-down-tint px-3 py-1.5 font-mono text-xs text-down">
+        <div className="mb-2 border-l-2 border-down bg-down-tint px-3 py-1.5 tnum text-xs text-down">
           {rails.manual_killswitch && (
             <span className="mr-4">
               ■ manual kill-switch TRIPPED{rails.manual_killswitch_note ? ` — ${rails.manual_killswitch_note}` : ""}
@@ -791,7 +791,7 @@ export function RailsStrip({ rails }: { rails: TradingRailsStatus }) {
         </p>
       ) : (
         <div className={cardClass + " overflow-x-auto"}>
-          <table className="w-full border-collapse font-mono text-xs">
+          <table className="w-full border-collapse tnum text-xs">
             <thead>
               <tr className="border-b border-rule text-[0.65rem] uppercase tracking-[0.1em] text-ink-soft">
                 <th className="px-3 py-1.5 text-left font-medium">Bot</th>
@@ -878,7 +878,7 @@ export function RailsStrip({ rails }: { rails: TradingRailsStatus }) {
       {rails.recent_events.length > 0 && (
         <div className="mt-2">
           <h4 className={statLabelClass}>Rail events</h4>
-          <div className="mt-1 space-y-0.5 font-mono text-[0.7rem] text-ink-soft">
+          <div className="mt-1 space-y-0.5 tnum text-[0.7rem] text-ink-soft">
             {rails.recent_events.slice(0, 8).map((e) => (
               <div key={e.id} className="flex flex-wrap gap-x-3" title={JSON.stringify(e.inputs)}>
                 <span className="text-ink-faint">{e.created_at ? fmtClock(e.created_at) : "—"}</span>
@@ -897,11 +897,11 @@ export function RailsStrip({ rails }: { rails: TradingRailsStatus }) {
       <div className="mt-2">
         <h4 className={statLabelClass}>Today&apos;s vetoes</h4>
         {rails.vetoes_today.length === 0 ? (
-          <p className="mt-1 font-mono text-[0.7rem] text-ink-faint">
+          <p className="mt-1 tnum text-[0.7rem] text-ink-faint">
             none — the rails were never tested today
           </p>
         ) : (
-          <div className="mt-1 space-y-0.5 font-mono text-[0.7rem] text-ink-soft">
+          <div className="mt-1 space-y-0.5 tnum text-[0.7rem] text-ink-soft">
             {rails.vetoes_today.slice(0, 12).map((e) => {
               const reason =
                 typeof e.inputs?.reason === "string"
@@ -942,7 +942,7 @@ export function DivergenceStrip({ divergence }: { divergence: TradingDivergenceS
     <div className="mb-3">
       {divergence.bots.length > 0 && (
         <div className={cardClass + " overflow-x-auto"}>
-          <table className="w-full border-collapse font-mono text-xs">
+          <table className="w-full border-collapse tnum text-xs">
             <thead>
               <tr className="border-b border-rule text-[0.65rem] uppercase tracking-[0.1em] text-ink-soft">
                 <th className="px-3 py-1.5 text-left font-medium">Bot</th>
@@ -1035,7 +1035,7 @@ export function DivergenceStrip({ divergence }: { divergence: TradingDivergenceS
       {divergence.breach_events.length > 0 && (
         <div className="mt-2">
           <h4 className={statLabelClass}>Budget breaches</h4>
-          <div className="mt-1 space-y-0.5 font-mono text-[0.7rem] text-ink-soft">
+          <div className="mt-1 space-y-0.5 tnum text-[0.7rem] text-ink-soft">
             {divergence.breach_events.slice(0, 8).map((e) => {
               const inputs = e.inputs as Record<string, unknown>;
               const dims = Array.isArray(inputs.dimensions) ? (inputs.dimensions as string[]).join("+") : "";
@@ -1186,7 +1186,7 @@ export function KillSwitchControl({
 
   return (
     <div className={"border-l-2 border-y border-r px-3 py-2 " + (tripped ? "border-down bg-down-tint" : "border-rule bg-surface")}>
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 tnum">
         <span className="flex items-center gap-2">
           <span className={"inline-block h-2.5 w-2.5 " + (tripped ? "bg-down" : "bg-up")} aria-hidden="true" />
           <span className="text-[0.7rem] uppercase tracking-[0.14em] text-ink-faint">Kill-switch</span>
@@ -1211,7 +1211,7 @@ export function KillSwitchControl({
           ) : (
             <button
               type="button"
-              className="rounded-sm bg-down px-3 py-1.5 font-mono text-xs font-medium tracking-wide text-on-accent transition hover:opacity-90 disabled:opacity-50"
+              className="rounded-sm bg-down px-3 py-1.5 tnum text-xs font-medium tracking-wide text-on-accent transition hover:opacity-90 disabled:opacity-50"
               disabled={busy}
               title="Halts every new entry immediately, desk-wide. Protective exits are never refused — the switch stops entries, never safety."
               onClick={throwSwitch}
@@ -1229,7 +1229,7 @@ export function KillSwitchControl({
             if (armNote.trim() && !busy) void reArm();
           }}
         >
-          <label className="font-mono text-[0.7rem] uppercase tracking-[0.12em] text-ink-soft" htmlFor="ks-note">
+          <label className="tnum text-[0.7rem] uppercase tracking-[0.12em] text-ink-soft" htmlFor="ks-note">
             Why re-arm
           </label>
           <input
@@ -1245,7 +1245,7 @@ export function KillSwitchControl({
           </button>
           <button
             type="button"
-            className="rounded-sm border border-rule px-3 py-1.5 font-mono text-xs text-ink-soft transition hover:text-ink"
+            className="rounded-sm border border-rule px-3 py-1.5 tnum text-xs text-ink-soft transition hover:text-ink"
             onClick={() => {
               setArming(false);
               setError(null);
@@ -1255,7 +1255,7 @@ export function KillSwitchControl({
           </button>
         </form>
       )}
-      {error && <p className="mt-1 font-mono text-[0.7rem] text-down">{error}</p>}
+      {error && <p className="mt-1 tnum text-[0.7rem] text-down">{error}</p>}
     </div>
   );
 }
@@ -1320,7 +1320,7 @@ function ApprovalCard({
 
   if (done !== null) {
     return (
-      <div className="border-l-2 border-up bg-up-tint px-3 py-2 font-mono text-xs text-up">
+      <div className="border-l-2 border-up bg-up-tint px-3 py-2 tnum text-xs text-up">
         approved — state is now {done}
       </div>
     );
@@ -1328,7 +1328,7 @@ function ApprovalCard({
 
   return (
     <div className="border-l-2 border-olive bg-surface px-3 py-2">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono text-xs">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 tnum text-xs">
         <span className="text-[0.7rem] uppercase tracking-[0.14em] text-ink-faint">
           Approval card — paper → candidate_live
         </span>
@@ -1348,7 +1348,7 @@ function ApprovalCard({
           drift {rec.drift_breaches}/{rec.drift_fills_measured}
         </span>
       </div>
-      <div className="mt-1 font-mono text-[0.7rem] text-ink-faint">
+      <div className="mt-1 tnum text-[0.7rem] text-ink-faint">
         fingerprint <span className="text-ink-soft">{version.fingerprint}</span> — freezes exactly this record;
         if anything moves, the confirmation is refused and the new record must be reviewed
       </div>
@@ -1371,7 +1371,7 @@ function ApprovalCard({
         </button>
       </form>
       {error && (
-        <p className="mt-1 font-mono text-[0.7rem] text-down">
+        <p className="mt-1 tnum text-[0.7rem] text-down">
           {conflict ? "inputs moved — review the new track record: " : ""}
           {error}
         </p>
@@ -1406,7 +1406,7 @@ export function RegistrySection({
   return (
     <div className="space-y-2">
       <div className={cardClass + " overflow-x-auto"}>
-        <table className="w-full border-collapse font-mono text-xs">
+        <table className="w-full border-collapse tnum text-xs">
           <thead>
             <tr className="border-b border-rule text-[0.65rem] uppercase tracking-[0.1em] text-ink-soft">
               <th className="px-3 py-1.5 text-left font-medium">Version</th>
@@ -1488,7 +1488,7 @@ function ChainDetails({ details }: { details: Record<string, unknown> }) {
       <summary className="cursor-pointer text-[0.65rem] uppercase tracking-[0.1em] text-ink-faint focus:bg-olive-tint/40">
         sizing chain
       </summary>
-      <dl className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-[0.7rem] sm:grid-cols-3">
+      <dl className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 tnum text-[0.7rem] sm:grid-cols-3">
         {entries.map(([k, v]) => (
           <div key={k} className="flex justify-between gap-2">
             <dt className="text-ink-faint">{k}</dt>
@@ -1580,7 +1580,7 @@ export function PredictionsStrip({
   for (const s of trackRecord?.series ?? []) recordByKey.set(seriesKey(s), s);
   return (
     <div className={cardClass + " overflow-x-auto"}>
-      <table className="w-full border-collapse font-mono text-xs">
+      <table className="w-full border-collapse tnum text-xs">
         <thead>
           <tr className="border-b border-rule text-[0.65rem] uppercase tracking-[0.1em] text-ink-soft">
             <th className="px-3 py-1.5 text-left font-medium">Series</th>
@@ -1668,7 +1668,7 @@ export function SignalsTape({ data }: { data: TradingSignalsToday | null }) {
   for (const s of data.signals) counts.set(s.outcome, (counts.get(s.outcome) ?? 0) + 1);
   return (
     <div>
-      <div className="mb-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[0.7rem] uppercase tracking-[0.12em] text-ink-soft">
+      <div className="mb-1 flex flex-wrap gap-x-4 gap-y-1 tnum text-[0.7rem] uppercase tracking-[0.12em] text-ink-soft">
         {Array.from(counts.entries()).map(([outcome, n]) => (
           <span key={outcome}>
             {outcomeLabel(outcome)} <span className="tabular-nums text-ink">{n}</span>
@@ -1676,7 +1676,7 @@ export function SignalsTape({ data }: { data: TradingSignalsToday | null }) {
         ))}
       </div>
       <div className={cardClass + " overflow-x-auto"}>
-        <table className="w-full border-collapse font-mono text-xs">
+        <table className="w-full border-collapse tnum text-xs">
           <thead>
             <tr className="border-b border-rule text-[0.65rem] uppercase tracking-[0.1em] text-ink-soft">
               <th className="px-3 py-1.5 text-left font-medium">Time</th>
@@ -1755,7 +1755,7 @@ function PanelTradeRow({ trade }: { trade: TradingClosedTrade }) {
       : "no signal anchor — the row predates the recording seam";
   return (
     <div className="border-b border-hair py-1 last:border-b-0" title={provenance}>
-      <div className="flex flex-wrap items-baseline gap-x-3 font-mono text-xs">
+      <div className="flex flex-wrap items-baseline gap-x-3 tnum text-xs">
         <span className="text-ink-faint">{fmtClock(trade.exit_time)}</span>
         <span className={trade.side === "long" ? "text-up" : "text-down"}>{trade.side}</span>
         <span className="tabular-nums text-ink-soft">{trade.qty}</span>
@@ -1819,7 +1819,7 @@ export function PerStrategyPanels({
         const curve = panel?.curve ?? [];
         return (
           <div key={bot} className="border border-rule">
-            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-hair px-3 py-1.5 font-mono text-xs">
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-hair px-3 py-1.5 tnum text-xs">
               <span className="font-medium text-ink">{bot}</span>
               {reg ? (
                 <Badge tone={STATE_TONE[reg.state] ?? "muted"} title={`in lifecycle since ${reg.state_since ?? "unrecorded"} — ${reg.state_evidence || "no evidence note"}`}>
@@ -1909,7 +1909,7 @@ export function ValidationQueuePanel({ queue }: { queue: TradingValidationQueue 
       {queue.awaiting.length > 0 && (
         <div>
           <h4 className={statLabelClass}>Awaiting the gates</h4>
-          <div className="mt-1 space-y-0.5 font-mono text-xs">
+          <div className="mt-1 space-y-0.5 tnum text-xs">
             {queue.awaiting.map((item) => (
               <div
                 key={`a-${item.version_id}`}
@@ -1939,7 +1939,7 @@ export function ValidationQueuePanel({ queue }: { queue: TradingValidationQueue 
                 className="border-l-2 border-down bg-down-tint/40 px-3 py-1.5 focus:bg-down-tint/60"
                 title={`validation #${item.validation_id} · ${item.created_at ? fmtDay(item.created_at) : ""} · ${item.trades_n} trades of the required ${item.min_trades_required}`}
               >
-                <div className="flex flex-wrap items-baseline gap-x-3 font-mono text-xs">
+                <div className="flex flex-wrap items-baseline gap-x-3 tnum text-xs">
                   <span className="text-ink">{item.bot}</span>
                   <span className="text-ink-soft">{item.timeframe}</span>
                   <Badge tone="down">{item.verdict ?? "rejected"}</Badge>
@@ -1953,7 +1953,7 @@ export function ValidationQueuePanel({ queue }: { queue: TradingValidationQueue 
                   </span>
                 </div>
                 {item.reasons.length > 0 && (
-                  <ul className="mt-0.5 space-y-0.5 font-mono text-[0.7rem] text-ink-soft">
+                  <ul className="mt-0.5 space-y-0.5 tnum text-[0.7rem] text-ink-soft">
                     {item.reasons.map((r) => (
                       <li key={r}>· {r}</li>
                     ))}
@@ -1983,7 +1983,7 @@ export function ModelRegistryPanel({ registry }: { registry: TradingModelRegistr
         </EmptyState>
       ) : (
         <div className={cardClass + " overflow-x-auto"}>
-          <table className="w-full border-collapse font-mono text-xs">
+          <table className="w-full border-collapse tnum text-xs">
             <thead>
               <tr className="border-b border-rule text-[0.65rem] uppercase tracking-[0.1em] text-ink-soft">
                 <th className="px-3 py-1.5 text-left font-medium">Model</th>
@@ -2027,7 +2027,7 @@ export function ModelRegistryPanel({ registry }: { registry: TradingModelRegistr
           </table>
         </div>
       )}
-      <p className="mt-1 font-mono text-[0.7rem] text-ink-faint">{registry.psi_note}</p>
+      <p className="mt-1 tnum text-[0.7rem] text-ink-faint">{registry.psi_note}</p>
     </div>
   );
 }
@@ -2078,7 +2078,7 @@ export function MandateSection({
         </EmptyState>
       ) : (
         <div className={cardClass + " overflow-x-auto"}>
-          <table className="w-full border-collapse font-mono text-xs">
+          <table className="w-full border-collapse tnum text-xs">
             <thead>
               <tr className="border-b border-rule text-[0.65rem] uppercase tracking-[0.1em] text-ink-soft">
                 <th className="px-3 py-1.5 text-left font-medium">Mandate</th>
@@ -2124,7 +2124,7 @@ export function MandateSection({
       )}
       {cards !== null && cards.length > 0 && (
         <div className={cardClass + " overflow-x-auto"}>
-          <table className="w-full border-collapse font-mono text-xs">
+          <table className="w-full border-collapse tnum text-xs">
             <thead>
               <tr className="border-b border-rule text-[0.65rem] uppercase tracking-[0.1em] text-ink-soft">
                 <th className="px-3 py-1.5 text-left font-medium">Card</th>

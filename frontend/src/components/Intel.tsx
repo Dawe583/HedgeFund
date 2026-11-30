@@ -105,7 +105,7 @@ function FeedRow({
       onClick={onSelect}
       aria-pressed={selected}
       className={
-        "flex w-full items-baseline gap-3 px-2 py-1 text-left font-mono text-xs leading-5 transition " +
+        "flex w-full items-baseline gap-3 px-2 py-1 text-left tnum text-xs leading-5 transition " +
         (selected ? "bg-olive-tint" : "hover:bg-tint")
       }
     >
@@ -169,7 +169,7 @@ export function FeedPanel({
   return (
     <div>
       {options.length > 1 && (
-        <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-xs">
+        <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 tnum text-xs">
           <button
             type="button"
             onClick={() => setSourceFilter(null)}
@@ -231,7 +231,7 @@ export const FeedPanelForTest = FeedPanel;
 function AlertRow({ item }: { item: AlertItem }) {
   const tone = severityTone(item.severity);
   return (
-    <div className="flex items-baseline gap-3 px-2 py-1 font-mono text-xs leading-5">
+    <div className="flex items-baseline gap-3 px-2 py-1 tnum text-xs leading-5">
       <span className="shrink-0 tabular-nums text-ink-faint">{fmtClock(item.ts)}</span>
       <span className={"shrink-0 " + TONE_MARK[tone]}>{severityMark(item.severity)}</span>
       <span className={"shrink-0 text-[10px] uppercase tracking-wide " + TONE_TEXT[tone]}>
@@ -265,7 +265,7 @@ export function AlertsPanel({ alerts }: { alerts: AlertsStream | null }) {
   return (
     <div>
       {criticals > 0 && (
-        <p className="mb-2 font-mono text-xs uppercase tracking-wide text-down">
+        <p className="mb-2 tnum text-xs uppercase tracking-wide text-down">
           {criticals} critical — read those first
         </p>
       )}
@@ -295,11 +295,11 @@ function MemoryTier({ tier, entries }: { tier: string; entries: MemoryEntry[] })
         <ul className="mt-1 divide-y divide-hair border border-hair">
           {entries.map((e) => (
             <li key={e.id} className="flex items-baseline gap-3 px-2 py-1 text-xs">
-              <span className="shrink-0 font-mono tabular-nums text-ink-faint">{fmtClock(e.created_at)}</span>
-              <span className="shrink-0 font-mono text-[10px] uppercase text-ink-soft">{e.kind}</span>
+              <span className="shrink-0 tnum tabular-nums text-ink-faint">{fmtClock(e.created_at)}</span>
+              <span className="shrink-0 tnum text-[10px] uppercase text-ink-soft">{e.kind}</span>
               <span className="min-w-0 flex-1 text-ink">{e.content}</span>
               {e.pnl_pct !== null && (
-                <span className={"shrink-0 font-mono tabular-nums " + (e.pnl_pct >= 0 ? "text-up" : "text-down")}>
+                <span className={"shrink-0 tnum tabular-nums " + (e.pnl_pct >= 0 ? "text-up" : "text-down")}>
                   {e.pnl_pct >= 0 ? "+" : ""}
                   {(e.pnl_pct * 100).toFixed(1)}%
                 </span>
@@ -350,7 +350,7 @@ export function BudgetPanel({ budget }: { budget: IntelligenceBudget | null }) {
   const pct = daily > 0 ? used / daily : 0;
   return (
     <div className="space-y-3">
-      <div className="flex items-baseline gap-3 font-mono text-sm">
+      <div className="flex items-baseline gap-3 tnum text-sm">
         <span className="tabular-nums text-ink">
           {used} / {daily}
         </span>
@@ -367,13 +367,13 @@ export function BudgetPanel({ budget }: { budget: IntelligenceBudget | null }) {
       </div>
       <table className="w-full text-xs">
         <thead>
-          <tr className="text-left font-mono uppercase tracking-wide text-ink-faint">
+          <tr className="text-left tnum uppercase tracking-wide text-ink-faint">
             <th className="py-0.5 font-normal">priority</th>
             <th className="py-0.5 text-right font-normal">daily cap</th>
             <th className="py-0.5 text-right font-normal">share</th>
           </tr>
         </thead>
-        <tbody className="font-mono tabular-nums">
+        <tbody className="tnum tabular-nums">
           {caps.map((t) => (
             <tr key={t.tier} className="border-t border-hair">
               <td className="py-0.5 text-ink">{t.tier}</td>

@@ -44,8 +44,8 @@ def exposures(panel):
         raise ValueError("required feature missing at one or more decisions")
     return {
         "baseline": np.ones(len(panel)),
-        "funding": np.where(required["venue_funding_24h_bps"] > 3, .5, 1.),
-        "volatility": np.where(required["venue_realized_vol_24h_pct"] > 1, .5, 1.),
+        "funding": np.where(required["venue_funding_24h_bps"].round(12) > 3, .5, 1.),
+        "volatility": np.where(required["venue_realized_vol_24h_pct"].round(12) > 1, .5, 1.),
         "cross_market": np.where((required["sp500_return_5_sessions_pct"] < 0)
                                  & (required["vix_close"] >= 20), .5, 1.),
     }

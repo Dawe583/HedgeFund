@@ -25,8 +25,8 @@ def test_unfinished_holdout_reads_neither_network_nor_archive(monkeypatch, capsy
 
 def test_trials_use_only_their_own_frozen_feature_thresholds():
     panel = pd.DataFrame({
-        "venue_funding_24h_bps": [3., 3.01, 1.],
-        "venue_realized_vol_24h_pct": [1., .99, 1.01],
+        "venue_funding_24h_bps": [np.nextafter(3., np.inf), 3.01, 1.],
+        "venue_realized_vol_24h_pct": [np.nextafter(1., np.inf), .99, 1.01],
         "sp500_return_5_sessions_pct": [-1., 0., 1.],
         "vix_close": [20., 25., 21.],
     })

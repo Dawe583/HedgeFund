@@ -16,8 +16,10 @@ The new test is paper-only and exclusive to `xyz:SP500`.
   **Funding** halves exposure if trailing signed 24-hour funding exceeds
   3 basis points; **Volatility** halves exposure if trailing 24-hour realized
   volatility exceeds 1%; **Cross-market** halves exposure if five-session
-  S&P 500 price momentum is negative and VIX is at least 20. These are fixed
-  round thresholds, not fit to a historical return. Volume is a data-quality
+  S&P 500 price momentum is negative and VIX is at least 20. Compare funding
+  and volatility rounded to 12 decimals in their stated units to remove
+  floating-point noise at equality. These thresholds are not historically fit.
+  Volume is a data-quality
   input, not a fourth trial. Missing required inputs or untradeable simulated
   fills make the test unevaluable, not a signal.
 - **Costs:** the existing [venue replay](hyperliquid-leverage-protocol.md)

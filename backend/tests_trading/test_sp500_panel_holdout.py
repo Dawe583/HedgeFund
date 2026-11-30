@@ -73,10 +73,17 @@ def test_bootstrap_pairs_common_market_returns_and_keeps_both_blocks():
     assert bounds["volatility"] == {"2": 0., "4": 0.}
 
 
-def test_frozen_runner_uses_funding_costs_weekly_benchmark_and_all_trials():
-    closed = {"2026-11-26", "2026-12-25", "2027-01-01", "2027-01-18",
-              "2027-02-15", "2027-03-26", "2027-05-31"}
-    window = study.PROSPECTIVE
+@pytest.mark.parametrize(("window", "closed", "mode", "decision"), [
+    (study.PROSPECTIVE, {"2026-11-26", "2026-12-25", "2027-01-01", "2027-01-18",
+                         "2027-02-15", "2027-03-26", "2027-05-31"},
+     "prospective_holdout", "cleared_gate"),
+    (study.HISTORICAL, {"2026-04-03", "2026-05-25", "2026-06-19", "2026-07-03",
+                        "2026-09-07", "2026-11-26"},
+     "historical_reused_data", "cleared_exploratory_screen"),
+])
+def test_frozen_runner_uses_funding_costs_weekly_benchmark_and_all_trials(
+    window, closed, mode, decision,
+):
     weekdays = pd.bdate_range(window.reference_start, window.end, inclusive="left").strftime("%Y-%m-%d")
     dates = [day for day in weekdays if day not in closed]
     times = list(range(ms(window.venue_start), ms(window.end), BAR))
@@ -88,19 +95,24 @@ def test_frozen_runner_uses_funding_costs_weekly_benchmark_and_all_trials():
         "vix": [dates, [19.] * len(dates)],
         "benchmark": [dates, total_return.tolist()],
     }
-    result = study.evaluate(inputs)
-    assert result["mode"] == "prospective_holdout"
+    result = study.evaluate(inputs, window)
+    assert result["mode"] == mode
     assert json.loads(json.dumps(result, allow_nan=False)) == result
-    assert result["benchmark"]["net"] == pytest.approx(total_return[-1] / total_return[5] - 1)
+    initial = np.searchsorted(dates, window.start) - 1
+    assert result["benchmark"]["net"] == pytest.approx(total_return[-1] / total_return[initial] - 1)
     for scenario in result["scenarios"].values():
         assert set(scenario) == {"baseline", *study.TRIALS}
-        assert scenario["funding"]["reduced_exposure_days"] == 182
+        assert scenario["funding"]["reduced_exposure_days"] == (
+            pd.Timestamp(window.end) - pd.Timestamp(window.start)
+        ).days
         assert scenario["baseline"]["funding_usd"] < scenario["funding"]["funding_usd"] < 0
         assert scenario["volatility"]["reduced_exposure_days"] == 0
         assert scenario["volatility"]["net"] == scenario["baseline"]["net"]
     stress = result["scenarios"]["stress"]
     assert stress["baseline"]["net"] < result["scenarios"]["base"]["baseline"]["net"]
-    assert all(not stress[name]["cleared_gate"] for name in study.TRIALS)
+    for name in study.TRIALS:
+        assert stress[name][decision] is False
+        assert ({"cleared_gate", "cleared_exploratory_screen"} & stress[name].keys()) == {decision}
     inputs["benchmark"] = [dates[:1] + dates[2:], total_return[[0, *range(2, len(dates))]].tolist()]
     with pytest.raises(ValueError, match="benchmark.*calendar"):
-        study.evaluate(inputs)
+        study.evaluate(inputs, window)

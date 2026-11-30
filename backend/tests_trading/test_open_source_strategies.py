@@ -28,6 +28,9 @@ def test_all_strategies_are_strictly_causal_on_execution_bar(rule):
 
     mutated = prices.copy()
     mutated[rebalance_idx:] *= 5.0
+    # Also break bar-internal ratios (IBS) on the execution bar and after.
+    mutated[rebalance_idx:, 1] *= 1.5
+    mutated[rebalance_idx:, 3] = mutated[rebalance_idx:, 2]
     after = study.weights(mutated, dates, rule)[:rebalance_idx + 1]
     np.testing.assert_array_equal(after, before)
 

@@ -14,12 +14,14 @@ def utc(*values):
 
 
 def test_asof_excludes_equal_time_and_masks_stale_features():
-    published = utc("2026-11-02 02:00", "2026-11-02 06:00")
+    published = utc("2026-11-02 02:00", "2026-11-02 06:00").as_unit("us")
     releases = pd.DataFrame({
         "observed_at": published - pd.Timedelta(hours=1),
         "feature": [10., 20.],
     }, index=published)
-    decisions = utc("2026-11-02 02:00", "2026-11-02 06:00", "2026-11-02 06:01", "2026-11-02 12:00")
+    decisions = utc(
+        "2026-11-02 02:00", "2026-11-02 06:00", "2026-11-02 06:00:00.000000001", "2026-11-02 12:00",
+    ).as_unit("ns")
     result = asof_features(decisions, releases, pd.Timedelta(hours=5))
     assert result["fresh"].tolist() == [False, True, True, False]
     assert result.iloc[1:3]["feature"].tolist() == [10., 20.]

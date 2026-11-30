@@ -33,10 +33,10 @@ def asof_features(decisions, releases, max_age):
             or (observed > releases.index).any() or max_age <= pd.Timedelta(0)):
         raise ValueError("need ordered aware releases, observation times and positive freshness")
     available = releases.copy()
-    available.index = available.index.tz_convert("UTC").rename("available_at")
-    available["observed_at"] = observed.tz_convert("UTC")
+    available.index = available.index.tz_convert("UTC").as_unit("ns").rename("available_at")
+    available["observed_at"] = observed.tz_convert("UTC").as_unit("ns")
     joined = pd.merge_asof(
-        pd.DataFrame({"decision_at": decisions.tz_convert("UTC")}),
+        pd.DataFrame({"decision_at": decisions.tz_convert("UTC").as_unit("ns")}),
         available.reset_index(), left_on="decision_at", right_on="available_at",
         allow_exact_matches=False,
     ).set_index("decision_at")

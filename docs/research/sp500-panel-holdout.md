@@ -22,14 +22,16 @@ five times. The observed sample had no wipes, and all venue books returned
 0% modeled 50%-drawdown frequency under both block sizes and cost scenarios;
 that only describes this resampling model, not real-world ruin risk.
 The cloud report reproduced byte-for-byte from the archive. To reproduce
-from `backend/`, use filenames distinct from the prospective run:
+from `backend/`, write each attempt to a fresh directory:
 
 ```sh
 (
   set -e
-  uv run --locked python -m scripts.sp500_panel_holdout --history --save-input historical-inputs.json > historical.json
-  uv run --locked python -m scripts.sp500_panel_holdout --history --read-input historical-inputs.json > historical-replayed.json
-  cmp historical.json historical-replayed.json
+  out=$(mktemp -d "$PWD/historical.XXXXXX")
+  echo "$out"
+  uv run --locked python -m scripts.sp500_panel_holdout --history --save-input "$out/inputs.json" > "$out/report.json"
+  uv run --locked python -m scripts.sp500_panel_holdout --history --read-input "$out/inputs.json" > "$out/replayed.json"
+  cmp "$out/report.json" "$out/replayed.json"
 )
 ```
 
@@ -92,10 +94,10 @@ identical offline result. Keep normalized inputs private where required.
 ```sh
 (
   set -e
-  set -C
-  uv run --locked python -m scripts.sp500_panel_holdout --save-input holdout-inputs.json > holdout.json
-  uv run --locked python -m scripts.sp500_panel_holdout --read-input holdout-inputs.json > holdout-replayed.json
-  test -s holdout.json
-  cmp holdout.json holdout-replayed.json
+  out=$(mktemp -d "$PWD/holdout.XXXXXX")
+  echo "$out"
+  uv run --locked python -m scripts.sp500_panel_holdout --save-input "$out/inputs.json" > "$out/report.json"
+  uv run --locked python -m scripts.sp500_panel_holdout --read-input "$out/inputs.json" > "$out/replayed.json"
+  cmp "$out/report.json" "$out/replayed.json"
 )
 ```

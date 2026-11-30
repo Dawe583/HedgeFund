@@ -49,10 +49,15 @@ were not verified.
 Download each frozen window once, then replay your archived inputs offline:
 
 ```sh
-for phase in historical venue; do
-  uv run --locked python -m scripts.sp500_risk_overlay "$phase" --save-input "$phase-inputs.json" > "$phase.json"
-  uv run --locked python -m scripts.sp500_risk_overlay "$phase" --read-input "$phase-inputs.json" | cmp "$phase.json"
-done
+(
+  set -e
+  for phase in historical venue; do
+    uv run --locked python -m scripts.sp500_risk_overlay "$phase" --save-input "$phase-inputs.json" > "$phase.json"
+    uv run --locked python -m scripts.sp500_risk_overlay "$phase" --read-input "$phase-inputs.json" > "$phase-replayed.json"
+    test -s "$phase.json"
+    cmp "$phase.json" "$phase-replayed.json"
+  done
+)
 ```
 
 Both offline cloud runs reproduced their archived outputs byte-for-byte.
@@ -62,5 +67,5 @@ Each output includes code and individual source hashes.
 
 | Phase | Input archive SHA-256 | Output SHA-256 |
 | --- | --- | --- |
-| Historical | `a70e2803da69d9820513fa285baf4a4d2a0bb3179b8a4aa775f4b409245d48b3` | `4c81c744b0ed172f7835736531e51e087f984ae76be527e6e40f8919c14452de` |
-| Venue | `21adb24ae0da7f6c6d684f5a28e52551c6360af4e700a2b238b6114553259773` | `f031c193bb20ab7602ef6cdb19c2dfca6cdc7b68341a4e2393e94de792d6f102` |
+| Historical | `a70e2803da69d9820513fa285baf4a4d2a0bb3179b8a4aa775f4b409245d48b3` | `6079fefd8d08c046e6a41c4a36a2914b1967ad9f7489230ac2b985e1b1b759a5` |
+| Venue | `21adb24ae0da7f6c6d684f5a28e52551c6360af4e700a2b238b6114553259773` | `6c9c51478ddd088ddbf739d25b941f8be8b145a0c4cb1682197f2cfc79a44578` |

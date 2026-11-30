@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from scripts import sp500_panel_holdout as study
-from scripts.hyperliquid_leverage import BAR, digest, ms
+from scripts.hyperliquid_leverage import BAR, ms
 
 
 def test_unfinished_holdout_reads_neither_network_nor_archive(monkeypatch, capsys):
@@ -52,9 +52,11 @@ def test_bootstrap_pairs_common_market_returns_and_keeps_both_blocks():
     assert bounds["volatility"] == {"2": 0., "4": 0.}
 
 
-def test_frozen_runner_uses_funding_costs_weekly_benchmark_and_all_trials(monkeypatch):
-    dates = pd.bdate_range(study.REFERENCE_START, study.END, inclusive="left").strftime("%Y-%m-%d").tolist()
-    monkeypatch.setattr(study, "XNYS_SHA256", digest(dates))
+def test_frozen_runner_uses_funding_costs_weekly_benchmark_and_all_trials():
+    closed = {"2026-11-26", "2026-12-25", "2027-01-01", "2027-01-18",
+              "2027-02-15", "2027-03-26", "2027-05-31"}
+    weekdays = pd.bdate_range(study.REFERENCE_START, study.END, inclusive="left").strftime("%Y-%m-%d")
+    dates = [day for day in weekdays if day not in closed]
     times = list(range(ms(study.VENUE_START), ms(study.END), BAR))
     total_return = np.linspace(100., 108., len(dates))
     inputs = {
@@ -66,7 +68,7 @@ def test_frozen_runner_uses_funding_costs_weekly_benchmark_and_all_trials(monkey
     }
     result = study.evaluate(inputs)
     assert json.loads(json.dumps(result, allow_nan=False)) == result
-    assert result["benchmark"]["net"] == pytest.approx(total_return[-1] / total_return[6] - 1)
+    assert result["benchmark"]["net"] == pytest.approx(total_return[-1] / total_return[5] - 1)
     for scenario in result["scenarios"].values():
         assert set(scenario) == {"baseline", *study.TRIALS}
         assert scenario["funding"]["reduced_exposure_days"] == 182
@@ -76,3 +78,6 @@ def test_frozen_runner_uses_funding_costs_weekly_benchmark_and_all_trials(monkey
     stress = result["scenarios"]["stress"]
     assert stress["baseline"]["net"] < result["scenarios"]["base"]["baseline"]["net"]
     assert all(not stress[name]["cleared_gate"] for name in study.TRIALS)
+    inputs["benchmark"] = [dates[:1] + dates[2:], total_return[[0, *range(2, len(dates))]].tolist()]
+    with pytest.raises(ValueError, match="benchmark.*calendar"):
+        study.evaluate(inputs)

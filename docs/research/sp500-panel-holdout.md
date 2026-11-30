@@ -1,4 +1,6 @@
-# Hyperliquid S&P 500 panel: prospective holdout
+# Hyperliquid S&P 500 panel: historical replay and prospective holdout
+
+## Historical result: no candidate beat the index
 
 The separate `--history` mode applies the same fixed rules to the 34 weeks
 from April 6 to November 30, 2026 (end exclusive), using the same execution
@@ -6,7 +8,26 @@ and benchmarks. This period overlaps earlier research. Its corrected
 bootstrap bounds are descriptive and cannot establish independent evidence
 or clear the prospective gate.
 
-**No result yet.** The pre-April venue tape starts March 18, 2026 and leaves
+| Book | Base annualized | Stress annualized | Stress excess vs index | Stress adverse drawdown | Corrected stress lower bounds (2 / 4 weeks) | Reduced days |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| S&P 500 total return | 18.43% | 18.43% | — | — | — | — |
+| Unfiltered Hyperliquid | 17.63% | 16.43% | −2.00 pp | 12.46% | — | 0 |
+| Funding | 20.61% | 16.98% | −1.45 pp | 10.85% | −21.75 / −14.63 pp | 5 |
+| Volatility | 16.75% | 3.36% | −15.07 pp | 12.44% | −49.90 / −43.25 pp | 32 |
+| Cross-market | 11.03% | 6.60% | −11.83 pp | 12.36% | −42.11 / −31.96 pp | 22 |
+
+The funding filter beat the unfiltered venue baseline but missed the index
+even before the statistical correction in stress. It reduced exposure only
+five times. The observed sample had no wipes, and all venue books returned
+0% modeled 50%-drawdown frequency under both block sizes and cost scenarios;
+that only describes this resampling model, not real-world ruin risk.
+The cloud report reproduced byte-for-byte from the archive. To reproduce,
+add `--history` to both commands below. The archive reports source hashes;
+the results include no new market evidence from after November 30.
+
+## Prospective holdout
+
+**No prospective result yet.** The pre-April venue tape starts March 18, 2026 and leaves
 only 14 days before earlier work began. April–November data were used for
 previous studies or panel validation and are not an independent holdout.
 The new test is paper-only and exclusive to `xyz:SP500`.

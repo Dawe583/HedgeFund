@@ -28,6 +28,22 @@ def test_unfinished_holdout_reads_neither_network_nor_archive(monkeypatch, capsy
     assert "Window is sealed until 2027-06-07" in capsys.readouterr().err
 
 
+def test_history_uses_only_the_older_window(monkeypatch):
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return datetime(2026, 11, 30, tzinfo=UTC).astimezone(tz)
+
+    selected = []
+    monkeypatch.setattr(study, "datetime", Clock)
+    monkeypatch.setattr(sys, "argv", ["study", "--history"])
+    monkeypatch.setattr(study, "download_inputs", lambda window: selected.append(window) or {})
+    monkeypatch.setattr(study, "evaluate", lambda inputs, window: {"window": window})
+    study.main()
+    assert selected == [study.HISTORICAL]
+    assert study.HISTORICAL.end < study.PROSPECTIVE.start
+
+
 def test_trials_use_only_their_own_frozen_feature_thresholds():
     panel = pd.DataFrame({
         "venue_funding_24h_bps": [np.nextafter(3., np.inf), 3.01, 1.],

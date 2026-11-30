@@ -102,11 +102,18 @@ Run from `backend/`, using a fresh private directory:
 
 Both cloud replays matched byte-for-byte from the privately retained inputs.
 Fresh Yahoo downloads may differ due to vendor corrections or adjustments.
-Archive SHA-256 and report per-series hashes identify the exact inputs;
-the price archives are not redistributed in the repository.
+Matching offline output alone checks determinism, not identity with the
+published input snapshot. From the capture directory, verify both hashes:
 
-- Development: `cb2a7021030fda48dbf150b4603f5404b0c6131676bfcbd59318f3c86463c156`
-- Test: `73d1b541236da6166dcef5e99a23e16c8afa7ad6d0719f7f7d8089770976021b`
+```sh
+sha256sum -c <<'EOF'
+cb2a7021030fda48dbf150b4603f5404b0c6131676bfcbd59318f3c86463c156  develop-inputs.json
+73d1b541236da6166dcef5e99a23e16c8afa7ad6d0719f7f7d8089770976021b  test-inputs.json
+EOF
+```
+
+A mismatch means the acquisition differs from the published snapshot,
+even if its offline run matches. The price archives are not redistributed.
 
 [value]: https://www.ishares.com/us/literature/fact-sheet/vlue-ishares-msci-usa-value-factor-etf-fund-fact-sheet-en-us.pdf
 [momentum]: https://www.ishares.com/us/products/251614/ishares-msci-usa-momentum-factor-etf

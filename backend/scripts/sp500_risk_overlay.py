@@ -1,0 +1,186 @@
+"""Paper-only S&P 500 overlay; see docs/research/sp500-risk-overlay-protocol.md."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import time
+
+import httpx
+import numpy as np
+import pandas as pd
+import yfinance as yf
+
+from scripts.hyperliquid_leverage import (
+    BAR, CAPITAL, DAY, digest, fetch_tape, ms, replay, resize,
+)
+
+WINDOW = ("2007-01-01", "2026-01-01")
+VENUE_WINDOW = ("2026-11-01", "2026-11-29")
+LOOKBACK = 200
+OHLC = ["Open", "High", "Low", "Close"]
+SCENARIOS = {"base": (5, 14), "stress": (15, 47)}
+
+
+def history(symbol, start, end, columns):
+    raw = yf.Ticker(symbol).history(start=start, end=end, auto_adjust=True)
+    if raw.empty:
+        raise ValueError(f"{symbol}: missing daily history")
+    frame = raw[columns].copy()
+    frame.index = frame.index.tz_localize(None).normalize()
+    values = frame.to_numpy()
+    if (not frame.index.is_unique or not frame.index.is_monotonic_increasing
+            or frame.index.min() < pd.Timestamp(start)
+            or frame.index.max() >= pd.Timestamp(end)
+            or not np.isfinite(values).all() or (values <= 0).any()):
+        raise ValueError(f"{symbol}: invalid dated prices")
+    if columns == OHLC:
+        o, h, low, c = values.T
+        if (low > np.minimum(o, c)).any() or (h < np.maximum(o, c)).any():
+            raise ValueError(f"{symbol}: inconsistent OHLC")
+    return frame
+
+
+def fingerprint(frame):
+    return digest([frame.index.strftime("%Y-%m-%d").tolist(), frame.to_numpy().tolist()])
+
+
+def exposures(close, dates):
+    """Signal at the last completed session strictly before a trade date."""
+    last = close.index.searchsorted(dates, side="left") - 1
+    if (last < LOOKBACK - 1).any() or (
+        dates - close.index[last] > pd.Timedelta(days=7)
+    ).any():
+        raise ValueError("insufficient or stale SPY signal history")
+    average = close.rolling(LOOKBACK).mean()
+    return np.where(close.to_numpy()[last] >= average.to_numpy()[last], 1., .5)
+
+
+def cash_replay(prices, target, rate):
+    cash, units, fees = CAPITAL, 0., 0.
+    marks = np.zeros((len(prices), 3))
+    worst = np.zeros(len(prices))
+    for i, (o, _, low, c) in enumerate(prices):
+        opening = cash + units * o
+        before = cash + units * c
+        adverse = cash + units * low
+        current = units * c
+        if i == len(prices) - 1:
+            notional, cost = 0., current * rate
+        elif target is not None or i == 0:
+            notional, cost = resize(before, current, target[i] if target is not None else 1., rate)
+        else:
+            notional, cost = current, 0.
+        cash -= notional - current + cost
+        units = notional / c
+        fees += cost
+        marks[i] = opening, before, before - cost
+        worst[i] = min(adverse, before - cost)
+    return marks, worst, fees
+
+
+def ruin_frequency(returns, block, horizon):
+    rng = np.random.default_rng(14)
+    starts = rng.integers(len(returns), size=(2000, -(-horizon // block)))
+    indices = (starts[:, :, None] + np.arange(block)) % len(returns)
+    paths = np.cumprod(1 + returns[indices.reshape(2000, -1)[:, :horizon]], axis=1)
+    peaks = np.maximum.accumulate(np.maximum(paths, 1), axis=1)
+    return float((paths <= .5 * peaks).any(axis=1).mean())
+
+
+def metrics(marks, worst, horizon, bars_per_day, open_marks=1):
+    curve = np.r_[CAPITAL, marks.ravel()]
+    peaks = np.maximum.accumulate(curve)
+    daily = np.r_[CAPITAL, marks[bars_per_day - 1::bars_per_day, -1]]
+    returns = np.divide(np.diff(daily), daily[:-1], out=np.zeros(len(daily) - 1),
+                        where=daily[:-1] > 0)
+    drawdown = float(max(1 - curve / peaks))
+    return {
+        "net": float(curve[-1] / CAPITAL - 1),
+        "mark_drawdown": drawdown,
+        "adverse_drawdown": None if worst is None else max(
+            drawdown, float(max(1 - worst / peaks[open_marks::3]))
+        ),
+        "conditional_ruin_frequency": {str(b): ruin_frequency(returns, b, horizon) for b in (7, 14)},
+    }
+
+
+def historical(spy, index):
+    test = spy.loc[spy.index >= WINDOW[0]]
+    if (test.empty or not test.index.equals(index.index)
+            or test.index[0] >= pd.Timestamp(WINDOW[0]) + pd.Timedelta(days=7)
+            or test.index[-1] < pd.Timestamp(WINDOW[1]) - pd.Timedelta(days=7)):
+        raise ValueError("SPY and S&P 500 Total Return sessions must cover the same evaluation dates")
+    target = exposures(spy["Close"], test.index)
+    years = (test.index[-1] - test.index[0]).days / 365.2425
+
+    def summarize(marks, worst, fees):
+        result = metrics(marks, worst, 252, 1)
+        return result | {"cagr": (1 + result["net"]) ** (1 / years) - 1, "turnover_cost_usd": fees}
+
+    equity = CAPITAL * index["Close"].to_numpy() / index["Close"].iloc[0]
+    benchmark = summarize(np.repeat(equity[:, None], 3, axis=1), None, 0.)
+    runs = {}
+    for name, (bps, _) in SCENARIOS.items():
+        overlay = summarize(*cash_replay(test.to_numpy(), target, bps / 10_000))
+        passive = summarize(*cash_replay(test.to_numpy(), None, bps / 10_000))
+        excess_pp = 100 * (overlay["cagr"] - benchmark["cagr"])
+        runs[name] = {"overlay": overlay, "passive_spy": passive, "excess_cagr_pp": excess_pp}
+    stress = runs["stress"]
+    return {
+        "window": WINDOW,
+        "sessions": len(test),
+        "half_exposure_sessions": int((target[:-1] == .5).sum()),
+        "source_sha256": {"SPY": fingerprint(spy), "^SP500TR": fingerprint(index)},
+        "benchmark": benchmark,
+        "runs": runs,
+        "passes_stress_hurdle": stress["excess_cagr_pp"] >= 3 and (
+            stress["overlay"]["adverse_drawdown"] <= stress["passive_spy"]["adverse_drawdown"]
+        ),
+    }
+
+
+def venue(spy, tape):
+    trade = tape.time % DAY == BAR
+    dates = pd.to_datetime(tape.time[trade], unit="ms").normalize()
+    signal = np.zeros(len(tape.time))
+    signal[trade] = exposures(spy["Close"], dates)
+    runs = {}
+    for name, (_, bps) in SCENARIOS.items():
+        runs[name] = {}
+        for label, target in (("overlay", signal), ("passive_perp", np.ones(len(signal)))):
+            sleeve = replay(tape, target, ms(VENUE_WINDOW[0]), CAPITAL, 1, bps / 10_000)
+            runs[name][label] = metrics(sleeve.marks, sleeve.worst, 365, 6, open_marks=2) | {
+                "turnover_cost_usd": sleeve.costs, "funding_usd": sleeve.funding,
+                "wiped": sleeve.wiped,
+            }
+    return {
+        "window": VENUE_WINDOW,
+        "half_exposure_days": int((signal == .5).sum()),
+        "source_sha256": {"SPY": fingerprint(spy), "xyz:SP500": tape.digest()},
+        "runs": runs,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phase", choices=("historical", "venue"))
+    phase = parser.parse_args().phase
+    if phase == "historical":
+        spy = history("SPY", "2006-01-01", WINDOW[1], OHLC)
+        index = history("^SP500TR", *WINDOW, ["Close"])
+        result = historical(spy, index)
+    else:
+        spy = history("SPY", "2025-01-01", VENUE_WINDOW[1], OHLC)
+        with httpx.Client(timeout=30, event_hooks={"request": [lambda _: time.sleep(2.5)]}) as client:
+            tape = fetch_tape(client, "xyz:SP500", *map(ms, VENUE_WINDOW))
+        result = venue(spy, tape)
+    result["code_sha256"] = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in (Path(__file__), Path(__file__).with_name("hyperliquid_leverage.py"))
+    }
+    print(json.dumps(result, indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

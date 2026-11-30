@@ -627,3 +627,13 @@ def test_restart_counts_funding_booked_on_the_open_position(session_factory):
     assert desk._open_funding(spec, row.id + 1) is None
     desk._make_funding_hook(spec)({"ledger_row_id": row.id, "funding_pnl": -2.0}, 99, -0.75)
     assert desk._open_funding(spec, row.id) == {"ledger_row_id": row.id, "funding_pnl": -2.0, "through_ns": 99}
+
+
+def test_late_funding_never_rewinds_the_daily_loss_day():
+    from trading.rails import RailBook
+
+    rails = RailBook(1000.0, killswitch_dd_pct=0.12, daily_loss_pct=0.05)
+    rails.begin_cash_flow(pd.Timestamp("2026-01-02 01:00", tz="UTC").timestamp(), 1_000.0)
+    rails.daily_breached = True
+    rails.begin_cash_flow(pd.Timestamp("2026-01-01 23:00", tz="UTC").timestamp(), 900.0)
+    assert (rails._day, rails.day_start_equity, rails.daily_breached) == ("2026-01-02", 1_000.0, True)

@@ -24,6 +24,13 @@ jobs:
         run: >-
           uv run --locked --group research --with alphalens-reloaded==0.5.1
           pytest -q tests_trading/test_factor_quantiles.py
+      - name: Verify optional Rust label accelerator
+        run: |
+          cargo fmt --manifest-path native/Cargo.toml --check
+          uvx --from maturin==1.9.6 maturin build --release --locked --manifest-path native/Cargo.toml --interpreter .venv/bin/python
+          uv pip install --python .venv/bin/python --no-deps native/target/wheels/*.whl
+          .venv/bin/python -c 'from hedgefund_native import barrier_labels'
+          .venv/bin/python -m pytest -q tests_trading/test_features.py tests_trading/test_hardening.py
 
   l2-fill-tests:
     runs-on: ubuntu-latest

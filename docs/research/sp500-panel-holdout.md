@@ -21,9 +21,20 @@ even before the statistical correction in stress. It reduced exposure only
 five times. The observed sample had no wipes, and all venue books returned
 0% modeled 50%-drawdown frequency under both block sizes and cost scenarios;
 that only describes this resampling model, not real-world ruin risk.
-The cloud report reproduced byte-for-byte from the archive. To reproduce,
-add `--history` to both commands below. The archive reports source hashes;
-the results include no new market evidence from after November 30.
+The cloud report reproduced byte-for-byte from the archive. To reproduce
+from `backend/`, use filenames distinct from the prospective run:
+
+```sh
+(
+  set -e
+  uv run --locked python -m scripts.sp500_panel_holdout --history --save-input historical-inputs.json > historical.json
+  uv run --locked python -m scripts.sp500_panel_holdout --history --read-input historical-inputs.json > historical-replayed.json
+  cmp historical.json historical-replayed.json
+)
+```
+
+The archive reports source hashes; the results use no market evidence from
+after November 30.
 
 ## Prospective holdout
 
@@ -81,6 +92,7 @@ identical offline result. Keep normalized inputs private where required.
 ```sh
 (
   set -e
+  set -C
   uv run --locked python -m scripts.sp500_panel_holdout --save-input holdout-inputs.json > holdout.json
   uv run --locked python -m scripts.sp500_panel_holdout --read-input holdout-inputs.json > holdout-replayed.json
   test -s holdout.json

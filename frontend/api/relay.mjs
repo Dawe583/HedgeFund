@@ -1,0 +1,14 @@
+import { problem, relay } from '../../deploy/vercel-relay.mjs'
+
+export default {
+  fetch(request) {
+    const { HEDGEFUND_API_ORIGIN, HEDGEFUND_RELAY_TOKEN, HEDGEFUND_API_VERCEL_BYPASS } = process.env
+    if (!HEDGEFUND_RELAY_TOKEN || !HEDGEFUND_API_VERCEL_BYPASS) {
+      return problem(503, 'The HedgeFund API is not connected.')
+    }
+    return relay(request, HEDGEFUND_API_ORIGIN, {
+      Authorization: `Bearer ${HEDGEFUND_RELAY_TOKEN}`,
+      'x-vercel-protection-bypass': HEDGEFUND_API_VERCEL_BYPASS,
+    }, { browser: true })
+  },
+}

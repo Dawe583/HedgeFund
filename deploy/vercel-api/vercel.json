@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "fluid": true,
+  "functions": { "api/relay.mjs": { "maxDuration": 300, "supportsCancellation": true } },
+  "git": { "deploymentEnabled": { "main": true, "*": false } },
+  "rewrites": [
+    { "source": "/api/:__hedgefund_path*", "destination": "/api/relay" }
+  ]
+}

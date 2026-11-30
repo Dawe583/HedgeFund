@@ -129,6 +129,24 @@ test("client: throwing the switch posts enabled true; re-arming carries the note
   ]);
 });
 
+test("client: the hosted dashboard never asks for or sends the Pi token", async (t) => {
+  const flag = "__HEDGEFUND_TRADING_READ_ONLY__";
+  Object.defineProperty(globalThis, flag, { value: true, configurable: true });
+  t.after(() => Reflect.deleteProperty(globalThis, flag));
+  const prompt = t.mock.method(window, "prompt", () => "test-pi-token");
+  let requests = 0;
+  api.defaults.adapter = async (config) => {
+    requests++;
+    assert.equal(config.headers.has("Authorization"), false);
+    throw new AxiosError("Unauthorized", undefined, config, undefined, {
+      status: 401, statusText: "Unauthorized", headers: {}, config, data: {},
+    });
+  };
+  await assert.rejects(setKillSwitch(true, ""), /Unauthorized/);
+  assert.equal(prompt.mock.callCount(), 0);
+  assert.equal(requests, 1);
+});
+
 /* ---- the lifecycle registry --------------------------------------------- */
 
 const PAPER_VERSION = {

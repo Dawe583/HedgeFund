@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: { __HEDGEFUND_TRADING_READ_ONLY__: process.env.HEDGEFUND_TRADING_READ_ONLY === '1' },
   server: {
     // Launching the frontend should land you on the page, not on a URL to
     // copy by hand.

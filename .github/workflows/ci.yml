@@ -61,3 +61,5 @@ jobs:
       # Node's own runner strips the types itself: no test framework to install.
       - name: Unit tests
         run: npm test
+      - name: Test Vercel relays
+        run: node --test ../deploy/vercel-relay.test.mjs

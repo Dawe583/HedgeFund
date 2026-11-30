@@ -561,9 +561,7 @@ def _make_strategy_class():
             # the rails in backtest and paper alike
             close_ns = max(int(bar.ts_event), int(bar.ts_init))
             self._last_bar_close_s = close_ns / 1e9
-            if self._state.funding_feed is not None:
-                self._state.funding_schedule.extend(self._state.funding_feed(close_ns))
-            if self._state.funding_schedule:
+            if self._state.funding_schedule or self._state.funding_feed is not None:
                 self._advance_funding(close_ns)
             df = self._frame_source.frame()
             cfg = self._cfg
@@ -1078,6 +1076,11 @@ def _make_strategy_class():
             cursor = state.funding_cursor
             tape = state.funding_schedule
             pos = self._open_pos
+            if state.funding_feed is not None and pos is not None:
+                tape.extend(state.funding_feed(through_ns))
+            if pos is not None and pos.get("pending") and pos.get("original_entry_ts_event"):
+                # a re-arm still pending owes the downtime settlements once it fills
+                return
             entry = pos.get("entry_fill") if pos is not None and not pos.get("pending") else None
             while cursor < len(tape) and tape[cursor][0] <= through_ns:
                 ts, rate, mark = tape[cursor]
@@ -1114,7 +1117,7 @@ def _make_strategy_class():
                 "signal_bar": meta["signal_bar"],
                 "confidence": meta.get("confidence", 0.0),
             }
-            if self._state.funding_schedule:
+            if self._state.funding_schedule or self._state.funding_feed is not None:
                 self._advance_funding(fill["ts_event"])
             self._state.fills.append(fill)
             pos = self._open_pos

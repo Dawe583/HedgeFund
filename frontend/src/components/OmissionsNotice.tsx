@@ -1,5 +1,5 @@
 import type { ArrivedPosition, OmittedPosition } from "../api/dashboard";
-import { locale, money } from "./money";
+import { locale, money } from "./ui";
 
 /* Value a situation did not account for, and what it declared instead.
 

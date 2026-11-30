@@ -15,9 +15,7 @@ import {
   unreadLine,
   type Formats,
 } from "./paidRecovery";
-import { btnClass } from "./ui";
-import { apiError } from "./apiError";
-import { locale, money } from "./money";
+import { apiError, btnClass, locale, money } from "./ui";
 
 /* What the ledger paid before an account's latest situation, proposed row by
    row above the table whose shares it changes (brief AW; the reader chose the

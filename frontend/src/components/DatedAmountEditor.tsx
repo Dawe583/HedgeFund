@@ -1,6 +1,4 @@
-import { EditorButtons, Row, RowsOrEmpty, inputClass, CURRENCY_LIST } from "./ui";
-import { apiError } from "./apiError";
-import { money } from "./money";
+import { EditorButtons, Row, RowsOrEmpty, apiError, inputClass, money, CURRENCY_LIST } from "./ui";
 import { useListEditor } from "./listEditor";
 import { marks, type Need } from "./required";
 import { askBeforeDeleting } from "./cashDelete";
@@ -125,7 +123,6 @@ export function DatedAmountEditor<T extends { id: number; note: string | null },
       key={i.id}
       onEdit={() => ed.startEdit(i)}
       onDelete={() => void ed.destroy(i)}
-      monoTitle
       title={dateOf(i)}
       subtitle={subtitleOf?.(i)}
       note={i.note}

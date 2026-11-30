@@ -52,9 +52,9 @@ export function EquityChart({
         background: { color: "transparent" },
         textColor: cssToken("--color-ink-soft", "#6f6a5f"),
         fontSize: 10,
-        // The axis numbers are data, and data speaks mono: a price scale in
-        // a proportional face is a newspaper's chart, not a terminal's.
-        fontFamily: "'IBM Plex Mono', ui-monospace, Menlo, monospace",
+        // The page's own face: a chart's axis is read beside the figures
+        // around it, and a second typeface makes it a different document.
+        fontFamily: "Archivo, sans-serif",
       },
       grid: {
         vertLines: { color: cssToken("--color-hair", "#e5e0d4") },

@@ -36,11 +36,20 @@ import { accountCurrencyOn } from "./proposedCurrency";
 import { askBeforeDeleting } from "./cashDelete";
 import { InstrumentPicker, type InstrumentChoice } from "./InstrumentPicker";
 import { getPortfolio, type PortfolioRow } from "../api/portfolio";
-import { EditorButtons, Row, RowsOrEmpty, Section, StatCard, btnClass, inputClass, CURRENCY_LIST } from "./ui";
-import { apiError } from "./apiError";
-import { SAVINGS_RATE } from "./savingsRate";
-import { money } from "./money";
-import { todayISO } from "./calendarDays";
+import {
+  EditorButtons,
+  Row,
+  RowsOrEmpty,
+  SAVINGS_RATE,
+  Section,
+  StatCard,
+  apiError,
+  btnClass,
+  inputClass,
+  money,
+  todayISO,
+  CURRENCY_LIST,
+} from "./ui";
 import { useListEditor, type Draft } from "./listEditor";
 import { arrivalWasStated, sameSum } from "./statedAmount";
 import { rateLine } from "./rateSource";
@@ -193,23 +202,12 @@ export default function CashFlow({
       {summary && (
         <div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            {/* Zero is "nothing yet", not a gain or a loss — the same rule
-                Portfolio's toneClass and the dashboard's cash cards follow:
-                the sign colours belong to non-zero magnitudes alone. */}
-            <StatCard
-              label="Monthly income"
-              value={money(summary.base_currency).format(summary.monthly_income)}
-              valueClass={summary.monthly_income === 0 ? "text-ink-faint" : "text-up"}
-            />
-            <StatCard
-              label="Monthly expenses"
-              value={money(summary.base_currency).format(summary.monthly_expenses)}
-              valueClass={summary.monthly_expenses === 0 ? "text-ink-faint" : "text-down"}
-            />
+            <StatCard label="Monthly income" value={money(summary.base_currency).format(summary.monthly_income)} valueClass="text-up" />
+            <StatCard label="Monthly expenses" value={money(summary.base_currency).format(summary.monthly_expenses)} valueClass="text-down" />
             <StatCard
               label="Monthly net"
               value={money(summary.base_currency).format(summary.monthly_net)}
-              valueClass={summary.monthly_net === 0 ? "text-ink-faint" : summary.monthly_net > 0 ? "text-ink" : "text-down"}
+              valueClass={summary.monthly_net >= 0 ? "text-ink" : "text-down"}
             />
             <StatCard label="Savings rate" value={pct(summary.savings_rate)} valueClass="text-olive" explain={SAVINGS_RATE} />
           </div>

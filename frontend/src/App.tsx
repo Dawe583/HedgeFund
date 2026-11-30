@@ -8,7 +8,6 @@ import { getBaseCurrency } from "./api/baseCurrency";
 import { ensureCatalogue } from "./api/instruments";
 import { catchUp, type CatchUpResult } from "./api/transactions";
 import Dashboard from "./components/Dashboard";
-import Intel from "./components/Intel";
 import Portfolio from "./components/Portfolio";
 import Records, { type RecordsPage } from "./components/Records";
 import Profile from "./components/Profile";
@@ -18,20 +17,17 @@ import Analysis from "./components/Analysis";
 import ChatPanel from "./components/ChatPanel";
 import { Mark } from "./components/Emblem";
 import { CURRENCY_LIST } from "./components/ui";
-import { KeySheet } from "./components/KeySheet";
-import { StatusLine } from "./components/StatusLine";
-import { SECTION_KEYS, readHotkey } from "./components/hotkeys";
 import { correctionAsked, dividendsNote, recordedFor } from "./components/catchUpNote";
 import DividendQuestions from "./components/DividendQuestions";
 import { BANNER_FORMATS } from "./components/bannerFormats";
 import { recognisedLine, waitingLine } from "./components/dividendQuestion";
-
+import Intel from "./components/Intel";
 import type { Focus } from "./nav";
-// Trading is lazy on purpose, and the laziness is load-bearing: it is the
-// first tab that draws charts and grids with the heavy visualization stack
-// (lightweight-charts, and Perspective's wasm engine behind it), and none of
-// that weight belongs in the chunk every wealth page pays for. The dynamic
-// import is the code-splitting boundary itself.
+
+// Trading is lazy on purpose: it is the first tab that draws charts and grids
+// with the heavy visualization stack (lightweight-charts, and Perspective's
+// wasm engine behind it), and none of that weight belongs in the chunk every
+// wealth page pays for. The dynamic import is the code-splitting boundary.
 const Trading = lazy(() => import("./components/Trading"));
 
 // Four voices, grouped by what you are DOING rather than by database table:
@@ -45,12 +41,12 @@ const Trading = lazy(() => import("./components/Trading"));
 // one still happens here in the main column, opened from the card that
 // produced it. See `reading` below.
 const TABS = [
-  { key: "dashboard", label: "Dashboard", wide: true, description: "Your recorded wealth and trading desk, in perspective." },
-  { key: "portfolio", label: "Portfolio", wide: true, description: "Holdings, exposure and the evidence behind your portfolio." },
-  { key: "trading", label: "Trading", wide: true, description: "Positions, risk controls and the complete research record." },
-  { key: "intel", label: "Intel", wide: true, description: "Research and context for your next investment decision." },
-  { key: "records", label: "Records", wide: true, description: "The accounts, transactions and statements behind your wealth." },
-  { key: "profile", label: "Profile", wide: false, description: "Your financial context, preferences and goals." },
+  { key: "dashboard", label: "Dashboard", wide: true },
+  { key: "portfolio", label: "Portfolio", wide: true },
+  { key: "trading", label: "Trading", wide: true },
+  { key: "intel", label: "Intel", wide: true },
+  { key: "records", label: "Records", wide: true },
+  { key: "profile", label: "Profile", wide: false },
 ] as const;
 
 // Two measures, not one. 1024px is a READING measure — it exists to hold a line
@@ -76,17 +72,23 @@ function TabButton({
   onClick: () => void;
   children: ReactNode;
 }) {
+  // Editorial nav: no pills. The active tab is inked and underscored by the
+  // accent rule; the rest recede.
   return (
     <button
       onClick={onClick}
       aria-current={active ? "page" : undefined}
-      className="workspace-tab"
+      className={
+        "border-b-2 px-1.5 py-1 text-sm transition " +
+        (active
+          ? "border-olive font-semibold text-ink"
+          : "border-transparent text-ink-soft hover:text-ink")
+      }
     >
       {children}
     </button>
   );
 }
-
 
 // The rail: a narrow column on the far left that is always there, and IS the
 // button — the whole strip opens and closes the chat, not a glyph inside it.
@@ -109,7 +111,7 @@ function ChatRail({ open, onToggle }: { open: boolean; onToggle: () => void }) {
         "relative sticky top-0 z-10 flex h-screen w-14 shrink-0 items-center justify-center border-r transition " +
         (open
           ? "border-rail-deep bg-rail text-rail-ink hover:bg-rail-deep"
-          : "border-hair bg-surface text-ink-soft hover:bg-rail hover:text-rail-ink")
+          : "border-rule bg-olive-tint text-olive-deep hover:bg-rail hover:text-rail-ink")
       }
     >
       <span className="absolute top-5" aria-hidden="true">
@@ -141,9 +143,11 @@ function ChatRail({ open, onToggle }: { open: boolean; onToggle: () => void }) {
           </svg>
         )}
       </span>
+      {/* Spelled out at the centre of the strip, reading upward the way a
+          book's spine does, in the display face so it is a name and not a label. */}
       <span
         aria-hidden="true"
-        className="text-xs font-medium leading-none tracking-wider [writing-mode:vertical-rl] rotate-180"
+        className="font-display text-xl leading-none tracking-wide [writing-mode:vertical-rl] rotate-180"
       >
         {open ? "Close the chat" : "Ask Aurelio"}
       </span>
@@ -237,10 +241,6 @@ export default function App() {
   // Bumped when an answer in the banner writes to the ledger, so the page in
   // view is mounted again and reads what was written.
   const [ledgerVersion, setLedgerVersion] = useState(0);
-  // The key sheet, and the digit keys that are the terminal's way between
-  // sections. Both live up here because the sections do: the sheet is the
-  // frame's documentation of its own wiring (hotkeys.ts — pure, tested).
-  const [sheetOpen, setSheetOpen] = useState(false);
   /* The codes the rate feed quotes, offered to every currency box in the app
      (`CURRENCY_LIST`). Fetched once here rather than per form: `<datalist>` is
      referenced by document id, so one element serves inputs anywhere in the
@@ -292,14 +292,8 @@ export default function App() {
   // page is titled after, never a row inside it. Read at the moment a
   // question is sent, so each question carries its own. The server turns the
   // ids into names, and answers for the level above one that is gone.
-  // The trading tab is not in the chat's page vocabulary yet — the backend's
-  // ChatPage union does not know it. Rather than lying ("asked on Portfolio"),
-  // questions asked there carry no page at all: null is what the request type
-  // already allows, and what "nothing honest to say" is for. When the backend
-  // learns the trading page kind, this branch sends it.
   let page: ChatPage | null;
-  if ((tab === "trading" || tab === "intel") && reading === null) page = null;
-  else if (reading === "list") page = { kind: "analyses" };
+  if (reading === "list") page = { kind: "analyses" };
   else if (reading !== null) page = { kind: "analysis", run_id: reading };
   else if (tab === "records" && recordsPage === "wealth" && account !== null)
     page =
@@ -311,7 +305,9 @@ export default function App() {
   else if (tab === "records" && recordsPage === "debts" && debt !== null)
     page = { kind: "debt", liability_id: debt.id };
   else if (tab === "records") page = { kind: "records", section: recordsPage };
-  else if (tab === "trading" || tab === "intel") page = null; // unreachable with reading null, but never a lie
+  // Trading and Intel have no wealth object to be about, so a question asked
+  // from them carries no page rather than a wrong one.
+  else if (tab === "trading" || tab === "intel") page = null;
   else page = { kind: tab };
 
   // A term in that sentence, pressed. The tab moves, the sub-page moves with
@@ -390,32 +386,6 @@ export default function App() {
     });
   }, []);
 
-  /* The terminal's keyboard layer. One document-level listener, and the
-     decisions are hotkeys.ts's pure ones: digits go to sections in the
-     strip's order, `?` toggles the sheet, Escape closes it — and every key
-     is dead while the focus is anywhere text is entered, which is what the
-     chat's box, the forms and the pickers are. The listener depends on
-     nothing mutable: it reads keys, never state, and the state setters are
-     stable by React's guarantee. */
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const hot = readHotkey(e.key, e.target, e.ctrlKey, e.metaKey, e.altKey);
-      if (hot === null) return;
-      if (hot.kind === "sheet") {
-        e.preventDefault();
-        setSheetOpen((o) => !o);
-      } else if (hot.kind === "escape") {
-        setSheetOpen(false);
-      } else {
-        e.preventDefault();
-        setReading(null);
-        setTab(SECTION_KEYS[hot.index - 1]);
-      }
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
-
   return (
     // Panel and page side by side. The page column is `min-w-0` so the tables
     // inside it can scroll horizontally in their own cards instead of forcing
@@ -442,7 +412,7 @@ export default function App() {
         onOpenRun={(id) => fromChat(() => setReading(id))}
         onOpenAnalyses={() => fromChat(() => setReading("list"))}
       />
-      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
+      <div className="min-w-0 flex-1">
         {pacResult && (
           <PacBanner
             result={pacResult}
@@ -470,21 +440,19 @@ export default function App() {
             measure={measure}
           />
         )}
-        <a href="#main-content" onClick={() => setChatOpen(false)} className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:rounded-lg focus:bg-olive focus:px-4 focus:py-2 focus:text-on-accent">Skip to content</a>
-        <header className="workspace-header">
+        <header className="border-b border-rule bg-surface">
           <div
-            className={"flex flex-col gap-4 px-5 py-5 sm:px-8 lg:flex-row lg:items-center lg:justify-between " + measure}
+            className={"flex flex-wrap items-baseline gap-x-8 gap-y-2 px-6 py-4 " + measure}
           >
-            <span className="flex shrink-0 items-center gap-3 text-ink">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-hair bg-tint text-olive">
-                <Mark size={24} />
-              </span>
-              <span>
-                <span className="block font-display text-xl font-semibold leading-none tracking-tight">Aurelio</span>
-                <span className="mt-1.5 block text-xs text-ink-faint">Wealth & trading</span>
+            {/* One ink, mark and name alike: beside the tinted rail a second
+                accent on the mark was one colour too many. */}
+            <span className="flex items-center gap-2.5 text-ink">
+              <Mark size={26} accent="currentColor" />
+              <span className="font-display text-2xl leading-none tracking-wide text-ink">
+                Aurelio
               </span>
             </span>
-            <nav aria-label="Main navigation" className="workspace-nav -mx-1 min-w-0">
+            <nav className="flex flex-wrap gap-x-4 gap-y-1">
               {TABS.map((t) => (
                 <TabButton
                   key={t.key}
@@ -501,20 +469,7 @@ export default function App() {
           </div>
         </header>
 
-        {/* `w-full` beside `mx-auto` is load-bearing at narrow widths, not
-            redundancy: in a column flex container an auto cross-axis margin
-            demotes align-stretch to flex-start, and the main column would
-            size to its widest content (a blotter table, ~700px) instead of
-            the window — measured at 390px, where the page overflowed by
-            almost a full screen. A definite width keeps stretch out of it:
-            the box is the window's width capped by the measure, centred. */}
-        <main id="main-content" tabIndex={-1} key={ledgerVersion} className={"workspace-main w-full min-w-0 flex-1 px-5 py-8 sm:px-8 sm:py-10 " + measure}>
-          {reading === null && (
-            <div className="page-heading">
-              <h1>{TABS.find((t) => t.key === tab)?.label}</h1>
-              <p>{TABS.find((t) => t.key === tab)?.description}</p>
-            </div>
-          )}
+        <main key={ledgerVersion} className={"px-6 py-8 " + measure}>
           {reading !== null ? (
             <Analysis
               runId={reading === "list" ? null : reading}
@@ -536,7 +491,6 @@ export default function App() {
                 </Suspense>
               )}
               {tab === "intel" && <Intel />}
-
               {tab === "records" && (
                 <Records
                   page={recordsPage}
@@ -569,21 +523,6 @@ export default function App() {
             </>
           )}
         </main>
-
-        {/* The status line — the terminal's frame furniture: where you are,
-            the engine's state as a lamp and a word (real backend state,
-            polled), the time, and the way into the key sheet. `mt-auto` pins
-            it to the viewport's bottom edge on short pages; `sticky bottom-0`
-            keeps it in view under long ones. */}
-        <StatusLine
-          section={
-            reading !== null
-              ? "Analysis"
-              : (TABS.find((t) => t.key === tab)?.label ?? tab)
-          }
-          onOpenSheet={() => setSheetOpen((o) => !o)}
-        />
-        {sheetOpen && <KeySheet onClose={() => setSheetOpen(false)} />}
       </div>
     </div>
   );

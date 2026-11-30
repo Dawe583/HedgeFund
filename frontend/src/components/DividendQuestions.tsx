@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { answerDividend, type CatchUpResult, type DividendQuestion } from "../api/transactions";
 import { choices, questionText, type Answer } from "./dividendQuestion";
+import { apiError } from "./ui";
 import { BANNER_FORMATS } from "./bannerFormats";
-import { apiError } from "./apiError";
 
 /* The questions the catch-up asks about dividends (brief AZ), in the start-up
    banner, each with the answers it offers. Nothing is written until one is

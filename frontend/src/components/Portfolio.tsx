@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -40,10 +39,7 @@ import { InstrumentPicker } from "./InstrumentPicker";
 import Watchlist from "./Watchlist";
 import { prefillNote } from "./watchItem";
 import type { WatchlistItem } from "../api/watchlist";
-import { Row, RowsOrEmpty, Section, btnClass, cardClass, inputClass, CURRENCY_LIST } from "./ui";
-import { apiError } from "./apiError";
-import { locale, money } from "./money";
-import { todayISO } from "./calendarDays";
+import { Row, RowsOrEmpty, Section, apiError, btnClass, cardClass, inputClass, locale, money, todayISO, CURRENCY_LIST } from "./ui";
 import { dividendWord } from "./dividendLine";
 import { ageWords } from "./calendarDays";
 import { COST_WORDS, paidShare, plSplit, pricedPaid } from "./costWords";
@@ -319,7 +315,7 @@ export default function Portfolio({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    queueMicrotask(() => void load(false));
+    void load(false);
   }, []);
 
   async function load(live: boolean) {
@@ -876,7 +872,7 @@ function LookThroughSection() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (refresh: boolean) => {
+  async function load(refresh: boolean) {
     setLoading(true);
     setError(null);
     try {
@@ -886,11 +882,11 @@ function LookThroughSection() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }
 
   useEffect(() => {
-    queueMicrotask(() => void load(false));
-  }, [load]);
+    void load(false);
+  }, []);
 
   return (
     <Section

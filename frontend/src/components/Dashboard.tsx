@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   Area,
   AreaChart,
@@ -22,11 +22,8 @@ import { EmptyState } from "./Emblem";
 import { IN_FORCE, notCounted, undatedLine } from "./inForce";
 import { OmissionsNotice } from "./OmissionsNotice";
 import { UnconvertedNotice } from "./UnconvertedNotice";
-import FundOverview from "./FundOverview";
-import { Explainer, StatCard, cardClass, statLabelClass } from "./ui";
-import { apiError } from "./apiError";
-import { SAVINGS_RATE } from "./savingsRate";
-import { locale, money, type Money } from "./money";
+import { Explainer, SAVINGS_RATE, StatCard, apiError, cardClass, locale, money, statLabelClass } from "./ui";
+import type { Money } from "./money";
 
 /* Chart decisions (see the project's dataviz rules):
    - Net worth over time is ONE series: the headline metric. The components
@@ -114,20 +111,20 @@ function ChartCard({
     <section className={cardClass + " p-5"}>
       <header className="mb-5 flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h3 className="font-display text-base font-medium leading-tight tracking-tight text-ink">{title}</h3>
+          <h3 className="font-display text-xl leading-tight text-ink">{title}</h3>
           {subtitle && <p className="mt-0.5 text-xs text-ink-soft">{subtitle}</p>}
         </div>
-        <div className="flex shrink-0 gap-1 rounded-lg bg-tint p-1 text-xs">
+        <div className="flex shrink-0 gap-3 text-[0.65rem] uppercase tracking-wider">
           {(["chart", "table"] as const).map((v) => (
             <button
               key={v}
               onClick={() => setView(v)}
               aria-pressed={view === v}
               className={
-                "rounded-md px-2.5 py-1 capitalize transition " +
+                "border-b transition " +
                 (view === v
-                  ? "bg-surface font-medium text-ink"
-                  : "text-ink-soft hover:text-ink")
+                  ? "border-olive font-semibold text-ink"
+                  : "border-transparent text-ink-soft hover:text-ink")
               }
             >
               {v}
@@ -196,18 +193,18 @@ function RankedBars({
       {items.map((it) => (
         <div
           key={it.name}
-          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 text-sm sm:grid-cols-[10rem_minmax(0,1fr)_auto]"
+          className="grid grid-cols-[7.5rem_1fr_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_1fr_auto]"
         >
           <span className="min-w-0 break-words text-ink">
             {it.name}
           </span>
-          <div className="col-span-2 row-start-2 h-3 bg-tint sm:col-span-1 sm:col-start-2 sm:row-start-1">
+          <div className="h-3 bg-tint">
             <div
               className="h-3 rounded-r-[4px] bg-olive"
               style={{ width: `${Math.max((it.value / max) * 100, 1)}%` }}
             />
           </div>
-          <span className="col-start-2 row-start-1 min-w-0 break-words text-right tabular-nums text-ink-soft sm:col-start-3">
+          <span className="whitespace-nowrap text-right tabular-nums text-ink-soft">
             {unit.format(it.value)}
             <span className="ml-1.5 text-ink-faint">
               {total ? pctFmt.format(it.value / total) : "n/a"}
@@ -259,7 +256,7 @@ function Meter({ ratio }: { ratio: number | null }) {
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className={cardClass + " p-5"}>
-      <h3 className="mb-4 font-display text-base font-medium leading-tight tracking-tight text-ink">{title}</h3>
+      <h3 className="mb-5 font-display text-xl leading-tight text-ink">{title}</h3>
       {children}
     </section>
   );
@@ -273,7 +270,11 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function load() {
     setLoading(true);
     setError(null);
     try {
@@ -292,11 +293,7 @@ export default function Dashboard() {
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    queueMicrotask(() => void load());
-  }, [load]);
+  }
 
   if (loading) return <p className="text-ink-soft">Loading…</p>;
   if (error) return <p className="text-down">{error}</p>;
@@ -324,84 +321,33 @@ export default function Dashboard() {
   const delta = series.length > 1 ? last.net_worth - first.net_worth : null;
   const hasData = summary.net_worth !== 0 || series.length > 0;
 
-  /* The series' own extrema — the high and the low the reader's wealth has
-     actually printed, with their dates carried in the title. No invented
-     metrics: these are read off the same series the chart draws, and a high
-     means exactly what the tape says it means. */
-  let high: NetWorthPoint | null = null;
-  let low: NetWorthPoint | null = null;
-  for (const p of series) {
-    if (high === null || p.net_worth > high.net_worth) high = p;
-    if (low === null || p.net_worth < low.net_worth) low = p;
-  }
-
   return (
-    <div className="space-y-8">
-      <section className="wealth-summary" aria-label="Wealth summary">
-        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-3">
-          <h2 className="w-full text-sm font-medium text-ink-soft">
+    <div className="space-y-10">
+      {/* Hero figure + the components it is made of. */}
+      <section className="space-y-7">
+        <div>
+          <p className="text-[0.65rem] font-medium uppercase tracking-[0.14em] text-ink-soft">
             Net worth
-          </h2>
-          <span tabIndex={0} className="wealth-value font-display text-ink">
-            {inSummary.format(summary.net_worth)}
-          </span>
-          {delta != null && delta !== 0 && (
-            <span
-              className={"font-mono text-sm tabular-nums " + (delta > 0 ? "text-up" : "text-down")}
-              title={`Change over the recorded window, ${fmtFull(first.date)} to ${fmtFull(last.date)}`}
-            >
-              {delta > 0 ? "+" : "−"}
-              {money(last.base_currency).format(Math.abs(delta))}
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-x-5 gap-y-1">
+            <span className="font-display text-5xl leading-none text-ink sm:text-6xl">
+              {inSummary.format(summary.net_worth)}
             </span>
-          )}
+            {delta != null && delta !== 0 && (
+              <span className={"text-sm " + (delta > 0 ? "text-up" : "text-down")}>
+                {delta > 0 ? "+" : "−"}
+                {money(last.base_currency).format(Math.abs(delta))} since {fmtFull(first.date)}
+              </span>
+            )}
+          </div>
+          <p className="mt-2 text-xs text-ink-faint">
+            {summary.as_of ? `Latest data ${fmtFull(summary.as_of)} · ` : ""}
+            {summary.institutions} institutions · {summary.real_assets} real assets ·{" "}
+            {summary.liabilities} debts
+          </p>
         </div>
 
-        <dl className="mt-7 grid grid-cols-1 border-y border-hair sm:grid-cols-2 xl:grid-cols-4">
-          {[
-            {
-              label: "Window",
-              value: series.length > 1 ? `${fmtDay(first.date)} – ${fmtDay(last.date)}` : "—",
-              title: series.length > 1 ? `${fmtFull(first.date)} to ${fmtFull(last.date)}` : "The series has one point",
-              tone: "text-ink",
-            },
-            {
-              label: "High",
-              value: high ? inSummary.format(high.net_worth) : "—",
-              title: high ? `Printed ${fmtFull(high.date)}` : undefined,
-              tone: "text-ink",
-            },
-            {
-              label: "Low",
-              value: low ? inSummary.format(low.net_worth) : "—",
-              title: low ? `Printed ${fmtFull(low.date)}` : undefined,
-              tone: "text-ink",
-            },
-            {
-              label: "As of",
-              value: summary.as_of ? fmtDay(summary.as_of) : "—",
-              title: summary.as_of
-                ? `Latest data ${fmtFull(summary.as_of)} · ${summary.institutions} institutions · ${summary.real_assets} real assets · ${summary.liabilities} debts`
-                : "No data date",
-              tone: "text-ink",
-            },
-          ].map((cell, i) => (
-            <div
-              key={cell.label}
-              title={cell.title}
-              className={
-                "flex items-baseline justify-between gap-3 px-3 py-2 sm:block " +
-                (i > 0 ? "border-t border-hair sm:border-l sm:border-t-0" : "")
-              }
-            >
-              <dt className="text-xs font-medium text-ink-soft">
-                {cell.label}
-              </dt>
-              <dd tabIndex={0} className={"mt-0.5 min-w-0 overflow-x-auto whitespace-nowrap font-mono text-sm tabular-nums " + cell.tone}>{cell.value}</dd>
-            </div>
-          ))}
-        </dl>
-
-        <div className="mt-6 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
           <StatCard
             label="Investments"
             value={inSummary.format(summary.investments_total)}
@@ -423,14 +369,6 @@ export default function Dashboard() {
           />
         </div>
       </section>
-
-      {/* The trading desk beside the ledger, never summed into the figure
-          above: the engine's own equity and the reconciliation between the
-          broker statement and the engine, each honestly absent when it
-          cannot be measured (design §8 / D13). Fetched on its own, so a
-          backend that cannot answer it never blanks the wealth figures. */}
-      <FundOverview />
-
 
       {/* Right under the figure it qualifies: net worth is smaller than it was
           and no line says why. The Dashboard is where that difference has to be
@@ -508,14 +446,14 @@ export default function Dashboard() {
                 tickMargin={8}
                 tickLine={false}
                 stroke="var(--color-rule)"
-                tick={{ fontSize: 10, fill: "var(--color-ink-soft)", fontFamily: "var(--font-mono)" }}
+                tick={{ fontSize: 11, fill: "var(--color-ink-soft)" }}
               />
               <YAxis
                 tickFormatter={(v) => compact.format(Number(v))}
                 width={52}
                 tickLine={false}
                 axisLine={false}
-                tick={{ fontSize: 10, fill: "var(--color-ink-soft)", fontFamily: "var(--font-mono)" }}
+                tick={{ fontSize: 11, fill: "var(--color-ink-soft)" }}
               />
               <Tooltip
                 content={(p) => <SeriesTooltip {...(p as unknown as TipProps)} />}
@@ -529,7 +467,7 @@ export default function Dashboard() {
                 strokeLinejoin="round"
                 strokeLinecap="round"
                 fill="var(--color-olive)"
-                fillOpacity={0.04}
+                fillOpacity={0.1}
                 dot={false}
                 activeDot={{
                   r: 4,
@@ -552,7 +490,7 @@ export default function Dashboard() {
         </ChartCard>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 lg:grid-cols-2">
         {allocationItems.length > 0 && (
           <ChartCard
             title="Allocation"
@@ -587,24 +525,17 @@ export default function Dashboard() {
         {cash && (
           <Panel title="Monthly cash flow">
             <div className="space-y-5">
-              <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-3">
-{/* Zero is "nothing yet", not a gain or a loss: the sign colours
-                    belong to non-zero magnitudes alone, so a row of zeros
-                    reads neutral instead of red-green. */}
-                <StatCard
-                  label="Income"
-                  value={money(cash.base_currency).format(cash.monthly_income)}
-                  valueClass={cash.monthly_income === 0 ? "text-ink-faint" : "text-up"}
-                />
+              <div className="grid grid-cols-3 gap-x-5">
+                <StatCard label="Income" value={money(cash.base_currency).format(cash.monthly_income)} valueClass="text-up" />
                 <StatCard
                   label="Expenses"
                   value={money(cash.base_currency).format(cash.monthly_expenses)}
-                  valueClass={cash.monthly_expenses === 0 ? "text-ink-faint" : "text-down"}
+                  valueClass="text-down"
                 />
                 <StatCard
                   label="Net"
                   value={money(cash.base_currency).format(cash.monthly_net)}
-                  valueClass={cash.monthly_net === 0 ? "text-ink-faint" : cash.monthly_net > 0 ? "text-ink" : "text-down"}
+                  valueClass={cash.monthly_net >= 0 ? "text-ink" : "text-down"}
                 />
               </div>
               <Meter ratio={cash.savings_rate} />

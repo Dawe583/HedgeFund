@@ -50,7 +50,7 @@ export function EquityFanChart({ fan, height = 220 }: { fan: TradingEquityFan; h
         background: { color: "transparent" },
         textColor: cssToken("--color-ink-soft", "#6f6a5f"),
         fontSize: 10,
-        fontFamily: "'IBM Plex Mono', ui-monospace, Menlo, monospace",
+        fontFamily: "Archivo, sans-serif",
       },
       grid: {
         vertLines: { visible: false },

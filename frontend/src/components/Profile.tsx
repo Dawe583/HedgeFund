@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   getSurvey,
   getSurveyQuestions,
@@ -16,8 +16,7 @@ import { getBaseCurrency, saveBaseCurrency, type BaseCurrencySetting } from "../
 import { choicesOf, isVisible, topicsOf, unshownAnswer } from "./questionnaire";
 import { askedAs, othersOf, toSave } from "./profileAnswers";
 import { choiceClass } from "./choice";
-import { btnClass, cardClass, inputClass } from "./ui";
-import { apiError } from "./apiError";
+import { apiError, btnClass, cardClass, inputClass } from "./ui";
 
 /* The questions are the backend's (`GET /api/survey/questions`, app/questionnaire.py):
    the chat's answers to them are checked against the same list, so the two
@@ -63,7 +62,11 @@ export default function Profile() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function load() {
     setLoading(true);
     setError(null);
     try {
@@ -90,11 +93,7 @@ export default function Profile() {
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    queueMicrotask(() => void load());
-  }, [load]);
+  }
 
   function setAnswer(key: string, value: string) {
     setAnswers((a) => ({ ...a, [key]: value }));

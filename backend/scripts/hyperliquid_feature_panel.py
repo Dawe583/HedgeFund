@@ -1,6 +1,9 @@
 """Read-only multi-source feature panel for the Hyperliquid S&P 500 perp."""
 
+import argparse
+from io import StringIO
 import json
+from pathlib import Path
 import time
 
 import httpx
@@ -8,10 +11,16 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from scripts.hyperliquid_leverage import BAR, digest, fetch_tape, ms
+from scripts.hyperliquid_leverage import BAR, Tape, digest, fetch_tape, ms
 
 WINDOW = ("2026-11-01", "2026-11-29")
-EXPECTED_REFERENCE_SESSIONS = "107a7835b7391bc2e124963f33ff0a9f5b134e27b77ef299c988612aa19a68d7"
+VENUE_START = "2026-10-24"
+REFERENCE_START = "2026-10-02"
+VIX_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
+REFERENCE_DATES = {
+    "yahoo:^GSPC": "107a7835b7391bc2e124963f33ff0a9f5b134e27b77ef299c988612aa19a68d7",
+    "cboe:VIX": "35c4080ec5bf6f505c58f18713dabdd51e52f2708f1e406295ba2b000e89870e",
+}
 
 
 def asof_features(decisions, releases, max_age):
@@ -79,33 +88,65 @@ def build_panel(decisions, tape, sp500, vix):
     )
 
 
-def main():
+def download_inputs():
+    with httpx.Client(timeout=30) as client:
+        response = client.get(VIX_URL, follow_redirects=True)
+        response.raise_for_status()
+        vix = pd.read_csv(StringIO(response.text), usecols=["DATE", "CLOSE"])
+    vix.index = pd.to_datetime(vix["DATE"], format="%m/%d/%Y")
+    vix = vix.loc[(vix.index >= REFERENCE_START) & (vix.index < WINDOW[1]), "CLOSE"]
+    sp500 = yf.Ticker("^GSPC").history(start=REFERENCE_START, end=WINDOW[1], auto_adjust=False)["Close"]
+    with httpx.Client(timeout=30, event_hooks={"request": [lambda _: time.sleep(2.5)]}) as client:
+        tape = fetch_tape(client, "xyz:SP500", ms(VENUE_START), ms(WINDOW[1]))
+    return {
+        "xyz:SP500": [tape.time.tolist(), tape.ohlcv.tolist(), tape.funding.tolist()],
+        **{name: [series.index.strftime("%Y-%m-%d").tolist(), series.tolist()]
+           for name, series in (("yahoo:^GSPC", sp500), ("cboe:VIX", vix))},
+    }
+
+
+def report(inputs):
+    times, prices, funding = map(np.asarray, inputs["xyz:SP500"])
+    grid = np.arange(ms(VENUE_START), ms(WINDOW[1]), BAR)
+    if (times.dtype.kind not in "iu" or not np.array_equal(times, grid)
+            or prices.shape != (len(grid), 5) or funding.shape != (len(grid), 4)
+            or not all(a.dtype.kind in "fiu" and np.isfinite(a).all() for a in (prices, funding))):
+        raise ValueError("invalid venue tape grid or shape")
+    o, h, low, c, v = prices.T
+    if np.any((low <= 0) | (low > np.minimum(o, c)) | (np.maximum(o, c) > h) | (v < 0)):
+        raise ValueError("invalid venue OHLCV")
+    references = []
+    for name, expected in REFERENCE_DATES.items():
+        days, values = inputs[name]
+        values = np.asarray(values)
+        if digest(days) != expected or values.shape != (len(days),) or values.dtype.kind not in "fiu":
+            raise ValueError(f"{name}: invalid prices or incomplete session calendar")
+        references.append(pd.Series(values, index=pd.to_datetime(days, format="%Y-%m-%d")))
     start, end = map(pd.Timestamp, WINDOW)
     decisions = pd.date_range(start + pd.Timedelta(hours=4), end, freq="D", tz="UTC", inclusive="left")
-    warmup = (start - pd.Timedelta(days=8)).strftime("%Y-%m-%d")
-    reference_start = (start - pd.Timedelta(days=30)).strftime("%Y-%m-%d")
-    with httpx.Client(timeout=30, event_hooks={"request": [lambda _: time.sleep(2.5)]}) as client:
-        tape = fetch_tape(client, "xyz:SP500", ms(warmup), ms(WINDOW[1]))
-    sp500, vix = [
-        yf.Ticker(symbol).history(start=reference_start, end=WINDOW[1], auto_adjust=False)["Close"]
-        for symbol in ("^GSPC", "^VIX")
-    ]
-    if any(digest(series.index.strftime("%Y-%m-%d").tolist()) != EXPECTED_REFERENCE_SESSIONS
-           for series in (sp500, vix)):
-        raise ValueError("reference data did not cover the frozen NYSE session calendar")
-    panel = build_panel(decisions, tape, sp500, vix)
+    panel = build_panel(decisions, Tape(times, prices, funding), *references)
     features = panel.select_dtypes(include="number")
-    print(json.dumps({
+    return {
         "window": WINDOW,
-        "source_sha256": {
-            "xyz:SP500": tape.digest(),
-            **{symbol: digest([series.index.strftime("%Y-%m-%d").tolist(), series.tolist()])
-               for symbol, series in (("^GSPC", sp500), ("^VIX", vix))},
-        },
+        "source_sha256": {name: digest(inputs[name]) for name in ("xyz:SP500", *REFERENCE_DATES)},
         "fresh_decisions": {key: int(panel[f"{key}_fresh"].sum()) for key in ("venue", "sp500", "vix")},
         "nonmissing_features": features.count().to_dict(),
         "rows": json.loads(panel.reset_index().to_json(orient="records", date_format="iso", double_precision=15)),
-    }, allow_nan=False, indent=2))
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    archive = parser.add_mutually_exclusive_group()
+    archive.add_argument("--save-input", type=Path)
+    archive.add_argument("--read-input", type=Path)
+    args = parser.parse_args()
+    inputs = json.loads(args.read_input.read_text()) if args.read_input else download_inputs()
+    output = report(inputs)
+    if args.save_input:
+        with args.save_input.open("x") as stream:
+            json.dump(inputs, stream, allow_nan=False, separators=(",", ":"))
+    print(json.dumps(output, allow_nan=False, indent=2))
 
 
 if __name__ == "__main__":

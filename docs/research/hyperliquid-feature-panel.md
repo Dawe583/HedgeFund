@@ -7,10 +7,10 @@ No roster, sizing, signals or execution policies change.
 
 | Input | Feature | Timing and quality |
 | --- | --- | --- |
-| Hyperliquid closed 4h candles | 24h realized volatility, active-bar count, 7-day volume z-score | Absolute log returns are squared and summed, then square-rooted. Volatility is missing unless all seven closes needed for six returns have positive volume. Volume is standardized against the preceding 42 bars only; zero variance yields missing. |
-| Hyperliquid hourly funding | Sum of 24 settled rates in bps | Venue features are available one minute after their 4h bin ends in this model. The public venue tape must include all bar and settlement timestamps. |
+| Hyperliquid closed 4h candles | 24h realized volatility, active-bar count, 7-day volume z-score | Log returns are squared and summed, then square-rooted. Volatility is missing unless all seven closes needed for six returns have positive volume. Volume is standardized against the preceding 42 bars only; zero variance yields missing. |
+| Hyperliquid hourly funding | Sum of 24 settled rates in bps | Uses settlements from the 24h window starting inclusive and ending exclusive. Venue features are available one minute after their 4h bin ends in this model. The public venue tape must include all bar and settlement timestamps. |
 | Yahoo Finance S&P 500 price index | Trailing five-session return | Prior US date or earlier only. Require complete source dates against the frozen XNYS calendar. |
-| Yahoo Finance VIX | Latest session close | Same prior-date and calendar policy, evaluated independently from the price index. |
+| Cboe VIX index | Latest published close | Prior US date or earlier only. Validate against its own frozen date list, including Thanksgiving when XNYS was closed. |
 
 The backward join requires availability strictly before the decision. It
 preserves timestamps and marks releases stale after eight hours (venue) or
@@ -24,14 +24,33 @@ and first-seen records rather than this daily convention.
 Run from `backend/`:
 
 ```sh
-uv run --locked python -m scripts.hyperliquid_feature_panel > feature-panel.json
+(
+  set -e
+  uv run --locked python -m scripts.hyperliquid_feature_panel --save-input panel-inputs.json > feature-panel.json
+  uv run --locked python -m scripts.hyperliquid_feature_panel --read-input panel-inputs.json > feature-panel-replayed.json
+  test -s feature-panel.json
+  cmp feature-panel.json feature-panel-replayed.json
+)
 ```
 
-The JSON includes each source fingerprint, per-feature coverage and
-timestamped values. Calendar fingerprint: ordered ISO session dates for
-Oct 2–Nov 28 from [exchange-calendars 4.11.3](https://pypi.org/project/exchange-calendars/4.11.3/)
-(`XNYS`). Data: [Hyperliquid public info API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint),
-[S&P 500 price index](https://finance.yahoo.com/quote/%5EGSPC/history/) and
-[VIX](https://finance.yahoo.com/quote/%5EVIX/history/). A later strategy
-test must compare this feature set to a no-feature baseline after costs
-on new data before it affects the paper desk.
+The JSON includes SHA-256 per source, per-feature coverage and timestamped values.
+The exact downloads are saved separately so old results can be replayed without network
+access; keep the archive private if the vendor's redistribution terms require it.
+
+Data: [Hyperliquid public info API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint),
+[Yahoo S&P 500 prices](https://finance.yahoo.com/quote/%5EGSPC/history/) and
+[Cboe VIX history](https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv).
+The S&P 500 calendar fingerprint uses ISO session dates from
+[exchange-calendars 4.11.3](https://pypi.org/project/exchange-calendars/4.11.3/) (XNYS).
+The VIX fingerprint uses the same dates plus Nov 26: both Cboe and Yahoo
+listed that close, and Cboe [published](https://www.cboe.com/about/hours/us-options/)
+a shortened global options session despite regular trading being closed.
+
+The Nov 30 cloud run produced non-missing values for all six fields on all
+28 decisions. Replaying the archived data reproduced the report byte-for-byte.
+
+Not tested: after-cost returns, drawdown or risk of ruin. Before use in the paper
+desk, compare the original signals against one added family at a time on a new
+holdout (same execution costs, starting exposure and benchmark). Historical
+L2, mark/oracle snapshots, vintage macro releases and filing-time fundamentals
+are not represented in this panel; do not backfill them from current snapshots.

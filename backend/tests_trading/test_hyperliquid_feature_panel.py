@@ -1,9 +1,12 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from scripts import hyperliquid_feature_panel as panel_script
 from scripts.hyperliquid_feature_panel import asof_features, build_panel, reference_releases
-from scripts.hyperliquid_leverage import BAR, Tape, ms
+from scripts.hyperliquid_leverage import BAR, Tape, digest, ms
 
 
 def utc(*values):
@@ -63,3 +66,27 @@ def test_reference_rejects_duplicate_session_dates():
     index = utc("2026-11-03", "2026-11-03 12:00")
     with pytest.raises(ValueError, match="invalid reference series"):
         reference_releases(pd.Series([10., 11.], index=index), "close")
+
+
+def test_archive_preserves_separate_calendars_and_refuses_broadcast(monkeypatch):
+    times = list(range(ms(panel_script.VENUE_START), ms(panel_script.WINDOW[1]), BAR))
+    sp500_days = ["2026-11-25", "2026-11-27"]
+    vix_days = ["2026-11-25", "2026-11-26", "2026-11-27"]
+    monkeypatch.setattr(panel_script, "REFERENCE_DATES", {
+        "yahoo:^GSPC": digest(sp500_days), "cboe:VIX": digest(vix_days),
+    })
+    inputs = {
+        "xyz:SP500": [times, [[10., 11., 9., 10., 1.]] * len(times), [[0.] * 4] * len(times)],
+        "yahoo:^GSPC": [sp500_days, [100., 101.]],
+        "cboe:VIX": [vix_days, [10., 11., 12.]],
+    }
+    parsed = panel_script.report(json.loads(json.dumps(inputs)))
+    assert parsed == panel_script.report(inputs)
+    assert parsed["rows"][-2]["vix_close"] == 11.
+    assert parsed["rows"][-2]["sp500_observed_at"].startswith("2026-11-25")
+    inputs["cboe:VIX"] = [sp500_days, [10., 12.]]
+    with pytest.raises(ValueError, match="cboe:VIX.*calendar"):
+        panel_script.report(inputs)
+    inputs["xyz:SP500"][1] = inputs["xyz:SP500"][1][:1]
+    with pytest.raises(ValueError, match="venue tape.*shape"):
+        panel_script.report(inputs)

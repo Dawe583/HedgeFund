@@ -53,12 +53,56 @@ or a change to the paper or live desk.
 | QUAL | 8.12% | 37.66% | No |
 
 S&P 500 total-return CAGR was 8.70% across 1,258 development sessions.
-The factor ETFs' worst marks included vendor-reported lows on August 24,
-2015. Daily lows are used as adverse marks, not asserted as fill prices.
+The factor ETFs' largest adverse drawdowns included vendor-reported lows on
+[August 24, 2015](https://www.sec.gov/file/equity-market-volatility-august-24-2015).
+Daily lows are adverse marks, not asserted as fill prices.
 MTUM is the only factor fund that will be downloaded and scored on test.
 
 - Code fingerprint: `ca3911f580fdfea8844b368e429bcc81b307e7dcb0b22e7668e26c412b0c793f`
 - Development roster fingerprint: `66ec20175b8fc8e72367e5ea2065ec1a8cd77f96d10c090dc2579da313fcf07b`
+
+## Test verdict: momentum missed the hurdle
+
+January 2, 2019 to October 30, 2026; 1,969 sessions. The benchmark includes
+reinvested dividends. The two funds include modeled entry and exit costs.
+
+| Book | Base CAGR | Stress CAGR | Stress net return | Stress marked/adverse drawdown | Modeled 50% drawdown (7/14 days) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| S&P 500 total return | 16.97% | 16.97% | +240.87% | 33.79% / — | 0.05% / 0% |
+| Passive SPY | 16.85% | 16.82% | +237.49% | 33.72% / 35.11% | 0.05% / 0% |
+| MTUM | 15.60% | 15.57% | +210.26% | 34.08% / 35.20% | 0% / 0.05% |
+
+MTUM lagged the benchmark by 1.40 pp a year in stress. The one-sided
+lower confidence bounds on excess CAGR were −8.27 pp and −8.13 pp;
+neither exceeded +3 pp and adverse drawdown exceeded the risk limit.
+No book wiped. This rejects promotion of this implementation, not the
+existence of an equity momentum effect. Value, minimum volatility and
+quality were not evaluated on test data.
+
+## Reproduce
+
+Run from `backend/`, using a fresh private directory:
+
+```sh
+(
+  set -e
+  out=$(mktemp -d)
+  echo "$out"
+  for phase in develop test; do
+    uv run --locked python -m scripts.equity_factor_replay "$phase" --lock "$out/selection.json" --save-input "$out/$phase-inputs.json" > "$out/$phase.json"
+    uv run --locked python -m scripts.equity_factor_replay "$phase" --lock "$out/selection.json" --read-input "$out/$phase-inputs.json" > "$out/$phase-replayed.json"
+    cmp "$out/$phase.json" "$out/$phase-replayed.json"
+  done
+)
+```
+
+Both cloud replays matched byte-for-byte from the privately retained inputs.
+Fresh Yahoo downloads may differ due to vendor corrections or adjustments.
+Archive SHA-256 and report per-series hashes identify the exact inputs;
+the price archives are not redistributed in the repository.
+
+- Development: `cb2a7021030fda48dbf150b4603f5404b0c6131676bfcbd59318f3c86463c156`
+- Test: `73d1b541236da6166dcef5e99a23e16c8afa7ad6d0719f7f7d8089770976021b`
 
 [value]: https://www.ishares.com/us/literature/fact-sheet/vlue-ishares-msci-usa-value-factor-etf-fund-fact-sheet-en-us.pdf
 [momentum]: https://www.ishares.com/us/products/251614/ishares-msci-usa-momentum-factor-etf

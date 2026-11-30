@@ -120,3 +120,7 @@ remaining paper and research work, with commands, pass criteria and stop conditi
 Research strategies must pass the gate to reach paper; labeled negative controls
 are paper-only. Nothing reaches live without the audit. [GitHub Actions](.github/workflows/ci.yml)
 runs automated checks; venue and host verification is done separately in paper mode.
+
+The [stock opportunity screener](docs/research/equity-screener.md) ranks documented
+Hyperliquid stock underlyings using SEC filings and Yahoo market data. It is
+read-only and does not place or register orders.

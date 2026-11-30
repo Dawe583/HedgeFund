@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from trading.backtest.engine import BTConfig
-from trading.harness import wrap as harness_wrap
 from trading.desk.worker import FeedHealth
 from trading.divergence import DivergenceBudget, budget_breaches, dev_ticks, reference_price
 from trading.kernel import (
@@ -101,6 +100,8 @@ class DeskNode:
         venue: str = PAPER_VENUE,
         instrument_ids: dict[str, str] | None = None,
         frame_backfills: dict[str, object] | None = None,
+        halt_sentinel_path: Path | None = None,
+        control_session_factory=None,
     ):
         """
         seed_history: fn(symbol, timeframe) -> list of candle dicts, newest-last,
@@ -149,12 +150,21 @@ class DeskNode:
         # an operator creates it when everything else is wrong.
         from trading.config import get_settings as _gs
 
-        self.halt_sentinel_path = str(Path(_gs().data_dir) / "HALT")
+        self.halt_sentinel_path = str(halt_sentinel_path or Path(_gs().data_dir) / "HALT")
+
+        self.control_session_factory = control_session_factory
 
         def _manual_halt_check() -> bool:
             from trading.risk import killswitch_state
 
-            return bool(killswitch_state(self.session_factory)["tripped"])
+            # The dashboard's kill-switch writes the desk's control book —
+            # for a venue with a separate book (Hyperliquid) the runner
+            # passes the dashboard DB as control_session_factory, or the
+            # API's halt would never reach this desk's entry check.
+            factories = [self.session_factory]
+            if self.control_session_factory is not None:
+                factories.append(self.control_session_factory)
+            return any(killswitch_state(factory)["tripped"] for factory in factories)
 
         self._manual_halt_check = _manual_halt_check
 
@@ -730,7 +740,7 @@ class DeskNode:
             len(self.states) - 1
         )
 
-    def build(self, exec_config=None, data_config=None, data_factories: dict | None = None):
+    def build(self, exec_config=None, data_config=None, data_factories: dict | None = None, *, sandbox_fill_model=None):
         """Assemble the node. `exec_config`/`data_config` are the venue
         client configs; `data_factories` registers adapter factories BEFORE
         node.build (the live wiring passes the binance data factory here).
@@ -781,6 +791,8 @@ class DeskNode:
         exec_engine = node.kernel.exec_engine
         for client in exec_engine._clients.values():
             if hasattr(client, "on_data") and type(client).__name__ == "SandboxExecutionClient":
+                if sandbox_fill_model is not None:
+                    client.exchange.set_fill_model(sandbox_fill_model)
                 node.kernel.msgbus.subscribe(
                     f"data.bars.*.{self.venue}*",
                     handler=client.on_data,
@@ -842,7 +854,7 @@ class DeskNode:
                     # the registered version's parameter set, proven to
                     # construct at registration time — params are part of what
                     # the lifecycle validated, never a runtime opinion
-                    pure_strategy=harness_wrap(spec.strategy_cls(**spec.strategy_params)),
+                    pure_strategy=spec.strategy_cls(**spec.strategy_params),
                     bt_config=spec.bt_config,
                 )
             )

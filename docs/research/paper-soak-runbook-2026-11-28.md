@@ -95,10 +95,12 @@ the second.**
 ## 2. What runs — the CLI surface as it exists
 
 ```
-uv run python -m trading.desk.runner [--stale-after SECONDS]
+uv run python -m trading.desk.runner [--venue binance|hyperliquid] [--stale-after SECONDS]
 ```
 
-That is the entire CLI. There are no `--bot/--symbol/--timeframe` flags;
+This runbook's historical soak uses the default Binance route. For the
+separate Hyperliquid sandbox, see [the Hyperliquid run instructions](#hyperliquid-index-stock-and-gold-paper-desk).
+There are no `--bot/--symbol/--timeframe` flags;
 the roster IS the lifecycle registry — every strategy version whose latest
 state row is `paper` boots as `<key>-v<N>` per universe symbol
 (`runner.py::resolve_roster_specs`). An empty roster exits 0 with a STATUS
@@ -125,6 +127,39 @@ the production `backend/data.db` + `backend/data/`. The correct variables
 are `TRADING_DATABASE_URL` and `TRADING_DATA_DIR`. Verify isolation by the
 lock file appearing in the intended data dir and nowhere else — before the
 soak, not after.
+
+### Hyperliquid index, stock and gold paper desk
+
+From `backend/`, register the negative control in a fresh local book:
+
+```bash
+export TRADING_DATA_DIR="$(mktemp -d)"
+export TRADING_LIVE_TRADING=false
+paper_dir="$TRADING_DATA_DIR/hyperliquid-paper"
+mkdir -p "$paper_dir"
+uv run --locked python ../scripts/register_negative_control.py \
+  --db "sqlite:///$paper_dir/desk.db" \
+  --symbol xyz:SP500 --symbol xyz:NVDA --symbol xyz:GOLD
+uv run --locked python -m trading.desk.runner --venue hyperliquid
+```
+
+`xyz:XYZ100`, `xyz:AAPL` and native `BTC` are examples of other exact
+Hyperliquid perpetual symbols; these are derivatives, not shares or bullion.
+Use the same data directory to resume the book. This mode keeps its registry,
+trades, worker lock and `HALT` file under `hyperliquid-paper/` regardless of
+`TRADING_DATABASE_URL`. The normal dashboard does not read the separate book.
+
+Nautilus's Rust-backed data adapter uses public mainnet quotes and publishes
+a closed candle when the next period first trades. Missing bars are recovered
+from the same market where available, never synthesized. The sandbox accounts
+in simulated USD, matching Nautilus's fee and P&L units for these contracts.
+Execution uses quotes, not the elapsed candle's intrabar prices. It assumes
+enough liquidity at the best quote for one fill per order; displayed size is
+not a fill cap. Resting limit orders fill at their posted price only when
+the opposing quote reaches or crosses it.
+No wallet, order route or funded orders are involved. This is a wiring
+test; it does not validate an alpha strategy or model funding, real margin,
+queue position or market impact.
 
 ## 3. The roster decision — which database the soak writes
 

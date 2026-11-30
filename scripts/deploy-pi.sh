@@ -118,8 +118,17 @@ fi
 
 # --- 3. reachability + rsync ---------------------------------------------------
 say "host: $host"
-ssh_opts="-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new"
-if ! timeout 20 ssh $ssh_opts "$host" true 2>/tmp/deploy-pi-ssh-err; then
+ssh_opts="-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o StrictHostKeyChecking=accept-new"
+# macOS has no `timeout`; coreutils installs it as `gtimeout`. With neither,
+# the ConnectTimeout + ServerAlive opts above are the bound.
+TIMEOUT=$(command -v timeout || command -v gtimeout || true)
+ssh_ok=0
+if [ -n "$TIMEOUT" ]; then
+  "$TIMEOUT" 20 ssh $ssh_opts "$host" true 2>/tmp/deploy-pi-ssh-err || ssh_ok=1
+else
+  ssh $ssh_opts "$host" true 2>/tmp/deploy-pi-ssh-err || ssh_ok=1
+fi
+if [ "$ssh_ok" != 0 ]; then
   fail "$host does not answer SSH with key auth:
 $(cat /tmp/deploy-pi-ssh-err | head -3)
 First contact on a fresh Pi: ssh-copy-id $host  (then re-run).
@@ -151,6 +160,13 @@ if ! ssh $ssh_opts "$host" 'systemctl list-unit-files hedgefund-web.service 2>/d
   echo "then re-run this deploy for the restart+verify half."
   exit 2
 fi
+
+# Reinstall the units from the tree just synced — deploy/rsync updates
+# ~/HedgeFund/deploy/systemd/ only; without this an ExecStart change (e.g.
+# the venue flag) never reaches the running service.
+say "reinstall systemd units (no-op when unchanged)"
+ssh $ssh_opts "$host" 'bash ~/HedgeFund/scripts/pi-install-units.sh' \
+  || fail "unit reinstall failed — services left on the previous units; read the error above"
 
 say "restart: web first (stateless), engine second (restart-safe per M3)"
 ssh $ssh_opts "$host" 'sudo -n systemctl restart hedgefund-web' \

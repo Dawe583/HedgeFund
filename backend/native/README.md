@@ -1,0 +1,28 @@
+# Optional Rust accelerator
+
+The first-party Rust module accelerates the ATR-band training labels used by
+the legacy ML pipeline. It does not change NautilusTrader, fills, risk rails,
+or the model target. If the module is absent, Python still computes the labels.
+
+Build and test from `backend/` with CPython 3.12 and a Rust toolchain:
+
+```sh
+uv sync --locked --dev --group research
+uvx --from maturin==1.9.6 maturin build --release --locked \
+  --manifest-path native/Cargo.toml --interpreter .venv/bin/python
+uv pip install --python .venv/bin/python --no-deps native/target/wheels/*.whl
+.venv/bin/python -c 'from hedgefund_native import barrier_labels'
+.venv/bin/python -m pytest -q tests_trading/test_features.py tests_trading/test_hardening.py
+```
+
+Use the environment's Python directly (or `uv run --no-sync`) after installation;
+an exact `uv sync` can remove the wheel. Nothing is published or required by the
+default app install.
+
+On 6,576 archived Binance BTCUSDT USD-M 4h candles (Nov 2023–Oct 2026),
+`make_labels` at the default horizon took 95.0 ms in Python and 2.0 ms in Rust,
+including ATR computation. A NumPy sliding-window prototype took 2.3 ms.
+Dataset preparation and four-fold legacy training took 176.4 ms without the
+wheel and 85.7 ms with it (median per call with one BLAS thread, same input).
+The label series matched exactly at horizons 6, 24, 96, and 300. This measures
+offline training speed, not strategy returns or execution latency.

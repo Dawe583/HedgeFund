@@ -3,6 +3,13 @@
 import numpy as np
 import pandas as pd
 
+try:
+    from hedgefund_native import barrier_labels as _native_barrier_labels
+except ModuleNotFoundError as exc:
+    if exc.name != "hedgefund_native":
+        raise
+    _native_barrier_labels = None
+
 TF_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440}
 
 
@@ -78,17 +85,24 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def make_labels(df: pd.DataFrame, horizon: int = 6, rr: float = 1.5) -> pd.Series:
-    """Triple-barrier style label using ATR bands over `horizon` bars.
+    """ATR-band labels over the next `horizon` bars, not first-touch labels.
 
-    1 = long wins first, -1 = short wins first, 0 = neither hit (timeout).
+    An upper hit wins even if the lower band was hit earlier in the window.
+    Incomplete forward windows and windows with no hit are labelled zero.
     """
     a = atr(df, 14)
     hi, lo, c = df["high"], df["low"], df["close"]
-    labels = pd.Series(0, index=df.index, dtype=int)
     values = c.to_numpy()
     highs, lows = hi.to_numpy(), lo.to_numpy()
     atrs, n = a.to_numpy(), len(c)
     h = int(horizon)
+    if _native_barrier_labels is not None and 0 < h < n and type(rr) is float:
+        arrays = (values, highs, lows, atrs)
+        if all(array.dtype == np.float64 and array.flags.aligned for array in arrays):
+            labels = _native_barrier_labels(*arrays, h, rr)
+            return pd.Series(labels, index=df.index, dtype=int)
+
+    labels = pd.Series(0, index=df.index, dtype=int)
     for i in range(n - h):
         entry = values[i]
         up, dn = entry + rr * atrs[i], entry - rr * atrs[i]

@@ -30,6 +30,7 @@ the historical [90-day plan](plan-90day-2026-11-27.md), to choose what to execut
 | --- | --- | --- |
 | [Legacy exit fixes](https://github.com/Dawe583/HedgeFund/pull/22) ([timeframe](https://github.com/Dawe583/HedgeFund/pull/13), [trailing causality](https://github.com/Dawe583/HedgeFund/pull/18)) | The legacy engine closes against new, chronological, matching candles; a newly computed trailing stop acts on future candles. | Earlier legacy fill/return results affected by the defect remain invalid. |
 | [Trading perimeter](https://github.com/Dawe583/HedgeFund/pull/11), [statement-date reconciliation](https://github.com/Dawe583/HedgeFund/pull/14), [cold-start rails](https://github.com/Dawe583/HedgeFund/pull/20) | Fail-closed writes and release gate, same-date valuation, and readable empty rails. | No real statement reconciliation or audited live venue path. |
+| [Shared kernel signal cutoff](../../backend/trading/kernel.py) | Paper and replay enforce the same signal cutoff in one place without an extra DataFrame slice. Archived BTCUSDT replay preserved fills and equity. | No new live fill or strategy-return evidence. |
 | [Carry accounting](https://github.com/Dawe583/HedgeFund/pull/8), [realized funding ingest](https://github.com/Dawe583/HedgeFund/pull/19), [unmarked settlements](https://github.com/Dawe583/HedgeFund/pull/21) | Repairs landed for historical measurement; raw rates are not a substitute for certified marks. | No streaming two-leg carry desk. |
 | [Offline carry paper book](https://github.com/Dawe583/HedgeFund/pull/27) | Both simulated legs commit together; missing quotes or due funding block transitions; marked settlements are credited once across restart. One archived BTCUSDT round trip reconciled net cash. | No live feed, fill quality, legging or margin model, or prospective return evidence. |
 | [Cutoff join](https://github.com/Dawe583/HedgeFund/pull/23), [desk gap grid](https://github.com/Dawe583/HedgeFund/pull/24) | Landed: pre-certification rates stay out of the backtest join; paper catch-up honors each candle grid. | The older soak SHA does not include either fix. |
@@ -37,6 +38,7 @@ the historical [90-day plan](plan-90day-2026-11-27.md), to choose what to execut
 | 24h Hyperliquid-fed paper soak | Started on [`de7a83d`](https://github.com/Dawe583/HedgeFund/commit/de7a83d990da95bd08037d83d48c211f62c0be9c) with four kernel strategies, RandomControl, and five legacy variants. Planned end: 2026-11-30 16:11 UTC. Final verdict pending. | Not a stock Binance desk validation, not an L-carry run, not a verification of later fixes. Recorded funding rates are not booked funding. |
 | [Independent profit replay](../research/independent-profitability-2026-11-29.md) and [corrected carry replay](../research/corrected-l-carry-2026-11-29.md) | The corrected same-era research gate passed 8/15 carry cells on one-leg notional; the independent two-leg net returns on committed capital all trailed cash. | No fresh holdout or capital case. The declared and registered carry bands differ. |
 | [Trading dashboard](https://github.com/Dawe583/HedgeFund/pull/12), [candle-store benchmark](../research/candle-storage-comparison.md), [L2 fill comparison](../research/l2-fill-comparison.md), [factor quantiles](../research/factor-quantiles.md) | Dashboard refresh and scoped quant tools are already available. | Benchmarks/diagnostics are not grounds for a storage migration, fill certification, or strategy adoption. |
+| [Optional Rust label accelerator](../../backend/native/README.md) | Legacy ML training produces the same ATR-band labels faster on archived candles. Default installs keep the Python path. | No change to fills, execution latency or strategy returns. |
 
 ### Model work contract
 
@@ -150,7 +152,14 @@ as an offline test (it fetches Binance Futures history).
 
 ## P2 — Verify the stock Binance paper desk from the intended host
 
-**Owner:** David or a local model in an authorized host/session. **Requires:**
+**Owner:** David or a local model in an authorized host/session. The
+executable host path for P2+P3 is
+[paper-desk-host-runbook.md](paper-desk-host-runbook.md) — since
+2026-11-29 it runs the **Hyperliquid** desk as primary (`--venue
+hyperliquid`; the Binance block below is now the optional path the
+runbook keeps). The API kill-switch drill below works for the
+Hyperliquid desk unchanged: its halt check reads the same control DB
+the API writes. **Requires:**
 P1 green, a fresh private scratch DB, no existing runner on that scratch
 directory. Read [the soak runbook](../research/paper-soak-runbook-2026-11-28.md)
 sections 5–7 for drills and scoring; use the isolation steps below instead of
@@ -253,7 +262,8 @@ or healthy. A Mac foreground run does not verify continuous supervised
 operation. A model can inspect and prepare; David installs on his host.
 
 1. Fill a host sheet: OS/arch, storage paths, all db owners, single supervisor,
-   Binance REST and closed-bar results, app reachability, backup location.
+   venue (probe result and date) and closed-bar results, app reachability,
+   backup location.
    For Linux, inspect `hedgefund-engine.service`, `hedgefund-web.service`,
    `hedgefund-backup.timer` and `hedgefund-ops-check.timer`. Render host-local
    paths on copies and run `systemd-analyze verify` on the rendered units

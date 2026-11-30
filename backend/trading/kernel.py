@@ -67,7 +67,6 @@ import pandas as pd
 
 from trading.backtest.engine import BTConfig, BTResult, BarsPerYear, _metrics
 from trading.funding import Settlement, funding_coverage_issue, funding_schedule
-from trading.harness import wrap as harness_wrap
 
 # pandas 3 keeps datetime64 in its creation unit (µs for date_range) instead
 # of coercing everything to ns — every timestamp this module hands the kernel
@@ -302,7 +301,7 @@ class StaticFrame:
 
     Rows arrive keyed by the bar's ts_event (bar-open stamp, the harness
     convention from build_bars) so position i of the visible frame is global
-    bar i — the contract the harness slicing relies on.
+    bar i — the contract the signal cutoff relies on.
     """
 
     def __init__(self, df: pd.DataFrame):
@@ -438,7 +437,7 @@ def _make_strategy_class():
     from nautilus_trader.trading.strategy import Strategy
 
     class KernelHarnessStrategy(Strategy):
-        """Evaluates the wrapped pure strategy one bar behind the just-closed
+        """Evaluates the pure strategy one bar behind the just-closed
         bar and executes the reconstruction's model:
 
         - on_bar for bar k evaluates signal(k-1) on the frame truncated at
@@ -607,6 +606,7 @@ def _make_strategy_class():
             self._report_rail_highwater()
 
             sig_bar = k - 1
+            # Keep the fill bar outside the strategy frame in paper and replay.
             sig = self._strategy.signal(sig_bar, df.iloc[: sig_bar + 1])
 
             atr_abs = 0.0
@@ -1395,9 +1395,8 @@ def run_kernel_backtest(
     """Backtest on the nautilus kernel with the ported engine's economics
     reconstructed from its fills. Same contract as `run_backtest` — df is the
     feature frame, BTResult carries reconstructed trades, the realized-only
-    equity curve and the same metrics — except the strategy is passed bare:
-    harness wrapping happens here, once, so the truncation logic exists in
-    exactly one place.
+    equity curve and the same metrics. The shared kernel strategy truncates
+    the frame before dispatching each signal, just as it does in paper.
 
     F-4 provenance (2026-11-27): the rails inside the run measure MARKED
     equity (bar-close mark-to-market), so the veto tape and rail events can
@@ -1486,7 +1485,7 @@ def run_kernel_backtest(
             bar_spec=TIMEFRAME_BAR_SPEC[stream_tf],
             harness_state=state,
             frame_source=frame_source,
-            pure_strategy=harness_wrap(strategy),
+            pure_strategy=strategy,
             bt_config=cfg,
         )
     )

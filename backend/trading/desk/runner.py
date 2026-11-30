@@ -1,12 +1,10 @@
 """Production desk runner — `python -m trading.desk.runner`.
 
-Boots the live-wired paper desk against the real Binance tape:
+Boots the sandbox paper desk against real public market data:
 
 1. flock single-worker guard first — a second desk process trading the same
    book is double sizing, not redundancy
-2. seed history from the binance REST fetcher (the SEED CONTRACT seam —
-   `seed_history(symbol, timeframe) -> list[dict]`, newest-last; the
-   forming bar is dropped, see live.seed_drop_forming_bar)
+2. seed closed history from the selected venue's public REST API
 3. re-arm open positions from the DB before bars flow
 4. run the node; supervise from the main thread
 
@@ -26,6 +24,7 @@ import signal
 import sys
 import threading
 import time
+from pathlib import Path
 
 from trading.config import get_settings
 from trading.models import init_schema, make_engine, make_session_factory
@@ -103,23 +102,12 @@ def resolve_roster_specs(session_factory) -> list:
     return specs
 
 
-def load_seed_history():
-    """The seed seam. trading.desk.binance_history is a sibling workstream's
-    deliverable; when it has not landed the boot cannot seed, and a cold
-    node trading on noise is worse than no node — fail clearly."""
-    try:
-        from trading.desk.live import seed_drop_forming_bar
-    except ImportError as exc:
-        raise SystemExit(
-            "trading.desk.binance_history is required for seeding but not importable "
-            f"({exc}). The seed fetcher is a parallel deliverable — without it the "
-            "desk would boot cold and trade on un-warmed features."
-        )
-    return seed_drop_forming_bar
-
-
 def parse_args(argv=None):
     p = argparse.ArgumentParser(prog="trading.desk.runner")
+    p.add_argument(
+        "--venue", choices=("binance", "hyperliquid"), default="binance",
+        help="paper market-data venue (Hyperliquid uses a separate local book)",
+    )
     p.add_argument(
         "--stale-after",
         type=float,
@@ -129,14 +117,22 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
-def build_desk(args, seed_history):
+def hyperliquid_paper_dir() -> Path:
+    return Path(get_settings().data_dir).resolve() / "hyperliquid-paper"
+
+
+def build_desk(args):
     """Boot the desk the registry owns. Returns None when the roster is
     empty — with zero validated strategies the lifecycle permits nothing,
     and a desk trading a static fallback list would be the gate NOT working."""
-    from trading.desk.live import build_production_desk
-
-    settings = get_settings()
-    engine = make_engine(settings.database_url)
+    hyperliquid = args.venue == "hyperliquid"
+    if hyperliquid:
+        paper_dir = hyperliquid_paper_dir()
+        paper_dir.mkdir(parents=True, exist_ok=True)
+        db_url = f"sqlite:///{paper_dir / 'desk.db'}"
+    else:
+        db_url = get_settings().database_url
+    engine = make_engine(db_url)
     init_schema(engine)
     session_factory = make_session_factory(engine)
 
@@ -148,10 +144,30 @@ def build_desk(args, seed_history):
             "(trading.research register) to make the roster non-empty."
         )
         return None
+    if hyperliquid:
+        from trading.desk.hyperliquid import build_hyperliquid_desk
+
+        # The HL book is isolated; the control plane is not — the
+        # dashboard's kill-switch row and heartbeat lamp live in the
+        # configured database_url, so the desk reads halts from it and the
+        # runner writes heartbeats to it as well.
+        control_engine = make_engine(get_settings().database_url)
+        init_schema(control_engine)
+        control_factory = make_session_factory(control_engine)
+
+        return build_hyperliquid_desk(
+            specs=specs,
+            session_factory=session_factory,
+            feed_stale_after_s=args.stale_after,
+            halt_sentinel_path=paper_dir / "HALT",
+            control_session_factory=control_factory,
+        )
+    from trading.desk.live import build_production_desk, seed_drop_forming_bar
+
     return build_production_desk(
         specs=specs,
         session_factory=session_factory,
-        seed_history=seed_history,
+        seed_history=seed_drop_forming_bar,
         feed_stale_after_s=args.stale_after,
     )
 
@@ -159,7 +175,7 @@ def build_desk(args, seed_history):
 def status_line(desk, started_monotonic: float) -> str:
     """One JSON object with the desk's operational facts — the evidence
     surface for smoke runs and the soak."""
-    out = {"uptime_s": round(time.monotonic() - started_monotonic, 1), "bots": {},
+    out = {"venue": desk.venue, "uptime_s": round(time.monotonic() - started_monotonic, 1), "bots": {},
            "heartbeat_failures": getattr(desk, "heartbeat_failures", 0)}
     for spec in desk.specs:
         bot = spec.bot
@@ -250,24 +266,30 @@ def write_heartbeats(desk, running: bool) -> None:
 
     from trading.models import BotStatus
 
-    session = desk.session_factory()
-    try:
-        for spec in desk.specs:
-            row = session.get(BotStatus, spec.bot)
-            if row is None:
-                row = BotStatus(name=spec.bot, mode="paper")
-                session.add(row)
-            row.running = running
-            row.last_heartbeat = dt.datetime.now(dt.UTC)
-            row.note = f"desk kernel | {len(desk.states[spec.bot].positions)} positions"
-        session.commit()
-        desk.heartbeat_failures = 0
-    except Exception:
-        session.rollback()
-        desk.heartbeat_failures = getattr(desk, "heartbeat_failures", 0) + 1
-        log.exception("heartbeat write failed — engine lamp will read offline")
-    finally:
-        session.close()
+    factories = [desk.session_factory]
+    control_factory = getattr(desk, "control_session_factory", None)
+    if control_factory is not None:
+        factories.append(control_factory)
+    failures = 0
+    for factory in factories:
+        session = factory()
+        try:
+            for spec in desk.specs:
+                row = session.get(BotStatus, spec.bot)
+                if row is None:
+                    row = BotStatus(name=spec.bot, mode="paper")
+                    session.add(row)
+                row.running = running
+                row.last_heartbeat = dt.datetime.now(dt.UTC)
+                row.note = f"desk kernel | {len(desk.states[spec.bot].positions)} positions"
+            session.commit()
+        except Exception:
+            session.rollback()
+            failures += 1
+            log.exception("heartbeat write failed — engine lamp will read offline")
+        finally:
+            session.close()
+    desk.heartbeat_failures = getattr(desk, "heartbeat_failures", 0) + failures if failures else 0
 
 
 
@@ -291,13 +313,7 @@ def write_rail_snapshots(desk) -> None:
             if rails is None:
                 continue
             book = state.exposure_book
-            # per-bot instrument notional: key the book by the instrument
-            # prefix this bot trades — the book is desk-wide by design, and
-            # the per-bot slice of it is what belongs in the bot's row
-            prefix = spec.symbol.upper()
-            bot_notional = sum(
-                book.instrument_notional(iid) for iid in list(book._by_instrument) if iid.startswith(prefix)
-            )
+            bot_notional = book.instrument_notional(desk._instrument_id_strs[spec.bot])
             snap = rails.snapshot(now_s)
             snap["exposure"] = {
                 "instrument_notional": round(bot_notional, 6),
@@ -337,15 +353,13 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     from trading.desk.worker import acquire_worker_lock
 
-    lock = acquire_worker_lock()
+    lock = acquire_worker_lock(hyperliquid_paper_dir() if args.venue == "hyperliquid" else None)
     if lock is None:
         log.error("another desk worker holds the flock — refusing to run a second book")
         return 2
 
-    seed_history = load_seed_history()
-
     try:
-        desk = build_desk(args, seed_history)
+        desk = build_desk(args)
     except Exception:
         log.exception("desk build failed")
         return 1
@@ -388,8 +402,9 @@ def main(argv=None) -> int:
     t = threading.Thread(target=desk.node.run, daemon=True, name="desk-node")
     t.start()
     log.info(
-        "node running: %s on the live binance tape",
+        "node running: %s on the live %s tape (sandbox execution)",
         ", ".join(f"{s.bot} {s.symbol} {s.timeframe}" for s in desk.specs),
+        args.venue,
     )
     write_heartbeats(desk, running=True)  # light the lamp at boot, not first cadence
     write_rail_snapshots(desk)

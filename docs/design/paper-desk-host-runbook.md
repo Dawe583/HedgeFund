@@ -128,9 +128,15 @@ cadence), and the probe is Binance's klines endpoint, which returns
   export TRADING_DATA_DIR="$HF_RUN"
   export TRADING_LIVE_TRADING=false TRADING_AGENTS_ENABLED=false
   printf 'Scratch: %s\n' "$HF_RUN"
-  curl --fail --show-error --silent --max-time 15 \
+  code="$(curl --show-error --silent --max-time 15 --output /dev/null \
+    --write-out '%{http_code}' \
     'https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1h&limit=2' \
-    || { echo 'BLOCKED: Binance ineligible from this host'; exit 1; }
+    )" || { echo 'FAIL: Binance probe transport error' >&2; exit 1; }
+  case "$code" in
+    200) ;;
+    451) echo 'BLOCKED: Binance ineligible from this host' >&2; exit 1 ;;
+    *) echo "FAIL: Binance probe returned HTTP $code" >&2; exit 1 ;;
+  esac
   cd backend
   uv run --locked python ../scripts/register_negative_control.py \
     --db "$TRADING_DATABASE_URL" --symbol BTCUSDT --seed 42

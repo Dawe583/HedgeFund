@@ -21,7 +21,7 @@ for one does not verify another.
 ## Read first: handoff baseline
 
 **Status: living roadmap, not a final handoff.** Source baseline is
-[`645ba3c`](https://github.com/Dawe583/HedgeFund/commit/645ba3c68791ffd63785448cb10666497d558ea8).
+[`5a64592`](https://github.com/Dawe583/HedgeFund/commit/5a64592b39607262ed9d82b34608cf10aaaf51cb).
 Refresh this table when an engine change lands or a soak verdict is recorded.
 David decides when to start the local handoff. Use this document, rather than
 the historical [90-day plan](plan-90day-2026-11-27.md), to choose what to execute next.
@@ -30,21 +30,50 @@ the historical [90-day plan](plan-90day-2026-11-27.md), to choose what to execut
 | --- | --- | --- |
 | [Legacy exit fixes](https://github.com/Dawe583/HedgeFund/pull/22) ([timeframe](https://github.com/Dawe583/HedgeFund/pull/13), [trailing causality](https://github.com/Dawe583/HedgeFund/pull/18)) | The legacy engine closes against new, chronological, matching candles; a newly computed trailing stop acts on future candles. | Earlier legacy fill/return results affected by the defect remain invalid. |
 | [Trading perimeter](https://github.com/Dawe583/HedgeFund/pull/11), [statement-date reconciliation](https://github.com/Dawe583/HedgeFund/pull/14), [cold-start rails](https://github.com/Dawe583/HedgeFund/pull/20) | Fail-closed writes and release gate, same-date valuation, and readable empty rails. | No real statement reconciliation or audited live venue path. |
-| [Shared kernel signal cutoff](../../backend/trading/kernel.py) | Paper and replay enforce the same signal cutoff in one place without an extra DataFrame slice. Archived BTCUSDT replay preserved fills and equity. | No new live fill or strategy-return evidence. |
+| [Shared kernel signal cutoff](https://github.com/Dawe583/HedgeFund/pull/33) | Paper and replay enforce the same signal cutoff in one place. Archived BTCUSDT replay preserved fills and equity. | No new live fill or strategy-return evidence. |
 | [Carry accounting](https://github.com/Dawe583/HedgeFund/pull/8), [realized funding ingest](https://github.com/Dawe583/HedgeFund/pull/19), [unmarked settlements](https://github.com/Dawe583/HedgeFund/pull/21) | Repairs landed for historical measurement; raw rates are not a substitute for certified marks. | No streaming two-leg carry desk. |
 | [Offline carry paper book](https://github.com/Dawe583/HedgeFund/pull/27) | Both simulated legs commit together; missing quotes or due funding block transitions; marked settlements are credited once across restart. One archived BTCUSDT round trip reconciled net cash. | No live feed, fill quality, legging or margin model, or prospective return evidence. |
 | [Cutoff join](https://github.com/Dawe583/HedgeFund/pull/23), [desk gap grid](https://github.com/Dawe583/HedgeFund/pull/24) | Landed: pre-certification rates stay out of the backtest join; paper catch-up honors each candle grid. | The older soak SHA does not include either fix. |
 | [Old carry verdicts](https://github.com/Dawe583/HedgeFund/pull/25) | The research API projects superseded carry rows as `void` and preserves the recorded verdict and budget spend. | The original rows are historical; an old pass is not authority for promotion. |
-| 24h Hyperliquid-fed paper soak | Started on [`de7a83d`](https://github.com/Dawe583/HedgeFund/commit/de7a83d990da95bd08037d83d48c211f62c0be9c) with four kernel strategies, RandomControl, and five legacy variants. Planned end: 2026-11-30 16:11 UTC. Final verdict pending. | Not a stock Binance desk validation, not an L-carry run, not a verification of later fixes. Recorded funding rates are not booked funding. |
+| [BTC Hyperliquid-fed paper soak](#btc-soak-result) | `TRUNCATED` after 15h 09m when the VM slept. The follow-up was canceled; no restart or backfill. | Not a completed 24h run, not a roster-driven desk test, and not evidence of long-term profitability. |
 | [Independent profit replay](../research/independent-profitability-2026-11-29.md) and [corrected carry replay](../research/corrected-l-carry-2026-11-29.md) | The corrected same-era research gate passed 8/15 carry cells on one-leg notional; the independent two-leg net returns on committed capital all trailed cash. | No fresh holdout or capital case. The declared and registered carry bands differ. |
 | [Trading dashboard](https://github.com/Dawe583/HedgeFund/pull/12), [candle-store benchmark](../research/candle-storage-comparison.md), [L2 fill comparison](../research/l2-fill-comparison.md), [factor quantiles](../research/factor-quantiles.md) | Dashboard refresh and scoped quant tools are already available. | Benchmarks/diagnostics are not grounds for a storage migration, fill certification, or strategy adoption. |
-| [Optional Rust label accelerator](../../backend/native/README.md) | Legacy ML training produces the same ATR-band labels faster on archived candles. Default installs keep the Python path. | No change to fills, execution latency or strategy returns. |
-| Hyperliquid paper-desk funding | Each bar close pulls public `fundingHistory` and books hourly settlements on open positions through the shared kernel funding path. Booked funding persists per open position, so a restart neither drops nor repeats it. Deterministic tests cover parsing, retry, restart equity. | Mark is the 1h trade-candle open, not the oracle price. Not yet observed in a soak. Rebuilding features costs about 8 ms per bar close at 1,500 bars, so no new Rust was added. |
+| [Optional Rust label accelerator](https://github.com/Dawe583/HedgeFund/pull/32) | Legacy ML training produces the same ATR-band labels faster on archived candles. Default installs keep the Python path. | No change to fills, execution latency or strategy returns. |
+| [Hyperliquid host switch](https://github.com/Dawe583/HedgeFund/pull/35) | Hyperliquid is the primary paper host path for indices, stocks and gold; Binance is optional. The cloud smoke seeded a scratch roster and stopped cleanly. | No new closed-bar evidence from the intended host, and no Pi cutover. |
+| [Hyperliquid paper funding](https://github.com/Dawe583/HedgeFund/pull/45) | Deterministic tests cover hourly settlement parsing, retry and restart accounting. | Not exercised by the older BTC harness; the trade-candle open is a mark proxy, not the oracle price. |
+| [P5 carry reproduction](../research/p5-replay-reproduction-2026-11-29.md) | The fixed replay reproduced the published numbers with checksum-verified inputs. | Reproduction is not a new holdout and changes no carry verdict. |
+| [S&P 500 panel](../research/sp500-panel-holdout.md) and [SPY dip-buying screen](../research/spy-calendar-dip-2026-11-30.md) | The panel defines a prospective holdout; the locked dip-buying rules did not clear their historical stress-cost screen. | No prospective pass or roster promotion. |
+| [Hyperliquid leverage](../research/hyperliquid-leverage-verdict-2026-11-29.md), [funding spreads](../research/hyperliquid-funding-spread-verdict-2026-11-29.md) and [price spreads](../research/hyperliquid-price-spread-verdict-2026-11-29.md) | The dated verdicts record historical results and execution-cost limits for these distinct candidates. | Not a streaming two-leg carry test or validation of paper fills or margin. |
+
+### BTC soak result
+
+The BTC-perpetual harness fed live quotes and candles into isolated paper
+sandboxes on [`de7a83d`](https://github.com/Dawe583/HedgeFund/commit/de7a83d990da95bd08037d83d48c211f62c0be9c).
+It launched 2026-11-29 at 16:09 UTC; the feed ended November 30 at
+07:19 UTC, before the planned 16:11 UTC cutoff. All workers later exited
+zero, but tape continuity, not process exit, determines coverage.
+No real-money or testnet orders were sent. Each kernel account started
+at 1,000 paper USD; open positions were marked, not force-closed.
+
+| Kernel strategy | Closed / open | Realized P&L (paper USD) | Unrealized mark (paper USD) |
+| --- | --- | ---: | ---: |
+| Breakout | 2 / 0 | −7.42 | 0.00 |
+| MeanRev | 5 / 1 | −95.11 | −5.83 |
+| Scalp | 0 / 1 | 0.00 | +5.12 |
+| HFT | 0 / 0 | 0.00 | 0.00 |
+| RandomControl | 0 / 0 | 0.00 | 0.00 |
+
+Closed-trade comparison: `INSUFFICIENT DATA`. The five legacy variants
+shared a separate account ending at 976.01 paper USD (−2.40%); their bar
+audit passed only within the observed window. Funding was estimated, not
+booked; no L-carry, native USDC settlement, Binance or later funding fix was
+tested. This result does not cover indices, stocks or gold.
 
 ### Model work contract
 
-1. Start with P0. Then do P1 → P2 → P3; after P1, P4 is independent of venue access.
-   P5 is research-only. Do P6 once the evidence exists; none of these steps enables orders.
+1. Start with P0 → P1. After P1, P2, P4 and P5 can run independently;
+   P3 follows P2. P5 is research-only. Do P6 once the evidence or explicit
+   blockers are recorded; none of these steps enables orders.
 2. Run shell blocks on macOS/Linux from the repo root unless a block says
    otherwise. Keep one branch and one package per task; do not refactor first.
    If a regression is real, add a deterministic failing test, record its
@@ -134,7 +163,8 @@ Run from the repo root:
 
 ```bash
 (cd backend && uv run --locked --group research pytest -q \
-  tests_trading/test_desk.py tests_trading/test_feed_watchdog.py \
+  tests_trading/test_desk.py tests_trading/test_hyperliquid_desk.py \
+  tests_trading/test_feed_watchdog.py \
   tests_trading/test_binance_history.py tests_trading/test_divergence.py \
   tests_trading/test_rails.py tests_trading/test_trailing.py \
   tests_trading/test_hardening.py tests_trading/test_registry.py \
@@ -151,102 +181,57 @@ These tests use fixtures; do not substitute the historical
 [`run_negative_control_load.py`](../../scripts/run_negative_control_load.py)
 as an offline test (it fetches Binance Futures history).
 
-## P2 — Verify the stock Binance paper desk from the intended host
+## P2 — Verify the Hyperliquid paper desk from the intended host
 
-**Owner:** David or a local model in an authorized host/session. The
-executable host path for P2+P3 is
-[paper-desk-host-runbook.md](paper-desk-host-runbook.md) — since
-2026-11-29 it runs the **Hyperliquid** desk as primary (`--venue
-hyperliquid`; the Binance block below is now the optional path the
-runbook keeps). The API kill-switch drill below works for the
-Hyperliquid desk unchanged: its halt check reads the same control DB
-the API writes. **Requires:**
-P1 green, a fresh private scratch DB, no existing runner on that scratch
-directory. Read [the soak runbook](../research/paper-soak-runbook-2026-11-28.md)
-sections 5–7 for drills and scoring; use the isolation steps below instead of
-its production-DB launch. Do not open an existing desk roster.
+**Owner:** David or a model in an authorized host/session. **Requires:** P1
+green, a fresh private scratch directory, and no existing runner there.
+Use [host runbook Part A](paper-desk-host-runbook.md#part-a--run-the-desk-on-the-pc-p2)
+for the public probe, scratch roster and foreground Hyperliquid launcher.
+Read [the soak runbook](../research/paper-soak-runbook-2026-11-28.md)
+sections 5–7 for drills and scoring, not its production-DB launch.
+No venue credentials or existing desk roster.
 
-1. Probe the public REST route actually used by the desk (no credentials):
+For Hyperliquid, score feed continuity from STATUS logs and inspect
+`trades`, `signals`, `risk_events` and rail snapshots read-only in
+`$HF_RUN/hyperliquid-paper/desk.db`. The loopback API reads the control DB:
+use its heartbeat and kill switch, not its `/api/trading/divergence` response
+as evidence about Hyperliquid fills. Empty or unmeasured fill evidence does
+not pass the divergence budget.
 
-   ```bash
-   curl --fail --show-error --silent --max-time 15 \
-     'https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1h&limit=2'
-   ```
+1. Run the host runbook's probe and launcher. Expect a populated public
+   probe response, the seeded negative control, and STATUS lines for
+   HYPERLIQUID. Wait for a **new closed 1h bar** to advance `bars_processed`;
+   quotes and seed bars do not count. Record the scratch path, SHA, venue,
+   symbols, and UTC interval. A worker-lock exit or a watchdog stop is not
+   a pass. Do not tune the stale threshold to manufacture evidence.
+2. For restart, stop cleanly and confirm final STATUS. Rerun the same launch
+   block with the printed path instead of `mktemp`, check that
+   `$HF_RUN/hyperliquid-paper/desk.db` exists, skip registration, and append
+   to the original log. Record bar order, missed/backfilled bars, heartbeat
+   errors and whether a position re-armed. Clean restart without an open
+   position does not exercise re-arm.
+3. For HALT, create `$HF_RUN/hyperliquid-paper/HALT` and verify a veto on
+   the next eligible entry. Remove only the file you created. For the API
+   kill-switch, use P0's loopback API launch with the exact P2
+   `TRADING_DATABASE_URL` (`$HF_RUN/trading.db`) and `TRADING_DATA_DIR`.
+   Keep the API wealth DB in scratch and use a temporary local
+   `TRADING_ENGINE_TOKEN`. The runner does not serve HTTP; the kill-switch
+   uses the shared control DB, not `hyperliquid-paper/desk.db`. Confirm a
+   fresh runner heartbeat before an authenticated `POST /api/trading/kill-switch`
+   with `{"enabled":true,"note":"P2 scratch drill"}`. Verify the latch and
+   veto; reset with `{"enabled":false,"note":"P2 scratch drill complete"}`.
+   No eligible entry while halted means the veto was not exercised.
+4. Score funding independently: record booked settlements and evidence
+   they survive restart without duplication. If no open position crosses a
+   settlement hour, mark funding unexercised; a public rate is not a ledger entry.
 
-   **Pass:** HTTP 200 with kline rows. HTTP 451 means `BLOCKED: Binance
-   ineligible from this host`; no proxy workarounds and no silent venue swap.
-   A REST pass does not yet prove WebSocket data or a fill.
-
-2. Create the scratch roster, verify the resolved configuration and start
-   exactly one foreground runner. Run this as a shell block; an error ends
-   the subshell before launch:
-
-   ```bash
-   (
-     set -eu
-     umask 077
-     export HF_RUN="$(mktemp -d -t hedgefund-p2.XXXXXX)"
-     export TRADING_DATABASE_URL="sqlite:///$HF_RUN/trading.db"
-     export TRADING_DATA_DIR="$HF_RUN"
-     export TRADING_LIVE_TRADING=false TRADING_AGENTS_ENABLED=false
-     printf 'Scratch: %s\n' "$HF_RUN"
-     cd backend
-     uv run --locked python ../scripts/register_negative_control.py \
-       --db "$TRADING_DATABASE_URL" --symbol BTCUSDT --seed 42
-     uv run --locked python - <<'PY'
-   import os
-   from trading.config import get_settings
-   from trading.desk.runner import resolve_roster_specs
-   from trading.models import make_engine, make_session_factory
-
-   cfg = get_settings()
-   assert cfg.database_url == os.environ["TRADING_DATABASE_URL"]
-   assert cfg.data_dir == os.environ["HF_RUN"] and not cfg.live_trading
-   specs = resolve_roster_specs(make_session_factory(make_engine(cfg.database_url)))
-   assert [(s.bot, s.symbol, s.timeframe) for s in specs] == [
-       ("randomctl-v1", "BTCUSDT", "1h")
-   ]
-   PY
-     uv run --locked python -m trading.desk.runner >>"$HF_RUN/desk.log" 2>&1
-   )
-   ```
-
-   In another terminal, inspect the printed scratch directory. Expect
-   `desk-worker.lock`, a seeded `randomctl-v1`, a node-running log, and
-   60-second STATUS lines. Watch until a **new closed 1h bar** advances
-   `bars_processed`; a live quote or seeded history is not a processed bar.
-   An empty roster exits 0 and is not a passed soak; exit 2 means a worker
-   owns the lock; exit 3 means the feed watchdog fired. Do not decrease the
-   stale interval to manufacture a failure.
-
-3. Score the full window and the logged drills. For the restart drill, record
-   exact scratch path, stop cleanly and confirm final STATUS. In the launch
-   block above, replace the `mktemp` assignment with that printed path,
-   check `test -f "$HF_RUN/trading.db"` before running, and skip
-   registration. This appends to the existing log instead of erasing the
-   pre-restart evidence. A graceful Ctrl-C is not a hard crash. Record close
-   ordering, misses/backfills, heartbeat errors, restart times, and whether
-   HALT/kill-switch vetoes, re-arm, a fill and a closed trade were observed.
-   No open position during restart means re-arm is unexercised, even if the
-   process restarted cleanly.
-4. For the HALT drill, create a `HALT` file in the P2 scratch directory and
-   verify the desk vetoes the next eligible entry. Remove only the file you
-   created to end the drill. For the API kill-switch drill, stop P0's API
-   and start a new loopback `app.main:app` using P0's launch command, but
-   set `HF_RUN` to the exact P2 directory, `TRADING_DATABASE_URL` to its
-   `trading.db`, and `TRADING_DATA_DIR` to that same directory. Keep the
-   wealth DB scratch and use a temporary local `TRADING_ENGINE_TOKEN`.
-   The runner does not serve HTTP; using P0's original DB checks nothing
-   about P2. Confirm the API shows the P2 bot's heartbeat before
-   authenticated `POST /api/trading/kill-switch` with
-   `{"enabled":true,"note":"P2 scratch drill"}`. Verify the manual latch and
-   a veto on an eligible entry. For a deliberate scratch-only reset, send
-   `{"enabled":false,"note":"P2 scratch drill complete"}`. No eligible entry
-   while halted means veto behavior was not exercised; the deterministic
-   tests in P1 are separate evidence.
+Binance is an optional, separately scored path. Use the host runbook's
+Binance block only on an authorized host with eligible access; cloud HTTP
+451 is `BLOCKED` with no proxy workaround. For Binance, the scratch book
+is `$HF_RUN/trading.db` and the sentinel is `$HF_RUN/HALT`.
 
 **Pass:** A successful startup and a new bar is a connectivity smoke, not
-a soak pass. Score the 24h soak criteria separately: log continuity, no
+a soak pass. For an authorized full run, score continuity separately: no
 unrecovered bars or heartbeat errors, and explicitly scored drills and vetoes.
 Use `TRUNCATED` for an incomplete externally interrupted window, `FAIL` for
 a desk failure, and `INSUFFICIENT DATA` for unexercised behaviors or fewer
@@ -270,15 +255,15 @@ operation. A model can inspect and prepare; David installs on his host.
    paths on copies and run `systemd-analyze verify` on the rendered units
    before installing or enabling anything. Do not combine cron and systemd
    restarters for the same runner.
-2. Inventory the actual `DATABASE_URL` and `TRADING_DATABASE_URL` paths
-   without logging environment contents. If both point to the same SQLite
-   file, test one restore; otherwise David needs a backup and restore for
-   **each** file. The shipped backup service calls `app.backup` for the
-   wealth DB only. Restore each taken backup into a fresh scratch file
+2. Inventory `DATABASE_URL`, `TRADING_DATABASE_URL`, and (for Hyperliquid)
+   `$TRADING_DATA_DIR/hyperliquid-paper/desk.db` without logging environment
+   contents. Back up and restore **each distinct SQLite file**. The shipped
+   backup service calls `app.backup` for the wealth DB only.
+   Restore each taken backup into a fresh scratch file
    via SQLite's online backup API and run `PRAGMA quick_check;` there:
 
    ```bash
-   # Run from the repo root; rerun for the second DB.
+   # Run from the repo root; rerun for each distinct DB.
    (
      set -eu
      umask 077
@@ -301,9 +286,12 @@ operation. A model can inspect and prepare; David installs on his host.
    ```
 
    Set `BACKUP_FILE` to the backup and `RESTORE_DIR` to an unused scratch
-   subdirectory per file before running. Point the P0 read checks at the
-   restored copies; record SHA, UTC backup time and results. Never copy
-   only a running WAL-mode DB's main file.
+   subdirectory per file before running. Point the P0 read checks only at
+   the restored app and control DBs. For the Hyperliquid book, compare
+   saved roster, open-position and trade counts to the restore with
+   read-only SQLite; don't start a runner to verify a restore. Record SHA,
+   UTC backup time and results. Never copy only a running WAL-mode DB's
+   main file.
 3. On the chosen host with the scratch roster, score one restart, one HALT
    drill and an exit-code-3 response if actually reproduced. Rehearse the
    backup timer only in a disposable service account or VM with its own
@@ -429,10 +417,11 @@ decision. Update evidence separately from historical
 [M5 audit](../research/live-readiness-audit-2026-11-26.md) and
 [pre-soak addendum](../research/m5-audit-update-2026-11-28.md). Record:
 
-- P2, the Hyperliquid-fed soak, and P3 separately: SHA, venue, dates, what
-  ran, result and evidence. No transferring a result across revisions.
+- P2, the truncated BTC harness, and P3 separately: SHA, venue, dates,
+  what ran, result and evidence. Record P4/P5 results or explicit blockers.
+  No transferring a result across revisions or reopening the canceled run.
 - Signals, attempts, fills and closes, exclusions, sample sizes, realized
-  fees and still-unbooked funding. No pooling kernel/legacy books.
+  fees and booked versus estimated funding. No pooling kernel/legacy books.
 - Status for venue fills/latency, bounded margin and collateral, reconciled
   statements, tax/legal, and owner signoffs. An unknown is a blocker.
 - **Decision:** Keep paper-only. No model signs a risk attestation, enables

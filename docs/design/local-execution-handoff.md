@@ -191,6 +191,13 @@ Read [the soak runbook](../research/paper-soak-runbook-2026-11-28.md)
 sections 5–7 for drills and scoring, not its production-DB launch.
 No venue credentials or existing desk roster.
 
+For Hyperliquid, score feed continuity from STATUS logs and inspect
+`trades`, `signals`, `risk_events` and rail snapshots read-only in
+`$HF_RUN/hyperliquid-paper/desk.db`. The loopback API reads the control DB:
+use its heartbeat and kill switch, not its `/api/trading/divergence` response
+as evidence about Hyperliquid fills. Empty or unmeasured fill evidence does
+not pass the divergence budget.
+
 1. Run the host runbook's probe and launcher. Expect a populated public
    probe response, the seeded negative control, and STATUS lines for
    HYPERLIQUID. Wait for a **new closed 1h bar** to advance `bars_processed`;

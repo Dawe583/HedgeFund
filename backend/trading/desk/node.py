@@ -289,6 +289,9 @@ class DeskNode:
                 if event == "entry":
                     pos.update(self._measure_fill(spec, pos, pos["entry_fill"], "entry"))
                     pos["ledger_row_id"] = ledger.entry_opened(spec.bot, {"symbol": spec.symbol}, pos)
+                    if spec.bot in self.funding_feeds:
+                        # SQLite reuses a deleted max id; the closed row's funding must not carry over
+                        self._clear_open_funding(spec)
                 elif event == "close":
                     pos.update(self._measure_fill(spec, pos, pos["exit_fill"], "exit"))
                     ledger.position_closed(spec.bot, {"symbol": spec.symbol}, pos)
@@ -308,6 +311,15 @@ class DeskNode:
         finally:
             session.close()
         return kv if isinstance(kv, dict) and kv.get("ledger_row_id") == row_id else None
+
+    def _clear_open_funding(self, spec: DeskSpec) -> None:
+        from trading.models import set_state
+
+        session = self.session_factory()
+        try:
+            set_state(session, f"funding_open/{spec.bot}", None)
+        finally:
+            session.close()
 
     def _funding_start_ns(self, spec: DeskSpec) -> int:
         """Book from the last persisted settlement of the open position, from its

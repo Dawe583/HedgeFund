@@ -57,8 +57,11 @@ def price_rows(frame):
 
 def frozen_prices(rows, symbol, start, end, columns):
     dates, values = rows
+    values = np.asarray(values, dtype=float)
+    if values.shape != (len(dates), len(columns)):
+        raise ValueError(f"{symbol}: archive needs one complete price row per session")
     frame = pd.DataFrame(values, index=pd.to_datetime(dates, format="%Y-%m-%d"),
-                         columns=columns, dtype=float)
+                         columns=columns)
     return validate_prices(frame, symbol, start, end)
 
 

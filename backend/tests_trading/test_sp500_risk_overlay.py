@@ -77,3 +77,9 @@ def test_total_return_comparison_requires_identical_sessions(monkeypatch):
 def test_ruin_includes_the_initial_equity_peak():
     assert model.ruin_frequency(np.array([-.5]), 7, 252) == 1.
     assert model.ruin_frequency(np.array([.5]), 14, 365) == 0.
+
+
+def test_archive_cannot_broadcast_one_row_onto_multiple_sessions():
+    rows = [["2026-01-05", "2026-01-06"], [[100., 103., 99., 102.]]]
+    with pytest.raises(ValueError, match="one complete price row per session"):
+        model.frozen_prices(rows, "SPY", "2026-01-05", "2026-01-07", model.OHLC)

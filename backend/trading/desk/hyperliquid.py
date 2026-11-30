@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from math import isfinite
@@ -21,6 +22,9 @@ INFO_URL = "https://api.hyperliquid.xyz/info"
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 MS = timedelta(milliseconds=1)
 MIN_WARMUP_BARS = 130
+HOUR_MS = 3_600_000
+FUNDING_PAGE = 500  # fundingHistory returns at most this many rows per call
+log = logging.getLogger(__name__)
 
 
 class QuoteFillModel(FillModel):
@@ -93,6 +97,69 @@ def make_backfill(symbol: str, timeframe: str):
     return backfill
 
 
+def funding_settlements(symbol: str, start_ms: int, end_ms: int) -> list[tuple[int, float, float]]:
+    """Settlements with start_ms < time <= end_ms as (ns, rate, mark).
+
+    shortcut: the mark is the open of the 1h trade candle at the settlement hour,
+    not the oracle price Hyperliquid charges; replace once an oracle history exists.
+    """
+    rows = []
+    cursor = start_ms
+    while True:
+        response = httpx.post(
+            INFO_URL, json={"type": "fundingHistory", "coin": symbol, "startTime": cursor + 1, "endTime": end_ms},
+            timeout=httpx.Timeout(10, connect=5),
+        )
+        response.raise_for_status()
+        page = response.json()
+        if not isinstance(page, list):
+            raise ValueError(f"unexpected Hyperliquid funding response for {symbol}")
+        for row in page:
+            ts, rate = int(row["time"]), float(row["fundingRate"])
+            if row["coin"] != symbol or not isfinite(rate) or ts <= cursor or ts > end_ms:
+                raise ValueError(f"unexpected Hyperliquid funding identity or order for {symbol}")
+            rows.append((ts, rate))
+            cursor = ts
+        if len(page) < FUNDING_PAGE:
+            break
+    if not rows:
+        return []
+    first_hour = rows[0][0] // HOUR_MS * HOUR_MS
+    opens = {
+        int((row["open_time"] - EPOCH) // MS): row["open"]
+        for row in closed_candles(symbol, "1h", first_hour, rows[-1][0] // HOUR_MS * HOUR_MS + HOUR_MS)
+    }
+    out = []
+    for ts, rate in rows:
+        mark = opens.get(ts // HOUR_MS * HOUR_MS)
+        if mark is None or mark <= 0:
+            raise ValueError(f"{symbol}: no 1h candle to mark the funding settlement at {ts}")
+        out.append((ts * 1_000_000, rate, mark))
+    return out
+
+
+def make_funding_feed(symbol: str):
+    """Kernel funding_feed factory: start_ns is the last settlement already booked."""
+
+    def factory(start_ns: int):
+        booked = {"ms": start_ns // 1_000_000}
+
+        def feed(through_ns: int) -> list[tuple[int, float, float]]:
+            try:
+                rows = funding_settlements(symbol, booked["ms"], through_ns // 1_000_000)
+            except Exception:
+                # Not booked yet, so the next bar asks again from the same instant.
+                log.exception("Hyperliquid funding fetch failed for %s; retrying next bar", symbol)
+                return []
+            if rows:
+                booked["ms"] = rows[-1][0] // 1_000_000
+            return rows
+
+        return feed
+
+    return factory
+
+
 def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs) -> DeskNode:
     from nautilus_trader.adapters.hyperliquid.config import HyperliquidDataClientConfig
     from nautilus_trader.adapters.hyperliquid.enums import HyperliquidProductType
@@ -114,6 +181,7 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs
         venue=VENUE,
         instrument_ids=instrument_ids,
         frame_backfills={spec.bot: make_backfill(spec.symbol, spec.timeframe) for spec in specs},
+        funding_feeds={spec.bot: make_funding_feed(spec.symbol) for spec in specs},
         **desk_kwargs,
     )
     desk.build(

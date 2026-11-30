@@ -217,6 +217,11 @@ class HarnessRunState:
         self.funding_cash: list[tuple[int, float]] = []
         self.funding_ambiguous_exits = 0
         self.bar_interval_ns = 0
+        # live funding (desk only): funding_feed(through_ns) returns settlements
+        # newer than any it returned before; on_funding(pos, ts_ns, cash) persists
+        # each booked payment. Backtests pass neither and attach the tape upfront.
+        self.funding_feed = None
+        self.on_funding = None
         # the veto tape: every entry the exposure caps refuse lands here with
         # its numbers — a cap that cannot explain itself is removed, not
         # trusted (design §6). Visible in run state, and the desk's veto
@@ -556,7 +561,7 @@ def _make_strategy_class():
             # the rails in backtest and paper alike
             close_ns = max(int(bar.ts_event), int(bar.ts_init))
             self._last_bar_close_s = close_ns / 1e9
-            if self._state.funding_schedule:
+            if self._state.funding_schedule or self._state.funding_feed is not None:
                 self._advance_funding(close_ns)
             df = self._frame_source.frame()
             cfg = self._cfg
@@ -695,6 +700,7 @@ def _make_strategy_class():
             ledger_row_id: int,
             entry_price: float = 0.0,
             entry_ts_event: int = 0,
+            funding_pnl: float = 0.0,
         ) -> None:
             """Re-arm an open position the DB says survived a restart. The
             kernel starts flat, so this is a market re-entry tagged 'rearm' —
@@ -734,6 +740,8 @@ def _make_strategy_class():
                 # ORIGINAL entry's, so the original fill time rides alongside
                 # the original price; the rearm print's bar never enters cost
                 "original_entry_ts_event": entry_ts_event,
+                # funding already booked before the restart; the trade row owes it
+                "funding_pnl": funding_pnl,
             }
             # the rearm order is NOT submitted here: rearm runs at boot,
             # before the first quote exists, and every venue rejects a market
@@ -1061,13 +1069,18 @@ def _make_strategy_class():
 
         # -- bookkeeping ----------------------------------------------------
 
-        def _advance_funding(self, through_ns: int) -> None:
+        def _advance_funding(self, through_ns: int, pull: bool = True) -> None:
             # Settle before a fill at the same modeled timestamp. This is
             # a replay tie convention, not a claim about exchange priority.
             state = self._state
             cursor = state.funding_cursor
             tape = state.funding_schedule
             pos = self._open_pos
+            if pull and state.funding_feed is not None and pos is not None:
+                tape.extend(state.funding_feed(through_ns))
+            if pos is not None and pos.get("pending") and pos.get("original_entry_ts_event"):
+                # a re-arm still pending owes the downtime settlements once it fills
+                return
             entry = pos.get("entry_fill") if pos is not None and not pos.get("pending") else None
             while cursor < len(tape) and tape[cursor][0] <= through_ns:
                 ts, rate, mark = tape[cursor]
@@ -1077,10 +1090,12 @@ def _make_strategy_class():
                 direction = 1 if pos["side"] == "long" else -1
                 cash = -direction * entry["qty"] * mark * rate
                 unrealized = direction * entry["qty"] * (mark - entry["price"])
-                self._rails.begin_cash_flow(ts / 1e9, state.realized_net + unrealized)
+                self._rails.begin_cash_flow(ts / 1e9, state.realized_net + unrealized, cash)
                 state.realized_net += cash
                 pos["funding_pnl"] = pos.get("funding_pnl", 0.0) + cash
                 state.funding_cash.append((ts, cash))
+                if state.on_funding is not None:
+                    state.on_funding(pos, ts, cash)
             state.funding_cursor = cursor
 
         def on_order_filled(self, event):
@@ -1102,8 +1117,9 @@ def _make_strategy_class():
                 "signal_bar": meta["signal_bar"],
                 "confidence": meta.get("confidence", 0.0),
             }
-            if self._state.funding_schedule:
-                self._advance_funding(fill["ts_event"])
+            if self._state.funding_schedule or self._state.funding_feed is not None:
+                # an entry owes no earlier settlement; fetching would delay its protective orders
+                self._advance_funding(fill["ts_event"], pull=meta["role"] not in ("entry", "rearm"))
             self._state.fills.append(fill)
             pos = self._open_pos
             if pos is None:

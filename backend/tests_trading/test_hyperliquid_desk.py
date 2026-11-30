@@ -175,3 +175,48 @@ def test_rail_snapshot_keeps_exact_mixed_case_instrument_exposure(tmp_path):
         exposure = get_state(session, f"rails/{spec.bot}")["exposure"]
         assert exposure["instrument_notional"] == 120
         assert exposure["gross_notional"] == 200
+
+
+def _info(payload):
+    return httpx.Response(200, request=httpx.Request("POST", hl.INFO_URL), json=payload)
+
+
+def test_funding_marks_each_settlement_at_its_hour_open(monkeypatch):
+    hour = hl.HOUR_MS
+    funding = [{"coin": "xyz:GOLD", "fundingRate": "0.0001", "premium": "0", "time": 10 * hour + 7},
+               {"coin": "xyz:GOLD", "fundingRate": "-0.0002", "premium": "0", "time": 11 * hour + 3}]
+    post = Mock(return_value=_info(funding))
+    monkeypatch.setattr(hl.httpx, "post", post)
+    monkeypatch.setattr(hl, "closed_candles", lambda s, tf, a, b: [
+        {"open_time": hl.EPOCH + h * hour * hl.MS, "open": float(h)} for h in (10, 11)])
+
+    rows = hl.funding_settlements("xyz:GOLD", 9 * hour, 12 * hour)
+
+    assert post.call_args.kwargs["json"]["startTime"] == 9 * hour + 1
+    assert rows == [((10 * hour + 7) * 1_000_000, 0.0001, 10.0), ((11 * hour + 3) * 1_000_000, -0.0002, 11.0)]
+
+
+@pytest.mark.parametrize("bad", [{"coin": "xyz:SP500"}, {"fundingRate": "nan"}, {"time": 1}])
+def test_funding_rejects_wrong_coin_rate_or_order(monkeypatch, bad):
+    row = {"coin": "xyz:GOLD", "fundingRate": "0.0001", "premium": "0", "time": 5 * hl.HOUR_MS} | bad
+    monkeypatch.setattr(hl.httpx, "post", Mock(return_value=_info([row])))
+    with pytest.raises(ValueError):
+        hl.funding_settlements("xyz:GOLD", 4 * hl.HOUR_MS, 6 * hl.HOUR_MS)
+
+
+def test_funding_feed_retries_a_failed_window_and_never_repeats(monkeypatch):
+    calls = []
+
+    def settlements(symbol, start_ms, end_ms):
+        calls.append(start_ms)
+        if len(calls) == 1:
+            raise httpx.ConnectError("down")
+        return [(end_ms * 1_000_000, 0.0001, 1.0)]
+
+    monkeypatch.setattr(hl, "funding_settlements", settlements)
+    feed = hl.make_funding_feed("xyz:GOLD")(1_000 * 1_000_000)
+
+    assert feed(2_000 * 1_000_000) == []
+    assert feed(2_000 * 1_000_000) == [(2_000 * 1_000_000, 0.0001, 1.0)]
+    feed(3_000 * 1_000_000)
+    assert calls == [1_000, 1_000, 2_000]

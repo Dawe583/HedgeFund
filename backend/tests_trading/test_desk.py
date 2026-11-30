@@ -598,3 +598,42 @@ def test_restart_reconstructs_equity_matching_never_restarted(tmp_path):
         "final realized equity diverges between restarted and continuous runs"
     )
     assert p2["final_peak"] == pytest.approx(ref["final_peak"], rel=1e-9)
+
+
+def test_restart_counts_funding_booked_on_the_open_position(session_factory):
+    from trading.models import set_state
+
+    opened = pd.Timestamp("2026-01-01", tz="UTC")
+    session = session_factory()
+    row = OpenPosition(bot="scalp", symbol="BTCUSDT", side="long", qty=1.0, entry_price=100.0,
+                       stop_loss=90.0, take_profit=120.0, opened_at=opened.to_pydatetime())
+    session.add(row)
+    session.commit()
+    set_state(session, "funding_open/scalp", {"ledger_row_id": row.id, "funding_pnl": -1.25, "through_ns": 42})
+    session.close()
+    starts = []
+
+    def factory(start_ns):
+        starts.append(start_ns)
+        return lambda through_ns: []
+
+    spec = DeskSpec(bot="scalp", symbol="BTCUSDT", timeframe="4h", strategy_cls=ScalpTrend, bt_config=BTConfig())
+    desk = DeskNode(specs=[spec], session_factory=session_factory, seed_history=lambda s, t: [],
+                    initial_equity=10_000.0, funding_feeds={"scalp": factory})
+    desk.build()
+
+    assert starts == [42]
+    assert desk.states["scalp"].realized_net == pytest.approx(10_000.0 - 1.25)
+    assert desk._open_funding(spec, row.id + 1) is None
+    desk._make_funding_hook(spec)({"ledger_row_id": row.id, "funding_pnl": -2.0}, 99, -0.75)
+    assert desk._open_funding(spec, row.id) == {"ledger_row_id": row.id, "funding_pnl": -2.0, "through_ns": 99}
+
+
+def test_late_funding_never_rewinds_the_daily_loss_day():
+    from trading.rails import RailBook
+
+    rails = RailBook(1000.0, killswitch_dd_pct=0.12, daily_loss_pct=0.05)
+    rails.begin_cash_flow(pd.Timestamp("2026-01-02 01:00", tz="UTC").timestamp(), 1_000.0)
+    rails.daily_breached = True
+    rails.begin_cash_flow(pd.Timestamp("2026-01-01 23:00", tz="UTC").timestamp(), 900.0, -5.0)
+    assert (rails._day, rails.day_start_equity, rails.daily_breached) == ("2026-01-02", 995.0, True)

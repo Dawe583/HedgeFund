@@ -43,6 +43,23 @@ costs? This tests live fund implementation, not a new stock-ranking model.
 The result cannot validate a per-stock replication, Hyperliquid execution
 or a change to the paper or live desk.
 
+## Development selection frozen before downloading test prices
+
+| Factor fund | Stress CAGR | Stress adverse drawdown | Eligible |
+| --- | ---: | ---: | --- |
+| VLUE | 6.26% | 23.42% | Yes |
+| MTUM | 12.31% | 26.22% | Yes — selected |
+| USMV | 10.49% | 38.05% | No |
+| QUAL | 8.12% | 37.66% | No |
+
+S&P 500 total-return CAGR was 8.70% across 1,258 development sessions.
+The factor ETFs' worst marks included vendor-reported lows on August 24,
+2015. Daily lows are used as adverse marks, not asserted as fill prices.
+MTUM is the only factor fund that will be downloaded and scored on test.
+
+- Code fingerprint: `ca3911f580fdfea8844b368e429bcc81b307e7dcb0b22e7668e26c412b0c793f`
+- Development roster fingerprint: `66ec20175b8fc8e72367e5ea2065ec1a8cd77f96d10c090dc2579da313fcf07b`
+
 [value]: https://www.ishares.com/us/literature/fact-sheet/vlue-ishares-msci-usa-value-factor-etf-fund-fact-sheet-en-us.pdf
 [momentum]: https://www.ishares.com/us/products/251614/ishares-msci-usa-momentum-factor-etf
 [volatility]: https://www.ishares.com/us/literature/fact-sheet/usmv-ishares-msci-usa-min-vol-factor-etf-fund-fact-sheet-en-us.pdf

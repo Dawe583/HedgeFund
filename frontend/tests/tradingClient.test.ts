@@ -17,6 +17,13 @@ import { api } from "../src/api/client.ts";
 import {
   getBacktestRun,
   getBacktestRuns,
+  getRecentTrades,
+  getStrategyPanels,
+  getTradingDivergence,
+  getTradingPositions,
+  getTradingRails,
+  getTradingRegistry,
+  getTradingSignalsToday,
   getTradingStatus,
   getTradingStrategies,
 } from "../src/api/trading.ts";
@@ -201,4 +208,35 @@ test("a run the gate never ran carries no verdict and no provenance — nulls, n
   assert.equal(got.provenance, null);
   assert.deepEqual(got.reasons, []);
   assert.equal(got.metrics.sharpe, 0);
+});
+
+test("venue=hyperliquid appends ?venue=hyperliquid to every isolated paper-book read endpoint", async () => {
+  const called = mockAdapter((config) => {
+    if ((config.url ?? "").startsWith("/api/trading/registry")) return { versions: [] };
+    if ((config.url ?? "").startsWith("/api/trading/signals/today")) return { date: "2026-12-01", signals: [] };
+    if ((config.url ?? "").startsWith("/api/trading/divergence")) return { bots: [], breach_events: [] };
+    if ((config.url ?? "").startsWith("/api/trading/rails")) return { bots: [], recent_events: [], vetoes_today: [] };
+    if ((config.url ?? "").startsWith("/api/trading/status")) return STATUS;
+    return [];
+  });
+  await getTradingStatus("hyperliquid");
+  await getTradingStrategies("hyperliquid");
+  await getTradingPositions("hyperliquid");
+  await getTradingRails("hyperliquid");
+  await getRecentTrades("hyperliquid");
+  await getTradingDivergence("hyperliquid");
+  await getTradingRegistry("hyperliquid");
+  await getTradingSignalsToday("hyperliquid");
+  await getStrategyPanels("hyperliquid");
+  assert.deepEqual(called, [
+    "/api/trading/status?venue=hyperliquid",
+    "/api/trading/strategies?venue=hyperliquid",
+    "/api/trading/positions?venue=hyperliquid",
+    "/api/trading/rails?venue=hyperliquid",
+    "/api/trading/positions/recent-trades?venue=hyperliquid",
+    "/api/trading/divergence?venue=hyperliquid",
+    "/api/trading/registry?venue=hyperliquid",
+    "/api/trading/signals/today?venue=hyperliquid",
+    "/api/trading/strategy-panels?venue=hyperliquid",
+  ]);
 });

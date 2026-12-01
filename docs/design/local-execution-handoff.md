@@ -193,10 +193,11 @@ No venue credentials or existing desk roster.
 
 For Hyperliquid, score feed continuity from STATUS logs and inspect
 `trades`, `signals`, `risk_events` and rail snapshots read-only in
-`$HF_RUN/hyperliquid-paper/desk.db`. The loopback API reads the control DB:
-use its heartbeat and kill switch, not its `/api/trading/divergence` response
-as evidence about Hyperliquid fills. Empty or unmeasured fill evidence does
-not pass the divergence budget.
+`$HF_RUN/hyperliquid-paper/desk.db` — or query the loopback Trading API with
+`?venue=hyperliquid` (and switch the Trading dashboard to `Hyperliquid paper`),
+which reads that isolated book directly without pooling it with the default
+control DB. The kill switch remains shared via the control DB. Empty or
+unmeasured fill evidence does not pass the divergence budget.
 
 1. Run the host runbook's probe and launcher. Expect a populated public
    probe response, the seeded negative control, and STATUS lines for

@@ -14,13 +14,15 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from math import isfinite
 from pathlib import Path
 from functools import lru_cache
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import inspect, select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.trading_auth import require_write_token
 from app.schemas_trading import (
@@ -50,6 +52,7 @@ from app.schemas_trading import (
     TradingStrategy,
     TradingStrategyPanel,
     TradingValidationQueue,
+    TradingVenue,
 )
 from trading.config import get_settings
 from trading.models import (
@@ -94,6 +97,67 @@ def get_trading_db():
         db.close()
 
 
+def _hyperliquid_db_path() -> Path:
+    from trading.desk.runner import hyperliquid_paper_dir
+
+    return hyperliquid_paper_dir() / "desk.db"
+
+
+def _available_venues() -> list[TradingVenue]:
+    venues: list[TradingVenue] = ["default"]
+    if _hyperliquid_db_path().exists():
+        venues.append("hyperliquid")
+    return venues
+
+
+def get_venue_db(
+    venue: TradingVenue = Query(default="default"),
+    default_db: Session = Depends(get_trading_db),
+):
+    """Resolve the read-only paper book for `venue` without pooling books.
+
+    `"default"` uses the configured trading DB (and honors test overrides of
+    `get_trading_db`). `"hyperliquid"` opens the isolated Hyperliquid book
+    only when it already exists on disk — an absent file yields None so
+    endpoints answer with honest empty/offline state and never create a file
+    or fall back to the default book.
+    """
+    if venue == "default":
+        yield default_db
+        return
+    path = _hyperliquid_db_path()
+    if not path.exists():
+        yield None
+        return
+    engine = create_engine(
+        f"sqlite:///{path}",
+        connect_args={"check_same_thread": False},
+        poolclass=NullPool,
+    )
+    session = sessionmaker(bind=engine, expire_on_commit=False)()
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def _open_funding_pnl(db: Session, row: OpenPosition) -> float | None:
+    """Return booked hourly funding for this exact open-position row, or None."""
+    from trading.models import get_state
+
+    try:
+        kv = get_state(db, f"funding_open/{row.bot}", None)
+    except (OperationalError, SQLAlchemyError):
+        return None
+    if not isinstance(kv, dict) or kv.get("row_id") != row.id:
+        return None
+    val = kv.get("funding_pnl")
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not isfinite(val):
+        return None
+    return float(val)
+
+
 def _tables_present(db: Session, required: set[str] = _TRADING_TABLES) -> bool:
     try:
         names = inspect(db.get_bind()).get_table_names()
@@ -122,7 +186,11 @@ def _strategies_registered(db: Session) -> int:
 
 
 @router.get("/rails", response_model=TradingRailsStatus)
-def trading_rails(db: Session = Depends(get_trading_db)) -> dict:
+def trading_rails(
+    venue: TradingVenue = Query(default="default"),
+    db: Session | None = Depends(get_venue_db),
+    control_db: Session = Depends(get_trading_db),
+) -> dict:
     """Per-bot rail state: the kill-switches, the daily loss consumed, the
     loss-streak cooldown, exposure against the caps, and the recent
     risk_events the rails wrote to explain themselves.
@@ -136,15 +204,36 @@ def trading_rails(db: Session = Depends(get_trading_db)) -> dict:
     import os
     from pathlib import Path
 
+    from trading.desk.runner import hyperliquid_paper_dir
     from trading.models import RiskEvent, get_state
+
+    control_tables = set(inspect(control_db.connection()).get_table_names())
+    has_control_status = BotStatus.__tablename__ in control_tables
+    # external halts, live — never cached. Manual kill-switch lives in the
+    # shared control DB for every venue; the HALT sentinel is per-book.
+    ks_row = control_db.get(BotStatus, "__killswitch") if has_control_status else None
+    manual_tripped = bool(ks_row and ks_row.running is False)
+    manual_note = ks_row.note if ks_row else ""
+    sentinel_path = str(
+        (hyperliquid_paper_dir() / "HALT")
+        if venue == "hyperliquid"
+        else (Path(get_settings().data_dir) / "HALT")
+    )
+
+    if db is None:
+        return {
+            "manual_killswitch": manual_tripped,
+            "manual_killswitch_available": _KILL_SWITCH_TABLES <= control_tables,
+            "manual_killswitch_note": manual_note or "",
+            "halt_sentinel": os.path.exists(sentinel_path),
+            "halt_sentinel_path": sentinel_path,
+            "bots": [],
+            "recent_events": [],
+            "vetoes_today": [],
+        }
 
     tables = set(inspect(db.connection()).get_table_names())
     has_status = BotStatus.__tablename__ in tables
-    # external halts, live — never cached
-    ks_row = db.get(BotStatus, "__killswitch") if has_status else None
-    manual_tripped = bool(ks_row and ks_row.running is False)
-    manual_note = ks_row.note if ks_row else ""
-    sentinel_path = str(Path(get_settings().data_dir) / "HALT")
 
     bots: list[dict] = []
     names = []
@@ -202,7 +291,7 @@ def trading_rails(db: Session = Depends(get_trading_db)) -> dict:
 
     return {
         "manual_killswitch": manual_tripped,
-        "manual_killswitch_available": _KILL_SWITCH_TABLES <= tables,
+        "manual_killswitch_available": _KILL_SWITCH_TABLES <= control_tables,
         "manual_killswitch_note": manual_note or "",
         "halt_sentinel": os.path.exists(sentinel_path),
         "halt_sentinel_path": sentinel_path,
@@ -248,7 +337,7 @@ def _vetoes_today(db: Session) -> list[dict]:
         return []
 
 @router.get("/signals/today", response_model=TradingSignalsToday)
-def signals_today(db: Session = Depends(get_trading_db)) -> dict:
+def signals_today(db: Session | None = Depends(get_venue_db)) -> dict:
     """Today's emissions including the rejected ones (UTC day, server clock —
     the same wall the vetoes tape uses). The table fills only from the kernel
     desk's recording seam; a database whose engine predates it answers empty,
@@ -256,6 +345,8 @@ def signals_today(db: Session = Depends(get_trading_db)) -> dict:
     from trading.models import SignalRecord
 
     day_start = dt.datetime.now(dt.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    if db is None:
+        return {"date": day_start.date().isoformat(), "signals": []}
     try:
         names = set(inspect(db.bind).get_table_names())
     except SQLAlchemyError:
@@ -296,12 +387,12 @@ def signals_today(db: Session = Depends(get_trading_db)) -> dict:
 
 
 @router.get("/strategy-panels", response_model=list[TradingStrategyPanel])
-def strategy_panels(db: Session = Depends(get_trading_db)) -> list[dict]:
+def strategy_panels(db: Session | None = Depends(get_venue_db)) -> list[dict]:
     """Per-bot panel data for TRADING OPS: the cumulative realized net pnl
     curve per bot, derived from the desk's own closed trades — equity_points
     rows are portfolio-wide by design, so a per-bot equity figure would be an
     allocation fiction; realized pnl is not. Empty bots are simply absent."""
-    if not _tables_present(db):
+    if db is None or not _tables_present(db):
         return []
     try:
         rows = (
@@ -463,8 +554,22 @@ def model_registry(db: Session = Depends(get_trading_db)) -> dict:
     return {"models": out, "psi_note": psi_note}
 
 @router.get("/status", response_model=TradingStatus)
-def trading_status(db: Session = Depends(get_trading_db)) -> dict:
+def trading_status(
+    venue: TradingVenue = Query(default="default"),
+    db: Session | None = Depends(get_venue_db),
+) -> dict:
     """Engine state at a glance; offline is an answer, not a failure."""
+    available = _available_venues()
+    if db is None:
+        return {
+            "engine_state": "offline",
+            "last_tick_at": None,
+            "db_ok": False,
+            "strategies_registered": 0,
+            "validations_total": 0,
+            "venue": venue,
+            "available_venues": available,
+        }
     try:
         present = _tables_present(db)
         db_ok = True
@@ -506,6 +611,8 @@ def trading_status(db: Session = Depends(get_trading_db)) -> dict:
         "db_ok": db_ok and present,
         "strategies_registered": _strategies_registered(db) if db_ok else 0,
         "validations_total": validations_total,
+        "venue": venue,
+        "available_venues": available,
     }
 
 
@@ -514,7 +621,7 @@ def _aware(value: dt.datetime) -> dt.datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=dt.UTC)
 
 
-def _position_payload(row: OpenPosition, now: dt.datetime) -> dict:
+def _position_payload(row: OpenPosition, now: dt.datetime, funding_pnl: float | None = None) -> dict:
     return {
         "id": row.id,
         "bot": row.bot,
@@ -535,15 +642,16 @@ def _position_payload(row: OpenPosition, now: dt.datetime) -> dict:
         "entry_dev_ticks": getattr(row, "entry_dev_ticks", None),
         "entry_ref_price": getattr(row, "entry_ref_price", None),
         "entry_lag_bars": getattr(row, "entry_lag_bars", None),
+        "funding_pnl": funding_pnl,
     }
 
 
 @router.get("/positions", response_model=list[TradingPosition])
-def list_positions(db: Session = Depends(get_trading_db)) -> list[dict]:
+def list_positions(db: Session | None = Depends(get_venue_db)) -> list[dict]:
     """Every open position the desk has written. Empty is the honest answer
     both for "no engine ever ran" and for "the engine runs flat" — the row
     set IS the state; the engine lamp on /status is how the two read apart."""
-    if not _tables_present(db):
+    if db is None or not _tables_present(db):
         return []
     try:
         rows = (
@@ -554,14 +662,14 @@ def list_positions(db: Session = Depends(get_trading_db)) -> list[dict]:
     except OperationalError:
         return []
     now = dt.datetime.now(dt.UTC)
-    return [_position_payload(r, now) for r in rows]
+    return [_position_payload(r, now, _open_funding_pnl(db, r)) for r in rows]
 
 
 @router.get("/positions/recent-trades", response_model=list[TradingClosedTrade])
-def list_recent_trades(db: Session = Depends(get_trading_db)) -> list[dict]:
+def list_recent_trades(db: Session | None = Depends(get_venue_db)) -> list[dict]:
     """The last 25 settled round-trips — evidence the desk actually traded,
     newest first. Same empty-is-honest contract as /positions."""
-    if not _tables_present(db):
+    if db is None or not _tables_present(db):
         return []
     try:
         rows = (
@@ -637,17 +745,19 @@ def list_recent_trades(db: Session = Depends(get_trading_db)) -> list[dict]:
 
 
 @router.get("/strategies", response_model=list[TradingStrategy])
-def trading_strategies(db: Session = Depends(get_trading_db)) -> list[dict]:
+def trading_strategies(db: Session | None = Depends(get_venue_db)) -> list[dict]:
     """The catalog of ported strategies, with the lifecycle registry's
     answer beside each: registered means a strategies row exists — the
     explicit act — never that capital followed it (that is the roster,
     versions in state paper, which /rails and /status reflect)."""
-    try:
-        from trading.models import Strategy as StrategyRow
+    registered_keys: set[str] = set()
+    if db is not None:
+        try:
+            from trading.models import Strategy as StrategyRow
 
-        registered_keys = {r.key for r in db.execute(select(StrategyRow)).scalars()}
-    except (OperationalError, SQLAlchemyError):
-        registered_keys = set()
+            registered_keys = {r.key for r in db.execute(select(StrategyRow)).scalars()}
+        except (OperationalError, SQLAlchemyError):
+            registered_keys = set()
     return [
         {
             "key": spec["key"],
@@ -790,7 +900,7 @@ def _registry_bot_key(bot: str) -> str | None:
 
 
 @router.get("/divergence", response_model=TradingDivergenceStatus)
-def trading_divergence(db: Session = Depends(get_trading_db)) -> dict:
+def trading_divergence(db: Session | None = Depends(get_venue_db)) -> dict:
     """The slice-5 divergence surface: per bot, the declared budget, the live
     feed counters, the aggregated per-fill drift evidence, and the paper-vs-
     backtest distributional comparison when the data volume makes it
@@ -808,7 +918,7 @@ def trading_divergence(db: Session = Depends(get_trading_db)) -> dict:
     from trading.models import BacktestValidation as _BV
     from trading.models import RiskEvent, get_state
 
-    if not _tables_present(db):
+    if db is None or not _tables_present(db):
         return {"bots": [], "breach_events": []}
 
     # ---- snapshot-derived budgets and counters
@@ -841,7 +951,9 @@ def trading_divergence(db: Session = Depends(get_trading_db)) -> dict:
     try:
         now = dt.datetime.now(dt.UTC)
         for row in db.execute(select(OpenPosition)).scalars().all():
-            open_positions.setdefault(row.bot, []).append(_position_payload(row, now))
+            open_positions.setdefault(row.bot, []).append(
+                _position_payload(row, now, _open_funding_pnl(db, row))
+            )
     except OperationalError:
         pass
 
@@ -1236,12 +1348,12 @@ def _registry_payload(db: Session) -> list[dict]:
 
 
 @router.get("/registry", response_model=TradingRegistry)
-def trading_registry(db: Session = Depends(get_trading_db)) -> dict:
+def trading_registry(db: Session | None = Depends(get_venue_db)) -> dict:
     """Every registered strategy version with state, evidence chain, paper
     track record and staleness fingerprint. Empty is the first-class answer:
     with zero validated strategies the lifecycle owns nothing — the gate
     working, not a missing panel."""
-    if not _tables_present(db):
+    if db is None or not _tables_present(db):
         return {"versions": []}
     try:
         return {"versions": _registry_payload(db)}

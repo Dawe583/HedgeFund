@@ -1796,6 +1796,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trading/carry-book": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Carry Book
+         * @description Read the offline carry paper book at `<data_dir>/carry-paper/book.db`.
+         *
+         *     Opened read-only and never created: a missing file is `absent`, an
+         *     unreadable one `invalid`. The book is not part of the desk roster.
+         */
+        get: operations["carry_book_api_trading_carry_book_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trading/divergence": {
         parameters: {
             query?: never;
@@ -6820,6 +6843,112 @@ export interface components {
             vetoes_total: number;
         };
         /**
+         * TradingCarryBook
+         * @description The offline long-spot / short-perp scratch book, read-only.
+         *
+         *     `absent` means no book exists at `path`; `invalid` means the file is not
+         *     an initialized carry book. Neither is backfilled with defaults.
+         */
+        TradingCarryBook: {
+            entry?: components["schemas"]["TradingCarryLeg"] | null;
+            /** Events */
+            events?: components["schemas"]["TradingCarryEvent"][];
+            exit?: components["schemas"]["TradingCarryLeg"] | null;
+            /** Max Quote Age S */
+            max_quote_age_s?: number | null;
+            /** Next Settlement Due */
+            next_settlement_due?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Path */
+            path: string;
+            /** Perp Fee Bps */
+            perp_fee_bps?: string | null;
+            /** Quantity */
+            quantity?: string | null;
+            /**
+             * Settlements Booked
+             * @default 0
+             */
+            settlements_booked?: number;
+            /** Spot Fee Bps */
+            spot_fee_bps?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "absent" | "invalid" | "flat" | "open" | "closed";
+            /** Symbol */
+            symbol?: string | null;
+            totals?: components["schemas"]["TradingCarryTotals"] | null;
+        };
+        /** TradingCarryEvent */
+        TradingCarryEvent: {
+            /** At */
+            at: string;
+            /** Fees */
+            fees: string;
+            /** Funding */
+            funding: string;
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "open" | "close" | "funding";
+            /** Mark */
+            mark: string | null;
+            /** Net */
+            net: string;
+            /** Perp Pnl */
+            perp_pnl: string;
+            /** Perp Price */
+            perp_price: string | null;
+            /** Rate */
+            rate: string | null;
+            /** Settlement At */
+            settlement_at: string | null;
+            /** Source At */
+            source_at: string | null;
+            /** Spot Pnl */
+            spot_pnl: string;
+            /** Spot Price */
+            spot_price: string | null;
+        };
+        /**
+         * TradingCarryLeg
+         * @description Both legs of one carry transition, at the quotes it was priced on.
+         */
+        TradingCarryLeg: {
+            /** At */
+            at: string;
+            /** Perp Price */
+            perp_price: string;
+            /** Perp Quote At */
+            perp_quote_at: string;
+            /** Spot Price */
+            spot_price: string;
+            /** Spot Quote At */
+            spot_quote_at: string;
+        };
+        /**
+         * TradingCarryTotals
+         * @description Realized cash only, as exact decimal strings; no mark-to-market.
+         */
+        TradingCarryTotals: {
+            /** Fees */
+            fees: string;
+            /** Funding */
+            funding: string;
+            /** Net */
+            net: string;
+            /** Perp Pnl */
+            perp_pnl: string;
+            /** Spot Pnl */
+            spot_pnl: string;
+        };
+        /**
          * TradingClosedTrade
          * @description One settled round-trip the desk wrote — the recent evidence strip.
          */
@@ -11401,6 +11530,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    carry_book_api_trading_carry_book_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TradingCarryBook"];
                 };
             };
         };

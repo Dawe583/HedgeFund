@@ -748,3 +748,63 @@ class MLPredictionTrackRecord(BaseModel):
     series: list[MLPredictionSeriesRecord]
     small_sample_threshold: int
     caveat: str
+
+
+class TradingCarryLeg(BaseModel):
+    """Both legs of one carry transition, at the quotes it was priced on."""
+
+    at: str
+    spot_price: str
+    perp_price: str
+    spot_quote_at: str
+    perp_quote_at: str
+
+
+class TradingCarryTotals(BaseModel):
+    """Realized cash only, as exact decimal strings; no mark-to-market."""
+
+    spot_pnl: str
+    perp_pnl: str
+    funding: str
+    fees: str
+    net: str
+
+
+class TradingCarryEvent(BaseModel):
+    id: int
+    kind: Literal["open", "close", "funding"]
+    at: str
+    spot_price: str | None
+    perp_price: str | None
+    settlement_at: str | None
+    source_at: str | None
+    rate: str | None
+    mark: str | None
+    spot_pnl: str
+    perp_pnl: str
+    funding: str
+    fees: str
+    net: str
+
+
+class TradingCarryBook(BaseModel):
+    """The offline long-spot / short-perp scratch book, read-only.
+
+    `absent` means no book exists at `path`; `invalid` means the file is not
+    an initialized carry book. Neither is backfilled with defaults.
+    """
+
+    state: Literal["absent", "invalid", "flat", "open", "closed"]
+    path: str
+    note: str | None = None
+    symbol: str | None = None
+    quantity: str | None = None
+    spot_fee_bps: str | None = None
+    perp_fee_bps: str | None = None
+    max_quote_age_s: float | None = None
+    entry: TradingCarryLeg | None = None
+    exit: TradingCarryLeg | None = None
+    settlements_booked: int = 0
+    next_settlement_due: str | None = None
+    totals: TradingCarryTotals | None = None
+    events: list[TradingCarryEvent] = Field(default_factory=list)

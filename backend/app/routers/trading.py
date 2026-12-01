@@ -26,6 +26,7 @@ from sqlalchemy.pool import NullPool
 
 from app.trading_auth import require_write_token
 from app.schemas_trading import (
+    TradingCarryBook,
     ApproveRequest,
     MLPredictionFreshness,
     MLPredictionsLatest,
@@ -1876,3 +1877,23 @@ def predictions_freshness(db: Session = Depends(get_trading_db)) -> dict:
     from trading.predictions import prediction_freshness
 
     return {"series": prediction_freshness(db)}
+
+
+@router.get("/carry-book", response_model=TradingCarryBook)
+def carry_book() -> dict:
+    """Read the offline carry paper book at `<data_dir>/carry-paper/book.db`.
+
+    Opened read-only and never created: a missing file is `absent`, an
+    unreadable one `invalid`. The book is not part of the desk roster.
+    """
+    import sqlite3
+
+    from trading.desk.carry_paper import carry_paper_db_path, read_snapshot
+
+    path = carry_paper_db_path()
+    if not path.is_file():
+        return {"state": "absent", "path": str(path)}
+    try:
+        return {"path": str(path), **read_snapshot(path)}
+    except (ValueError, sqlite3.DatabaseError) as exc:
+        return {"state": "invalid", "path": str(path), "note": str(exc)}

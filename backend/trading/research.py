@@ -43,6 +43,7 @@ from trading.config import get_settings
 from trading.features import build_features
 from trading.funding import COLUMN as FUNDING_COLUMN, attach_funding
 from trading.kernel import TIMEFRAME_NS, run_kernel_backtest
+from trading.risk_policy import PROFILE_ORDER, resolve_risk_config, version_risk_summary
 from trading.models import (
     BacktestRun,
     BacktestValidation,
@@ -509,6 +510,8 @@ def validate_core(
     min_trades: int = MIN_TRADES,
     cfg: BTConfig | None = None,
     df: pd.DataFrame | None = None,
+    risk_profile: str | None = None,
+    approved_leverage: float | None = None,
 ) -> dict:
     """Backtest + the three statistical checks, nothing written anywhere.
 
@@ -606,7 +609,28 @@ def validate_core(
             log.warning("validate_core: %s %s %s", symbol, timeframe, exec_note)
 
     bars_per_year = BarsPerYear.get(timeframe, 8_760)
-    cfg = cfg or BTConfig()
+    if cfg is not None and (risk_profile is not None or approved_leverage is not None):
+        raise ValueError("pass either cfg or risk_profile/approved_leverage, not both")
+    if cfg is None:
+        _, cfg = resolve_risk_config(
+            risk_profile, leverage=approved_leverage, symbols=[symbol.upper()]
+        )
+    if risk_profile is not None:
+        risk_policy_info = version_risk_summary(risk_profile, cfg.leverage, [symbol.upper()])
+    else:
+        risk_policy_info = {
+            "declared": False,
+            "risk_profile": None,
+            "label": "Engine default",
+            "approved_leverage": cfg.leverage,
+            "max_leverage": cfg.leverage,
+            "risk_per_trade": cfg.risk_per_trade,
+            "max_symbol_exposure": cfg.max_symbol_exposure,
+            "max_gross_exposure": cfg.max_gross_exposure,
+            "killswitch_dd_pct": cfg.killswitch_dd_pct,
+            "daily_loss_pct": cfg.daily_loss_pct,
+            "flatten_on_kill": cfg.flatten_on_kill,
+        }
     result = run_kernel_backtest(
         df, strategy, cfg, timeframe, symbol=symbol.upper(),
         exec_df=exec_df, exec_timeframe=exec_tf,
@@ -618,6 +642,7 @@ def validate_core(
         "freshness": freshness,
         "venue": df.attrs.get("venue", ""),
         "certifiable_window_clipped": clipped,
+        "risk_policy": risk_policy_info,
         "funding": {key: result.metrics[key] for key in (
             "funding_pnl", "funding_events", "funding_ambiguous_exits", "funding_issue",
         )},
@@ -809,6 +834,8 @@ def validate_strategy(
     min_trades: int = MIN_TRADES,
     cfg: BTConfig | None = None,
     strategy=None,
+    risk_profile: str | None = None,
+    approved_leverage: float | None = None,
 ) -> dict:
     """Run backtest + the three statistical checks, write both provenance rows.
 
@@ -826,6 +853,7 @@ def validate_strategy(
     core = validate_core(
         strategy, bot_key, symbol, timeframe, research_db,
         seed=seed, min_trades=min_trades, cfg=cfg,
+        risk_profile=risk_profile, approved_leverage=approved_leverage,
     )
     result = core["result"]
     df = core["df"]
@@ -955,6 +983,7 @@ def validate_strategy(
         "prob_positive": bs.get("prob_positive"),
         "walk_forward": {"profitable_windows": wf_pos, "n_windows": wf_total},
         "reasons": reasons,
+        "risk_policy": validation_payload.get("risk_policy"),
         "data": {"rows": len(df), "start": data_start, "end": data_end},
         "run_id": run_id,
         "validation_id": validation_id,
@@ -989,6 +1018,13 @@ def cmd_register(args: argparse.Namespace) -> int:
             raise SystemExit(f"validation row {args.validation_id} not found in {args.app_db}")
         params = json.loads(args.params) if args.params else json.loads(validation.params_json or "{}")
         universe = [s.strip().upper() for s in args.universe.split(",") if s.strip()] or [validation.symbol]
+        val_risk = (json.loads(validation.validation_json or "{}") or {}).get("risk_policy") or {}
+        reg_profile = args.risk_profile if args.risk_profile is not None else val_risk.get("risk_profile")
+        reg_leverage = (
+            args.leverage
+            if args.leverage is not None
+            else (val_risk.get("approved_leverage") if reg_profile is not None else None)
+        )
         try:
             version = register_version(
                 session,
@@ -998,6 +1034,8 @@ def cmd_register(args: argparse.Namespace) -> int:
                 timeframe=args.timeframe or validation.timeframe,
                 universe=universe,
                 params=params,
+                risk_profile=reg_profile,
+                approved_leverage=reg_leverage,
             )
             states = []
             failure = None
@@ -1033,6 +1071,8 @@ def cmd_validate(args: argparse.Namespace) -> int:
         app_db=args.app_db,
         seed=args.seed,
         min_trades=args.min_trades,
+        risk_profile=args.risk_profile,
+        approved_leverage=args.leverage,
     )
     print(json.dumps(payload, indent=2, default=str))
     return 0 if payload["verdict"] == "validated" else 1
@@ -1087,6 +1127,10 @@ def main(argv: list[str] | None = None) -> int:
     p_val.add_argument("--app-db", default=DEFAULT_APP_DB, help="database the verdict rows land in")
     p_val.add_argument("--seed", type=int, default=DEFAULT_SEED)
     p_val.add_argument("--min-trades", type=int, default=MIN_TRADES)
+    p_val.add_argument("--risk-profile", choices=PROFILE_ORDER, default=None,
+                       help="asset-class risk budget profile (default: unprofiled BTConfig defaults)")
+    p_val.add_argument("--leverage", type=float, default=None,
+                       help="approved modest leverage within the chosen risk profile")
     p_val.set_defaults(fn=cmd_validate)
 
     p_reg = sub.add_parser(
@@ -1099,6 +1143,10 @@ def main(argv: list[str] | None = None) -> int:
     p_reg.add_argument("--timeframe", default=None, help="defaults to the validation row's")
     p_reg.add_argument("--universe", default="", help="comma-separated symbols; defaults to the validation row's symbol")
     p_reg.add_argument("--params", default=None, help="JSON object; defaults to the validation row's own params")
+    p_reg.add_argument("--risk-profile", choices=PROFILE_ORDER, default=None,
+                       help="defaults to the validation row's risk profile")
+    p_reg.add_argument("--leverage", type=float, default=None,
+                       help="defaults to the validation row's approved leverage")
     p_reg.add_argument("--app-db", default=DEFAULT_APP_DB, help="database the lifecycle rows land in")
     p_reg.set_defaults(fn=cmd_register)
 

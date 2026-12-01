@@ -2221,6 +2221,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trading/risk-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Trading Risk Policy
+         * @description Read-only asset-class risk budgets and modest-leverage policy.
+         */
+        get: operations["trading_risk_policy_api_trading_risk_policy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trading/signals/today": {
         parameters: {
             query?: never;
@@ -7596,6 +7616,7 @@ export interface components {
             };
             /** Pending Transition */
             pending_transition: string | null;
+            risk: components["schemas"]["TradingVersionRisk"];
             /** State */
             state: string;
             /** State Evidence */
@@ -7634,6 +7655,64 @@ export interface components {
             rail: string;
             /** Symbol */
             symbol: string;
+        };
+        /**
+         * TradingRiskPolicy
+         * @description GET /api/trading/risk-policy — declared asset-class risk budgets and modest leverage caps.
+         */
+        TradingRiskPolicy: {
+            default_unregistered: components["schemas"]["TradingRiskPolicyDefault"];
+            /** Policy Version */
+            policy_version: string;
+            /** Profiles */
+            profiles: components["schemas"]["TradingRiskProfileSpec"][];
+        };
+        /** TradingRiskPolicyDefault */
+        TradingRiskPolicyDefault: {
+            /** Daily Loss Pct */
+            daily_loss_pct: number;
+            /** Flatten On Kill */
+            flatten_on_kill: boolean;
+            /** Killswitch Dd Pct */
+            killswitch_dd_pct: number;
+            /** Leverage */
+            leverage: number;
+            /** Max Gross Exposure */
+            max_gross_exposure: number;
+            /** Max Symbol Exposure */
+            max_symbol_exposure: number;
+            /** Risk Per Trade */
+            risk_per_trade: number;
+        };
+        /**
+         * TradingRiskProfileSpec
+         * @description One named asset-class risk budget profile exposed by the engine.
+         */
+        TradingRiskProfileSpec: {
+            /** Allowed Asset Classes */
+            allowed_asset_classes: string[];
+            /** Daily Loss Pct */
+            daily_loss_pct: number;
+            /** Default Leverage */
+            default_leverage: number;
+            /** Description */
+            description: string;
+            /** Flatten On Kill */
+            flatten_on_kill: boolean;
+            /** Key */
+            key: string;
+            /** Killswitch Dd Pct */
+            killswitch_dd_pct: number;
+            /** Label */
+            label: string;
+            /** Max Gross Exposure */
+            max_gross_exposure: number;
+            /** Max Leverage */
+            max_leverage: number;
+            /** Max Symbol Exposure */
+            max_symbol_exposure: number;
+            /** Risk Per Trade */
+            risk_per_trade: number;
         };
         /** TradingRunDetail */
         TradingRunDetail: {
@@ -7914,6 +7993,34 @@ export interface components {
             wf_positive_folds: number;
             /** Wf Total Folds */
             wf_total_folds: number;
+        };
+        /**
+         * TradingVersionRisk
+         * @description Declared asset-class risk budget and modest approved leverage for a version.
+         */
+        TradingVersionRisk: {
+            /** Approved Leverage */
+            approved_leverage: number;
+            /** Daily Loss Pct */
+            daily_loss_pct: number;
+            /** Declared */
+            declared: boolean;
+            /** Flatten On Kill */
+            flatten_on_kill: boolean;
+            /** Killswitch Dd Pct */
+            killswitch_dd_pct: number;
+            /** Label */
+            label: string;
+            /** Max Gross Exposure */
+            max_gross_exposure: number;
+            /** Max Leverage */
+            max_leverage: number;
+            /** Max Symbol Exposure */
+            max_symbol_exposure: number;
+            /** Risk Per Trade */
+            risk_per_trade: number;
+            /** Risk Profile */
+            risk_profile: string | null;
         };
         /**
          * TransactionRead
@@ -12230,6 +12337,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trading_risk_policy_api_trading_risk_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TradingRiskPolicy"];
                 };
             };
         };

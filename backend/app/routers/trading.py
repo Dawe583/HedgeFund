@@ -47,6 +47,7 @@ from app.schemas_trading import (
     TradingPortfolioArtifact,
     TradingPortfolioReplay,
     TradingRegistry,
+    TradingRiskPolicy,
     TradingDivergenceStatus,
     TradingPosition,
     TradingRunDetail,
@@ -1302,6 +1303,7 @@ def _validation_ref(db: Session, version_id: int) -> int | None:
 
 def _registry_payload(db: Session) -> list[dict]:
     from trading.models import Strategy as StrategyRow
+    from trading.risk_policy import version_risk_summary
 
     strategies = {s.id: s for s in db.execute(select(StrategyRow)).scalars().all()}
     versions = db.execute(select(StrategyVersion)).scalars().all()
@@ -1326,6 +1328,7 @@ def _registry_payload(db: Session) -> list[dict]:
         bot = _bot_name(strategy.key, v.version)
         record = _track_record(db, bot)
         fingerprint = _fingerprint_of(v.id, latest.state, validation_id, record, v.code_hash)
+        universe = json.loads(v.universe_json or "[]")
         out.append(
             {
                 "version_id": v.id,
@@ -1335,13 +1338,18 @@ def _registry_payload(db: Session) -> list[dict]:
                 "state": latest.state,
                 "params": json.loads(v.params_json or "{}"),
                 "timeframe": v.timeframe,
-                "universe": json.loads(v.universe_json or "[]"),
+                "universe": universe,
                 "code_hash": v.code_hash,
                 "validation_id": validation_id,
                 "state_since": latest.created_at,
                 "state_evidence": latest.evidence or "",
                 "track_record": record,
                 "fingerprint": fingerprint,
+                "risk": version_risk_summary(
+                    getattr(v, "risk_profile", None),
+                    getattr(v, "approved_leverage", None),
+                    universe,
+                ),
                 # the only human-gated transition the design opens in this
                 # milestone: paper → candidate_live. candidate_live → live is
                 # structurally impossible in M3 (the mandate is M5), so no
@@ -1923,3 +1931,11 @@ def portfolio_replay() -> TradingPortfolioReplay:
     except (OSError, ValueError):
         return TradingPortfolioReplay(state="invalid")
     return TradingPortfolioReplay(state="available", report=report)
+
+
+@router.get("/risk-policy", response_model=TradingRiskPolicy)
+def trading_risk_policy() -> dict:
+    """Read-only asset-class risk budgets and modest-leverage policy."""
+    from trading.risk_policy import risk_policy_summary
+
+    return risk_policy_summary()

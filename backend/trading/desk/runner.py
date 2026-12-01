@@ -92,6 +92,7 @@ def resolve_roster_specs(session_factory) -> list:
                     symbol=symbol,
                     timeframe=entry["timeframe"],
                     strategy_cls=catalog["cls"],
+                    bt_config=entry["bt_config"],
                     strategy_params=entry["params"],
                     # the registered version's declared divergence budget —
                     # the roster carries it resolved (defaults when the

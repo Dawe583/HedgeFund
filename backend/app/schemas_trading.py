@@ -484,6 +484,57 @@ class TradingTrackRecord(BaseModel):
     drift_breaches: int
 
 
+class TradingVersionRisk(BaseModel):
+    """Declared asset-class risk budget and modest approved leverage for a version."""
+
+    declared: bool
+    risk_profile: str | None
+    label: str
+    approved_leverage: float
+    max_leverage: float
+    risk_per_trade: float
+    max_symbol_exposure: float
+    max_gross_exposure: float
+    killswitch_dd_pct: float
+    daily_loss_pct: float
+    flatten_on_kill: bool
+
+
+class TradingRiskProfileSpec(BaseModel):
+    """One named asset-class risk budget profile exposed by the engine."""
+
+    key: str
+    label: str
+    description: str
+    allowed_asset_classes: list[str]
+    default_leverage: float
+    max_leverage: float
+    risk_per_trade: float
+    max_symbol_exposure: float
+    max_gross_exposure: float
+    killswitch_dd_pct: float
+    daily_loss_pct: float
+    flatten_on_kill: bool
+
+
+class TradingRiskPolicyDefault(BaseModel):
+    leverage: float
+    risk_per_trade: float
+    max_symbol_exposure: float
+    max_gross_exposure: float
+    killswitch_dd_pct: float
+    daily_loss_pct: float
+    flatten_on_kill: bool
+
+
+class TradingRiskPolicy(BaseModel):
+    """GET /api/trading/risk-policy — declared asset-class risk budgets and modest leverage caps."""
+
+    policy_version: str
+    profiles: list[TradingRiskProfileSpec]
+    default_unregistered: TradingRiskPolicyDefault
+
+
 class TradingRegistryVersion(BaseModel):
     """One strategy version with its lifecycle state, the evidence chain
     behind it, the paper track record, and the staleness fingerprint the
@@ -504,6 +555,7 @@ class TradingRegistryVersion(BaseModel):
     state_evidence: str
     track_record: TradingTrackRecord
     fingerprint: str
+    risk: TradingVersionRisk
     # the approval card this version is eligible for — "candidate_live" on a
     # paper version, null everywhere else. Null is the UI's cue to render a
     # row, never a card.

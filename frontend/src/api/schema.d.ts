@@ -1165,6 +1165,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ledger/verdicts/{row_id}/curve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ledger Verdict Curve
+         * @description Verified equity curve drill-down for one ledger row.
+         *
+         *     Only returns a curve when the ledger row carries an explicit `run_id`
+         *     matching a persisted `backtest_runs` row with matching symbol/timeframe
+         *     and a valid `equity_curve_json`. Never infers or fabricates a curve from
+         *     summary statistics.
+         */
+        get: operations["ledger_verdict_curve_api_ledger_verdicts__row_id__curve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/liabilities": {
         parameters: {
             query?: never;
@@ -10025,6 +10050,39 @@ export interface operations {
             };
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ledger_verdict_curve_api_ledger_verdicts__row_id__curve_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                row_id: number;
+            };
             cookie?: never;
         };
         requestBody?: never;

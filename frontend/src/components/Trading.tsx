@@ -38,6 +38,8 @@ import {
   getTradingOrderCards,
   getPredictionsLatest,
   getPredictionFreshness,
+  getCarryBook,
+  type TradingCarryBook,
   getPredictionTrackRecord,
   type MLPrediction,
   type MLPredictionFreshnessItem,
@@ -54,6 +56,7 @@ import { btnClass, cardClass, inputClass, Section, statLabelClass } from "./ui";
 import { apiError } from "./apiError";
 import { fmtAge } from "./tradingAge";
 import { predictionFreshnessBadge } from "./predictionFreshness";
+import { carryBookBadge, cashTone, fmtCash } from "./carryBook";
 import {
   divergenceBudgetsOf,
   engineReading,
@@ -2254,6 +2257,81 @@ export function MandateSection({
 
 export const MandateSectionForTest = MandateSection;
 
+function CarryBookStrip({ book }: { book: TradingCarryBook }) {
+  const badge = carryBookBadge(book);
+  const header = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge tone={badge.tone} title={badge.title}>{badge.label}</Badge>
+      {book.symbol && (
+        <span className="text-sm text-ink">
+          {book.symbol} · {book.quantity} per leg · fees {book.spot_fee_bps}/{book.perp_fee_bps} bps · quotes ≤ {book.max_quote_age_s}s old
+        </span>
+      )}
+    </div>
+  );
+  if (book.state === "absent" || book.state === "invalid") {
+    return (
+      <div className={cardClass} data-testid="carry-book">
+        {header}
+        <p className="mt-2 text-sm text-ink-soft">
+          {book.state === "absent"
+            ? "No carry paper book has been created. Nothing here is inferred or backfilled."
+            : `The file is not a readable carry book: ${book.note ?? "unknown error"}.`}
+          <span className="ml-1 font-mono text-xs">{book.path}</span>
+        </p>
+      </div>
+    );
+  }
+  const totals = book.totals;
+  return (
+    <div className={cardClass} data-testid="carry-book">
+      {header}
+      {totals && (
+        <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {(["spot_pnl", "perp_pnl", "funding", "fees", "net"] as const).map((key) => {
+            const value = key === "fees" ? `-${totals.fees}` : totals[key];
+            return (
+              <div key={key}>
+                <dt className={statLabelClass}>{key === "spot_pnl" ? "Spot leg" : key === "perp_pnl" ? "Perp leg" : key === "funding" ? "Funding" : key === "fees" ? "Fees" : "Net realized"}</dt>
+                <dd className={"font-mono text-sm " + cashTone(value)} title={totals[key]}>{fmtCash(value)}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      )}
+      <p className="mt-2 text-xs text-ink-soft">
+        {book.entry ? `Entered ${book.entry.at} · spot ${book.entry.spot_price} / perp ${book.entry.perp_price}` : "No entry yet"}
+        {book.exit ? ` · exited ${book.exit.at} · spot ${book.exit.spot_price} / perp ${book.exit.perp_price}` : ""}
+        {` · ${book.settlements_booked} funding ${book.settlements_booked === 1 ? "settlement" : "settlements"} booked`}
+        {book.next_settlement_due ? ` · next due ${book.next_settlement_due}` : ""}
+      </p>
+      {(book.events ?? []).length > 0 && (
+        <table className="mt-3 w-full text-left text-xs">
+          <thead>
+            <tr className="text-ink-soft">
+              <th className="py-1">Event</th><th>At (UTC)</th><th>Spot / perp</th><th>Rate · mark</th><th className="text-right">Cash</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(book.events ?? []).map((e) => {
+              return (
+                <tr key={e.id} className="border-t border-hair">
+                  <td className="py-1">{e.kind}</td>
+                  <td className="font-mono">{e.at}</td>
+                  <td className="font-mono">{e.spot_price && e.perp_price ? `${e.spot_price} / ${e.perp_price}` : "—"}</td>
+                  <td className="font-mono">{e.rate && e.mark ? `${e.rate} · ${e.mark}` : "—"}</td>
+                  <td className={"text-right font-mono " + cashTone(e.net)} title={`legs ${e.spot_pnl} / ${e.perp_pnl} · funding ${e.funding} · fees ${e.fees}`}>{fmtCash(e.net)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <p className="mt-2 text-xs text-ink-soft">Realized cash only — no mark-to-market, no return on capital, and this book is not part of the desk roster.</p>
+    </div>
+  );
+}
+
 export default function Trading() {
 
   const [venue, setVenue] = useState<TradingVenue>("default");
@@ -2303,6 +2381,8 @@ export default function Trading() {
   const [predictions, setPredictions] = useState<MLPrediction[] | null>(null);
   const [predictionRecord, setPredictionRecord] = useState<Schemas["MLPredictionTrackRecord"] | null>(null);
   const [predictionFreshness, setPredictionFreshness] = useState<MLPredictionFreshnessItem[] | null>(null);
+  const [carryBook, setCarryBook] = useState<TradingCarryBook | null>(null);
+  const [carryBookError, setCarryBookError] = useState<string | null>(null);
   const [mandatesError, setMandatesError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -2399,6 +2479,13 @@ export default function Trading() {
     getPredictionFreshness()
       .then((freshness) => alive && setPredictionFreshness(freshness))
       .catch(() => alive && setPredictionFreshness(null));
+    getCarryBook()
+      .then((book) => {
+        if (!alive) return;
+        setCarryBook(book);
+        setCarryBookError(null);
+      })
+      .catch((e) => alive && setCarryBookError(apiError(e, "Could not read the carry book")));
     return () => {
       alive = false;
     };
@@ -2425,6 +2512,7 @@ export default function Trading() {
 
       <nav aria-label="Trading sections" className="desk-nav">
         <a href="#desk-positions">Positions & risk</a>
+        <a href="#desk-carry">Carry book</a>
         <a href="#desk-predictions">Predictions</a>
         <a href="#desk-lifecycle">Lifecycle</a>
         <a href="#desk-mandates">Mandates</a>
@@ -2466,6 +2554,20 @@ export default function Trading() {
             />
           </div>
         </div>
+      </Section>
+
+      <Section
+        id="desk-carry"
+        title="Carry paper book"
+        hint="The validated funding-carry family's offline paper book: long spot, short perp, both legs booked atomically and funding settled once per scheduled event. Read-only here — the dashboard never creates, enters or settles it."
+      >
+        {carryBookError ? (
+          <p className="text-sm text-down">{carryBookError}</p>
+        ) : carryBook !== null ? (
+          <CarryBookStrip book={carryBook} />
+        ) : (
+          <p className="text-sm text-ink-soft">Loading the carry book…</p>
+        )}
       </Section>
 
       <Section

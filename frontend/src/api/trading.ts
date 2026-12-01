@@ -338,3 +338,12 @@ export async function getPredictionFreshness(): Promise<MLPredictionFreshnessIte
   return (await api.get<Schemas["MLPredictionFreshness"]>("/api/trading/predictions/freshness"))
     .data.series;
 }
+
+/** The offline long-spot / short-perp carry scratch book, read-only. Decimal
+    figures arrive as exact strings; `absent`/`invalid` are honest states, not
+    errors. The book never joins the desk roster. */
+export type TradingCarryBook = Schemas["TradingCarryBook"];
+
+export async function getCarryBook(): Promise<TradingCarryBook> {
+  return (await api.get<TradingCarryBook>("/api/trading/carry-book")).data;
+}

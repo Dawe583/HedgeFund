@@ -247,3 +247,71 @@ class PaperCarryBook:
             state, _ = self._state(db)
             rows = db.execute("SELECT spot_pnl, perp_pnl, funding, fees FROM paper_carry_events").fetchall()
         return CarryCash(state, *(sum((Decimal(row[i]) for row in rows), _ZERO) for i in range(4)))
+
+
+def carry_paper_db_path() -> Path:
+    """Where the scratch carry book lives beside the desk's data dir."""
+    from trading.config import get_settings
+
+    return Path(get_settings().data_dir).resolve() / "carry-paper" / "book.db"
+
+
+def read_snapshot(path: Path, *, event_limit: int = 50) -> dict:
+    """Read a carry book without opening it for writing.
+
+    Returns the config, the round-trip state with its entry and exit legs, the
+    next scheduled settlement while open, realized totals and the newest
+    events. Decimal values stay strings so nothing is rounded on the way out.
+    """
+    path = path.absolute()
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        try:
+            config = db.execute("SELECT * FROM paper_carry_config").fetchone()
+            db.execute("BEGIN")
+            state, last = PaperCarryBook._state(db)
+            opened = db.execute(
+                "SELECT * FROM paper_carry_events WHERE kind = 'open' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            rows = db.execute("SELECT spot_pnl, perp_pnl, funding, fees FROM paper_carry_events").fetchall()
+            settlements = db.execute(
+                "SELECT COUNT(*) FROM paper_carry_events WHERE kind = 'funding'"
+            ).fetchone()[0]
+            next_due = PaperCarryBook._next_settlement(db, last["at"]) if state == "open" else None
+            events = db.execute(
+                "SELECT * FROM paper_carry_events ORDER BY id DESC LIMIT ?", (event_limit,)
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            raise ValueError("not a paper carry database") from exc
+    if config is None:
+        raise ValueError("not an initialized paper carry database")
+    totals = CarryCash(state, *(sum((Decimal(row[i]) for row in rows), _ZERO) for i in range(4)))
+
+    def leg(row: sqlite3.Row | None) -> dict | None:
+        if row is None:
+            return None
+        return {"at": row["at"], "spot_price": row["spot_price"], "perp_price": row["perp_price"],
+                "spot_quote_at": row["spot_quote_at"], "perp_quote_at": row["perp_quote_at"]}
+
+    return {
+        "symbol": config["symbol"],
+        "quantity": config["quantity"],
+        "spot_fee_bps": config["spot_fee_bps"],
+        "perp_fee_bps": config["perp_fee_bps"],
+        "max_quote_age_s": config["max_quote_age_us"] / 1_000_000,
+        "state": state,
+        "entry": leg(opened),
+        "exit": leg(last) if state == "closed" else None,
+        "settlements_booked": settlements,
+        "next_settlement_due": _stamp(next_due) if next_due is not None else None,
+        "totals": {
+            "spot_pnl": str(totals.spot_pnl), "perp_pnl": str(totals.perp_pnl),
+            "funding": str(totals.funding), "fees": str(totals.fees), "net": str(totals.net),
+        },
+        "events": [
+            {key: row[key] for key in ("id", "kind", "at", "spot_price", "perp_price", "settlement_at",
+                                       "source_at", "rate", "mark", "spot_pnl", "perp_pnl", "funding", "fees")}
+            | {"net": str(Decimal(row["spot_pnl"]) + Decimal(row["perp_pnl"]) + Decimal(row["funding"]) - Decimal(row["fees"]))}
+            for row in events
+        ],
+    }

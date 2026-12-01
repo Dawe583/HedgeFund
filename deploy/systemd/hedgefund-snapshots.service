@@ -1,0 +1,22 @@
+# hedgefund-snapshots.service — publishes read-only API snapshots to Vercel
+# Blob so the hosted dashboard loads live data without any inbound route to
+# this host (docs/design/vercel-access.md, "Read-only snapshot mode").
+# Needs Node 18+ and BLOB_READ_WRITE_TOKEN + HEDGEFUND_SNAPSHOT_PREFIX in
+# backend/.env; without them the publisher exits 2 and stays stopped.
+[Unit]
+Description=HedgeFund read-only snapshot publisher (Vercel Blob)
+After=hedgefund-web.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund
+EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
+Environment=HEDGEFUND_SNAPSHOT_SOURCE=http://127.0.0.1:5830
+ExecStart=/usr/bin/env node deploy/snapshot-publisher.mjs
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=multi-user.target

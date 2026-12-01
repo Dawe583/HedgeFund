@@ -12,6 +12,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.routers.trading import HEARTBEAT_ALIVE_S, get_trading_db, router
+from trading.config import get_settings
+from trading.portfolio_replay import build_report, fixture
 from trading.models import (
     BacktestRun,
     BacktestValidation,
@@ -41,6 +43,30 @@ def client(tmp_path):
     yield TestClient(app), sf
     app.dependency_overrides.clear()
     engine.dispose()
+
+
+def test_portfolio_replay_reads_only_a_validated_configured_report(client, tmp_path, monkeypatch):
+    import json
+
+    c, _ = client
+    monkeypatch.setattr(get_settings(), "data_dir", str(tmp_path))
+    url = "/api/trading/portfolio-replay"
+    path = tmp_path / "portfolio-replay.json"
+    assert c.get(url).json() == {"state": "absent", "report": None}
+    assert not path.exists()
+    path.write_text('{"source":"synthetic"}')
+    assert c.get(url).json() == {"state": "invalid", "report": None}
+    report = build_report(*fixture(), synthetic=True)
+    content = json.dumps(report)
+    path.write_text(content)
+    r = c.get(url)
+    assert r.status_code == 200
+    assert r.json() == {"state": "available", "report": report}
+    assert c.post(url).status_code == 405
+    assert path.read_text() == content
+    report["cases"][0]["base"]["peak_gross"] = 1.01
+    path.write_text(json.dumps(report))
+    assert c.get(url).json() == {"state": "invalid", "report": None}
 
 
 def _write_verdict(sf, verdict="rejected", seed=42):

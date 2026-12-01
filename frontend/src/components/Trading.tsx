@@ -52,6 +52,7 @@ import { EquityChart } from "../viz/EquityChart";
 import { fromApiCurve } from "../viz/equityData";
 import { EmptyState } from "./Emblem";
 import LedgerBrowser from "./LedgerBrowser";
+import PortfolioReplay from "./PortfolioReplay";
 import { choiceClass } from "./choice";
 import { WorkspaceHeading, WorkspaceIndex } from "./Workspace";
 import { btnClass, cardClass, inputClass, Section, statLabelClass } from "./ui";
@@ -2608,6 +2609,7 @@ export default function Trading() {
         hint="Every backtest the research pipeline finished, with the validation gate's verdict: the permutation test, the bootstrap Sharpe interval and walk-forward consistency."
         note="Figures come from the run row itself — hover any number for its run and date. A run without validation shows dashes, not zeros."
       >
+        <PortfolioReplay />
         <div className="mb-4">
           <h4 className={statLabelClass}>Sweep ledger</h4>
           <div className="mt-1">

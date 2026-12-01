@@ -25,6 +25,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const { WorkspaceHeading, WorkspaceIndex } = await import("../src/components/Workspace.tsx");
+const { PortfolioReplayCard } = await import("../src/components/PortfolioReplay.tsx");
 const {
   SignalsTapeForTest,
   PerStrategyPanelsForTest,
@@ -64,6 +65,54 @@ test("the workspace gives the page a heading and a named index with section link
     const link = host.querySelector('nav[aria-label="Trading sections"] a');
     assert.equal(link?.getAttribute("href"), "#desk-positions");
     assert.equal(link?.textContent?.trim(), "Positions & risk");
+  } finally {
+    cleanup();
+  }
+});
+
+test("the portfolio card distinguishes absent and invalid reports from zero returns", async () => {
+  for (const [state, message] of [
+    ["absent", "No portfolio replay report is configured."],
+    ["invalid", "The replay report could not be read."],
+  ] as const) {
+    const [host, cleanup] = await render(React.createElement(PortfolioReplayCard, {
+      data: { state, report: null },
+    }));
+    try {
+      assert.ok(host.textContent?.includes(message));
+      assert.equal(host.querySelector("table"), null);
+    } finally {
+      cleanup();
+    }
+  }
+});
+
+test("portfolio results show distinct stress metrics and flag synthetic data", async () => {
+  const base = {
+    net_return: .125, max_drawdown: .04, peak_gross: .9, avg_crypto_exposure: .45,
+    turnover: 2, fees_slippage: 16, funding: -2,
+  };
+  const [host, cleanup] = await render(React.createElement(PortfolioReplayCard, {
+    data: {
+      state: "available",
+      report: {
+        protocol: "portfolio-replay-v1", source: "synthetic", evidence: "insufficient_data",
+        window_start: "2025-01-01", window_end: "2025-01-02", input_sha256: "a".repeat(64),
+        bars: 6, gross_ceiling: 1, deployed_target: .9, initial_cash: 10000,
+        cases: [{
+          profile: "crypto_tilted", rule: "passive", crypto_target: .45,
+          base, stress: { ...base, net_return: -.02 },
+        }],
+      },
+    },
+  }));
+  try {
+    assert.match(host.textContent ?? "", /Synthetic fixture — not market data/);
+    assert.match(host.textContent ?? "", /Insufficient evidence for strategy promotion/);
+    assert.match(host.querySelector("tbody th")?.textContent ?? "", /Crypto tiltPassive45\.00% BTC target/);
+    const cells = host.querySelectorAll("tbody td");
+    assert.match(cells[0].textContent ?? "", /12\.50% net/);
+    assert.match(cells[1].textContent ?? "", /-2\.00% net/);
   } finally {
     cleanup();
   }

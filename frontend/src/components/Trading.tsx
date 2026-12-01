@@ -14,6 +14,7 @@ import {
   getRecentTrades,
   getTradingPositions,
   getTradingRails,
+  getTradingRiskPolicy,
   getTradingStatus,
   getTradingStrategies,
   type BacktestRun,
@@ -25,6 +26,7 @@ import {
   type TradingModelRegistry,
   type TradingPosition,
   type TradingRailsStatus,
+  type TradingRiskPolicy,
   type TradingSignalsToday,
   type TradingStatus,
   type TradingStrategy,
@@ -1022,6 +1024,78 @@ export function RailsStrip({ rails }: { rails: TradingRailsStatus }) {
 
 export const RailsStripForTest = RailsStrip;
 
+function fmtLeverage(value: number): string {
+  return `${Number.isInteger(value) ? value.toFixed(0) : value.toFixed(2).replace(/0$/, "")}x`;
+}
+
+export function RiskPolicyStrip({ policy }: { policy: TradingRiskPolicy }) {
+  return (
+    <div className="mb-3">
+      <div className={cardClass + " overflow-x-auto"}>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule px-3 py-1.5">
+          <span className="text-[0.65rem] font-medium uppercase tracking-[0.1em] text-ink-soft">
+            Asset-class risk policy
+          </span>
+          <span className="tnum text-[0.68rem] text-ink-faint">
+            Higher crypto budget · modest leverage ceiling · validation-gated
+          </span>
+        </div>
+        <table className="w-full border-collapse tnum text-xs">
+          <thead>
+            <tr className="border-b border-rule text-[0.65rem] uppercase tracking-[0.1em] text-ink-soft">
+              <th className="px-3 py-1.5 text-left font-medium">Profile</th>
+              <th className="px-3 py-1.5 text-left font-medium">Assets</th>
+              <th className="px-3 py-1.5 text-right font-medium">Leverage</th>
+              <th className="px-3 py-1.5 text-right font-medium">Risk / trade</th>
+              <th className="px-3 py-1.5 text-right font-medium">Max gross</th>
+              <th className="px-3 py-1.5 text-right font-medium">Daily / DD rail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {policy.profiles.map((profile) => (
+              <tr key={profile.key} className="border-b border-hair last:border-b-0">
+                <td className="px-3 py-1.5 text-ink" title={profile.description}>
+                  <div className="font-medium">{profile.label}</div>
+                  <div className="text-[0.68rem] text-ink-faint">{profile.key}</div>
+                </td>
+                <td className="px-3 py-1.5">
+                  <div className="flex flex-wrap gap-1">
+                    {profile.allowed_asset_classes.map((assetClass) => (
+                      <Badge
+                        key={assetClass}
+                        tone={assetClass === "crypto" ? "up" : "muted"}
+                      >
+                        {assetClass}
+                      </Badge>
+                    ))}
+                  </div>
+                </td>
+                <td className="px-3 py-1.5 text-right tabular-nums text-ink">
+                  {fmtLeverage(profile.default_leverage)}
+                  {profile.max_leverage > profile.default_leverage
+                    ? ` (max ${fmtLeverage(profile.max_leverage)})`
+                    : " cap"}
+                </td>
+                <td className="px-3 py-1.5 text-right tabular-nums text-ink-soft">
+                  {(profile.risk_per_trade * 100).toFixed(1)}%
+                </td>
+                <td className="px-3 py-1.5 text-right tabular-nums text-ink-soft">
+                  {fmtLeverage(profile.max_gross_exposure)}
+                </td>
+                <td className="px-3 py-1.5 text-right tabular-nums text-ink-soft">
+                  {(profile.daily_loss_pct * 100).toFixed(1)}% / {(profile.killswitch_dd_pct * 100).toFixed(0)}%
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export const RiskPolicyStripForTest = RiskPolicyStrip;
+
 /* ---- The divergence strip (slice 5) --------------------------------------
 
    Design §7's budget made visible: per bot, the measured fill drift against
@@ -1505,6 +1579,7 @@ export function RegistrySection({
             <tr className="border-b border-rule text-[0.65rem] uppercase tracking-[0.1em] text-ink-soft">
               <th className="px-3 py-1.5 text-left font-medium">Version</th>
               <th className="px-3 py-1.5 text-left font-medium">State</th>
+              <th className="px-3 py-1.5 text-left font-medium">Risk</th>
               <th className="px-3 py-1.5 text-left font-medium">TF</th>
               <th className="px-3 py-1.5 text-left font-medium">Universe</th>
               <th className="px-3 py-1.5 text-right font-medium">Trades</th>
@@ -1521,6 +1596,22 @@ export function RegistrySection({
                 </td>
                 <td className="px-3 py-1">
                   <Badge tone={STATE_TONE[v.state] ?? "muted"}>{v.state}</Badge>
+                </td>
+                <td
+                  className="px-3 py-1 text-ink-soft"
+                  title={
+                    v.risk
+                      ? `${v.risk.label} — ${(v.risk.risk_per_trade * 100).toFixed(1)}% risk/trade, ${fmtLeverage(v.risk.max_gross_exposure)} max gross`
+                      : undefined
+                  }
+                >
+                  {v.risk ? (
+                    <Badge tone={v.risk.declared ? "up" : "muted"}>
+                      {`${v.risk.risk_profile ?? "legacy"} · ${fmtLeverage(v.risk.approved_leverage)}`}
+                    </Badge>
+                  ) : (
+                    "—"
+                  )}
                 </td>
                 <td className="px-3 py-1 text-ink-soft">{v.timeframe}</td>
                 <td className="px-3 py-1 text-ink-soft">{v.universe.join(", ")}</td>
@@ -2376,6 +2467,7 @@ export default function Trading() {
   const [strategies, setStrategies] = useState<TradingStrategy[] | null>(null);
   const [strategiesError, setStrategiesError] = useState<string | null>(null);
   const [rails, setRails] = useState<TradingRailsStatus | null>(null);
+  const [riskPolicy, setRiskPolicy] = useState<TradingRiskPolicy | null>(null);
   const [divergence, setDivergence] = useState<TradingDivergenceStatus | null>(null);
   const [registry, setRegistry] = useState<TradingRegistryVersion[] | null>(null);
   const [registryError, setRegistryError] = useState<string | null>(null);
@@ -2431,6 +2523,11 @@ export default function Trading() {
       .catch(() => {
         /* the strip is rail evidence; its failure renders as no strip,
            never as a blank page over the positions beside it */
+      });
+    getTradingRiskPolicy()
+      .then((p) => alive && setRiskPolicy(p))
+      .catch(() => {
+        /* supplementary policy reference — failure renders as no strip */
       });
     getTradingRegistry(venue)
       .then((v) => alive && setRegistry(v))
@@ -2527,6 +2624,7 @@ export default function Trading() {
         hint="Open positions as the desk wrote them at the fill, ages ticking. Each row's stop and target ARE the open orders — the resting protective brackets the kernel holds for the position, submitted at the entry fill. Settled round-trips below as the desk's recent evidence."
       >
         {rails !== null && <RailsStrip rails={rails} />}
+        {riskPolicy !== null && <RiskPolicyStrip policy={riskPolicy} />}
         {divergence !== null && <DivergenceStrip divergence={divergence} />}
         <PositionsSection
           positions={positions}

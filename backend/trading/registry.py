@@ -41,9 +41,11 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import math
 
 from sqlalchemy import select
 from trading.divergence import DivergenceBudget
+from trading.risk_policy import resolve_risk_config
 
 from trading.models import (
     Approval,
@@ -135,6 +137,8 @@ def register_version(
     universe: list[str],
     params: dict,
     budget: "DivergenceBudget | None" = None,
+    risk_profile: str | None = None,
+    approved_leverage: float | None = None,
 ) -> StrategyVersion:
     """A new version row in state research. The constructor is validated
     HERE, not at roster time: a version whose params its own class cannot
@@ -152,6 +156,12 @@ def register_version(
         raise TransitionRefused(
             f"params {sorted(params)} do not construct {cls.__name__}: {exc}"
         ) from exc
+    try:
+        resolved_profile, resolved_cfg = resolve_risk_config(
+            risk_profile, leverage=approved_leverage, symbols=universe
+        )
+    except ValueError as exc:
+        raise TransitionRefused(f"invalid risk policy: {exc}") from exc
     strategy = register_strategy(session, key, name)
     latest = (
         session.execute(
@@ -173,6 +183,8 @@ def register_version(
         budget_dev_ticks=budget.dev_ticks if budget is not None else None,
         budget_entry_lag_bars=budget.entry_lag_bars if budget is not None else None,
         budget_missed_bars=budget.missed_bars if budget is not None else None,
+        risk_profile=resolved_profile.key if resolved_profile is not None else None,
+        approved_leverage=resolved_cfg.leverage if resolved_profile is not None else None,
     )
     session.add(version)
     session.flush()
@@ -235,6 +247,32 @@ def transition(session, version_id: int, to_state: str, *, validation_id: int | 
                 "validation row params do not match this version's params — "
                 "the evidence belongs to a different experiment"
             )
+        if row.verdict != "control":
+            val_payload = json.loads(row.validation_json or "{}")
+            val_risk = val_payload.get("risk_policy") or {}
+            val_profile = val_risk.get("risk_profile")
+            val_leverage = val_risk.get("approved_leverage")
+            if version.risk_profile is not None or val_profile is not None:
+                if version.risk_profile != val_profile:
+                    raise TransitionRefused(
+                        f"validation row risk_profile {val_profile!r} does not match "
+                        f"version risk_profile {version.risk_profile!r} — risk budget "
+                        "must match what was validated"
+                    )
+                if version.approved_leverage is not None and (
+                    val_leverage is None
+                    or not math.isclose(
+                        float(val_leverage),
+                        float(version.approved_leverage),
+                        rel_tol=0.0,
+                        abs_tol=1e-9,
+                    )
+                ):
+                    raise TransitionRefused(
+                        f"validation row approved_leverage {val_leverage!r} does not match "
+                        f"version approved_leverage {version.approved_leverage!r} — "
+                        "leverage cannot change after validation"
+                    )
         evidence = f"validation:{validation_id}"
     elif edge == ("paper", "candidate_live"):
         if version.code_hash in _control_code_hashes():
@@ -441,6 +479,10 @@ def roster(session) -> list[dict]:
         if _current_state(session, v.id) != "paper":
             continue
         strategy = strategies[v.strategy_id]
+        universe = json.loads(v.universe_json or "[]")
+        _, bt_config = resolve_risk_config(
+            v.risk_profile, leverage=v.approved_leverage, symbols=universe
+        )
         out.append(
             {
                 "version_id": v.id,
@@ -450,9 +492,12 @@ def roster(session) -> list[dict]:
                 "version": v.version,
                 "params": json.loads(v.params_json or "{}"),
                 "timeframe": v.timeframe,
-                "universe": json.loads(v.universe_json or "[]"),
+                "universe": universe,
                 "code_hash": v.code_hash,
                 "budget": DivergenceBudget.from_row(v),
+                "risk_profile": v.risk_profile,
+                "approved_leverage": v.approved_leverage,
+                "bt_config": bt_config,
             }
         )
     return sorted(out, key=lambda r: r["bot"])

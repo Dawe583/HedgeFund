@@ -353,3 +353,11 @@ export type TradingPortfolioReplay = Schemas["TradingPortfolioReplay"];
 export async function getPortfolioReplay(): Promise<TradingPortfolioReplay> {
   return (await api.get<TradingPortfolioReplay>("/api/trading/portfolio-replay")).data;
 }
+
+export type TradingRiskPolicy = Schemas["TradingRiskPolicy"];
+export type TradingRiskProfileSpec = Schemas["TradingRiskProfileSpec"];
+export type TradingVersionRisk = Schemas["TradingVersionRisk"];
+
+export async function getTradingRiskPolicy(): Promise<TradingRiskPolicy> {
+  return (await api.get<TradingRiskPolicy>("/api/trading/risk-policy")).data;
+}

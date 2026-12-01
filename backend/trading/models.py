@@ -445,6 +445,11 @@ class StrategyVersion(Base):
     budget_dev_ticks: Mapped[float | None] = mapped_column(Float, nullable=True)
     budget_entry_lag_bars: Mapped[int | None] = mapped_column(Integer, nullable=True)
     budget_missed_bars: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # asset-class risk policy (trading/risk_policy.py): declared per-version
+    # risk budget and modest approved leverage. Nullable so legacy versions
+    # fall back to BTConfig() defaults and report declared=False.
+    risk_profile: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    approved_leverage: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     strategy: Mapped[Strategy] = relationship(back_populates="versions")
     states: Mapped[list["StrategyState"]] = relationship(back_populates="version")
@@ -696,6 +701,8 @@ _SQLITE_MIGRATIONS: list[tuple[str, str, str]] = [
     ("strategy_versions", "budget_dev_ticks", "FLOAT"),
     ("strategy_versions", "budget_entry_lag_bars", "INTEGER"),
     ("strategy_versions", "budget_missed_bars", "INTEGER"),
+    ("strategy_versions", "risk_profile", "TEXT"),
+    ("strategy_versions", "approved_leverage", "FLOAT"),
     # M4 §8: the provenance chain's anchor — trades point at their signal bar
     ("trades", "signal_time", "DATETIME"),
     # analysis F-3: venue identity separates tapes that share a symbol key

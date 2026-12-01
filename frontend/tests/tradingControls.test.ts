@@ -25,7 +25,7 @@ for (const key of ["window", "document", "navigator", "HTMLElement", "CustomEven
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
-const { KillSwitchControlForTest, RegistrySectionForTest, ApprovalCardForTest } =
+const { KillSwitchControlForTest, RegistrySectionForTest, ApprovalCardForTest, RiskPolicyStripForTest } =
   await import("../src/components/Trading.tsx");
 const { api } = await import("../src/api/client.ts");
 const { setKillSwitch, approveVersion, isConflict, getTradingRegistry } = await import("../src/api/trading.ts");
@@ -172,6 +172,19 @@ const PAPER_VERSION = {
     drift_breaches: 0,
   },
   fingerprint: "0123456789abcdef",
+  risk: {
+    declared: true,
+    risk_profile: "crypto_high_risk",
+    label: "Crypto · high risk",
+    approved_leverage: 1.5,
+    max_leverage: 2.0,
+    risk_per_trade: 0.015,
+    max_symbol_exposure: 1.0,
+    max_gross_exposure: 2.0,
+    killswitch_dd_pct: 0.15,
+    daily_loss_pct: 0.04,
+    flatten_on_kill: true,
+  },
   pending_transition: "candidate_live",
 };
 
@@ -191,6 +204,7 @@ test("a paper version renders its row and the approval card with the fingerprint
   const text = host.textContent ?? "";
   assert.match(text, /scalp-v1/);
   assert.match(text, /paper/);
+  assert.match(text, /crypto_high_risk · 1\.5x/);
   assert.match(text, /Approval card — paper → candidate_live/);
   assert.match(text, /12 trades/);
   assert.match(text, /\+140\.50/);
@@ -270,6 +284,62 @@ test("client: the registry endpoint reads /api/trading/registry versions", async
   const got = await getTradingRegistry();
   assert.equal(got.length, 1);
   assert.equal(got[0].fingerprint, "0123456789abcdef");
+});
+
+test("risk policy strip renders asset-class profiles and modest leverage caps", async () => {
+  const [host, cleanup] = await render(
+    React.createElement(RiskPolicyStripForTest, {
+      policy: {
+        policy_version: "2026-12-01",
+        profiles: [
+          {
+            key: "crypto_high_risk",
+            label: "Crypto · high risk",
+            description: "Higher risk budget for crypto-only validated strategies.",
+            allowed_asset_classes: ["crypto"],
+            default_leverage: 1.5,
+            max_leverage: 2.0,
+            risk_per_trade: 0.015,
+            max_symbol_exposure: 1.0,
+            max_gross_exposure: 2.0,
+            killswitch_dd_pct: 0.15,
+            daily_loss_pct: 0.04,
+            flatten_on_kill: true,
+          },
+          {
+            key: "multi_asset_modest",
+            label: "Multi-asset · modest",
+            description: "Modest leverage across crypto, equities, and commodities.",
+            allowed_asset_classes: ["crypto", "equity", "commodity"],
+            default_leverage: 1.0,
+            max_leverage: 1.5,
+            risk_per_trade: 0.0075,
+            max_symbol_exposure: 0.75,
+            max_gross_exposure: 1.5,
+            killswitch_dd_pct: 0.10,
+            daily_loss_pct: 0.025,
+            flatten_on_kill: true,
+          },
+        ],
+        default_unregistered: {
+          leverage: 1.0,
+          risk_per_trade: 0.01,
+          max_symbol_exposure: 5.0,
+          max_gross_exposure: 8.0,
+          killswitch_dd_pct: 0.25,
+          daily_loss_pct: 0.05,
+          flatten_on_kill: true,
+        },
+      },
+    }),
+  );
+  const text = host.textContent ?? "";
+  assert.match(text, /Asset-class risk policy/);
+  assert.match(text, /Crypto · high risk/);
+  assert.match(text, /1\.5x \(max 2x\)/);
+  assert.match(text, /Multi-asset · modest/);
+  assert.match(text, /1x \(max 1\.5x\)/);
+  cleanup();
 });
 
 test("client: approveVersion posts to the version's own path", async () => {

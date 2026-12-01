@@ -24,6 +24,7 @@ import { OmissionsNotice } from "./OmissionsNotice";
 import { UnconvertedNotice } from "./UnconvertedNotice";
 import { Explainer, SAVINGS_RATE, StatCard, apiError, cardClass, locale, money, statLabelClass } from "./ui";
 import type { Money } from "./money";
+import { WorkspaceHeading, WorkspaceIndex } from "./Workspace";
 
 /* Chart decisions (see the project's dataviz rules):
    - Net worth over time is ONE series: the headline metric. The components
@@ -96,11 +97,13 @@ function fmtFull(iso: string): string {
 
 /** A chart and its table twin: every value stays reachable without hovering. */
 function ChartCard({
+  id,
   title,
   subtitle,
   table,
   children,
 }: {
+  id: string;
   title: string;
   subtitle?: string;
   table: ReactNode;
@@ -108,10 +111,10 @@ function ChartCard({
 }) {
   const [view, setView] = useState<"chart" | "table">("chart");
   return (
-    <section className={cardClass + " p-5"}>
-      <header className="mb-5 flex items-start justify-between gap-4">
+    <section id={id} className={cardClass + " p-5"}>
+      <header className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <h3 className="font-display text-xl leading-tight text-ink">{title}</h3>
+          <h2 className="font-display text-2xl leading-tight text-ink">{title}</h2>
           {subtitle && <p className="mt-0.5 text-xs text-ink-soft">{subtitle}</p>}
         </div>
         <div className="flex shrink-0 gap-3 text-[0.65rem] uppercase tracking-wider">
@@ -253,10 +256,10 @@ function Meter({ ratio }: { ratio: number | null }) {
   );
 }
 
-function Panel({ title, children }: { title: string; children: ReactNode }) {
+function Panel({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section className={cardClass + " p-5"}>
-      <h3 className="mb-5 font-display text-xl leading-tight text-ink">{title}</h3>
+    <section id={id} className={cardClass + " p-5"}>
+      <h2 className="mb-5 font-display text-2xl leading-tight text-ink">{title}</h2>
       {children}
     </section>
   );
@@ -295,8 +298,12 @@ export default function Dashboard() {
     }
   }
 
-  if (loading) return <p className="text-ink-soft">Loading…</p>;
-  if (error) return <p className="text-down">{error}</p>;
+  const heading = (
+    <WorkspaceHeading eyebrow="Wealth overview" title="Dashboard" description="Net worth, allocation and cash flow from your recorded financial history." />
+  );
+  if (loading || error) {
+    return <div className="space-y-8">{heading}<p className={error ? "text-down" : "text-ink-soft"}>{error || "Loading…"}</p></div>;
+  }
   if (!summary || !allocation) return null;
   // Each figure in the unit of the payload it came in.
   const inSummary = money(summary.base_currency);
@@ -320,15 +327,19 @@ export default function Dashboard() {
   const last = series[series.length - 1];
   const delta = series.length > 1 ? last.net_worth - first.net_worth : null;
   const hasData = summary.net_worth !== 0 || series.length > 0;
+  const index: [string, string][] = [["wealth-net-worth", "Net worth"]];
+  if (series.length > 1) index.push(["wealth-history", "History"]);
+  if (allocationItems.length > 0) index.push(["wealth-allocation", "Allocation"]);
+  if (cash) index.push(["wealth-cash-flow", "Cash flow"]);
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-8">
+      {heading}
+      <WorkspaceIndex label="Dashboard sections" items={index} />
       {/* Hero figure + the components it is made of. */}
-      <section className="space-y-7">
+      <section id="wealth-net-worth" className={cardClass + " space-y-5 p-5 sm:p-6"}>
         <div>
-          <p className="text-[0.65rem] font-medium uppercase tracking-[0.14em] text-ink-soft">
-            Net worth
-          </p>
+          <h2 className="font-display text-2xl leading-tight text-ink">Net worth</h2>
           <div className="mt-1.5 flex flex-wrap items-baseline gap-x-5 gap-y-1">
             <span className="font-display text-5xl leading-none text-ink sm:text-6xl">
               {inSummary.format(summary.net_worth)}
@@ -347,7 +358,7 @@ export default function Dashboard() {
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-hair pt-5 sm:grid-cols-4">
           <StatCard
             label="Investments"
             value={inSummary.format(summary.investments_total)}
@@ -405,6 +416,7 @@ export default function Dashboard() {
 
       {series.length > 1 && (
         <ChartCard
+          id="wealth-history"
           title={NET_WORTH_OVER_TIME}
           subtitle="Hover for the financial / real / debt breakdown behind each point."
           table={
@@ -493,6 +505,7 @@ export default function Dashboard() {
       <div className="grid gap-6 lg:grid-cols-2">
         {allocationItems.length > 0 && (
           <ChartCard
+            id="wealth-allocation"
             title="Allocation"
             subtitle={`${inAllocation.format(allocationTotal)} across ${allocationItems.length} classes`}
             table={
@@ -523,7 +536,7 @@ export default function Dashboard() {
         )}
 
         {cash && (
-          <Panel title="Monthly cash flow">
+          <Panel id="wealth-cash-flow" title="Monthly cash flow">
             <div className="space-y-5">
               <div className="grid grid-cols-3 gap-x-5">
                 <StatCard label="Income" value={money(cash.base_currency).format(cash.monthly_income)} valueClass="text-up" />

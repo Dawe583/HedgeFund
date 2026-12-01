@@ -219,7 +219,67 @@
     --color-shadow: #00000066;
   }
 
-  /* The question in an empty box, in both themes: the placeholder token.
+  :root[data-theme="coastal"] {
+    --color-ground: #eef3f6;
+    --color-surface: #f9fcfd;
+    --color-tint: #e5edf2;
+    --color-ink: #172735;
+    --color-ink-soft: #45586a;
+    --color-ink-faint: #4e6070;
+    --color-hair: #d5e1e8;
+    --color-rule: #bacdd8;
+    --color-olive: #285885;
+    --color-olive-deep: #1c4062;
+    --color-olive-tint: #e2edf5;
+    --color-warn: #785c24;
+  }
+
+  :root[data-theme="parchment"] {
+    --color-ground: #faf1e8;
+    --color-surface: #fffbf7;
+    --color-tint: #f3e7de;
+    --color-ink: #32211f;
+    --color-ink-soft: #654c48;
+    --color-ink-faint: #6b514c;
+    --color-hair: #ebd9cd;
+    --color-rule: #d8bfb0;
+    --color-olive: #843c48;
+    --color-olive-deep: #682b36;
+    --color-olive-tint: #f6e5e6;
+    --color-warn: #755921;
+  }
+
+  :root[data-theme="midnight"] {
+    color-scheme: dark;
+
+    --color-ground: #171c2b;
+    --color-surface: #1e2537;
+    --color-tint: #282f43;
+    --color-ink: #f0eef8;
+    --color-ink-soft: #b3b7cb;
+    --color-ink-faint: #a6acc4;
+    --color-hair: #343e55;
+    --color-rule: #495671;
+    --color-olive: #b6b9f8;
+    --color-olive-deep: #d4d4fc;
+    --color-olive-tint: #2c3153;
+    --color-up: #7ac7a2;
+    --color-up-tint: #23352f;
+    --color-down: #ef9b9e;
+    --color-down-tint: #402b39;
+    --color-warn: #e8b36f;
+    --color-warn-tint: #3d322b;
+    --color-chart-1: #669de8;
+    --color-chart-2: #d8a24f;
+    --color-chart-3: #d083bd;
+    --color-on-accent: #171c2b;
+    --color-rail: #33395a;
+    --color-rail-deep: #42496e;
+    --color-rail-ink: var(--color-ink);
+    --color-shadow: #00000066;
+  }
+
+  /* The question in an empty box: the placeholder token.
      Tailwind's own placeholder is the ink at 50%, which falls below 4.5:1 on
      either surface (3.5 on the light one); the faint ink reads 5.1 on the
      light surface and 5.5 on the dark. */
@@ -263,30 +323,19 @@
    square corners, no pills, no shadow. The desk is a page of records like any
    other, so it borrows the page's rules rather than inventing a second set. */
 @layer components {
-  .desk-nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1.5rem;
-    border-bottom: 1px solid var(--color-rule);
-    padding-bottom: 1rem;
-  }
-  .desk-nav a {
-    font-size: 0.8125rem;
-    color: var(--color-ink-soft);
-    padding-block: 0.25rem;
-  }
-  .desk-nav a:hover {
-    color: var(--color-olive);
-  }
   .desk-overview {
     border: 1px solid var(--color-rule);
     border-radius: 2px;
     background: var(--color-surface);
     padding: 1.25rem;
   }
-  .engine-header {
-    border: 1px solid var(--color-rule);
-    border-radius: 2px;
-    padding: 1.25rem 1.5rem;
-  }
+}
+
+.aurelio-blotter perspective-viewer[theme] {
+  --psp--color: var(--color-ink);
+  --psp--background-color: var(--color-surface);
+  --psp-inactive--border-color: var(--color-rule);
+  --psp-datagrid--border-color: var(--color-hair);
+  --psp-datagrid--pos-cell--color: var(--color-up);
+  --psp-datagrid--neg-cell--color: var(--color-down);
 }

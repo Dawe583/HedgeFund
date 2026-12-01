@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PerspectiveViewer } from "@perspective-dev/react";
 import type * as psp from "@perspective-dev/client";
 import type * as pspViewer from "@perspective-dev/viewer";
+import { onThemePaint } from "./chartTheme";
 
 /* A blotter: the Perspective datagrid behind one React component, generic
    over the row shape. Used wherever a table is scanned rather than read —
@@ -62,19 +63,15 @@ export function Blotter({
 
   const rowsEmpty = rows.length === 0;
 
-  // "Pro Dark"/"Pro Light" are Perspective's own dense professional themes —
-  // the terminal genre the rest of the page wears, in the grid's own dialect.
   useEffect(() => {
     const paint = () => {
       const viewer = hostRef.current?.querySelector("perspective-viewer");
       if (!viewer) return;
-      const dark = document.documentElement.getAttribute("data-theme") !== "light";
+      const dark = getComputedStyle(document.documentElement).colorScheme === "dark";
       viewer.setAttribute("theme", dark ? "Pro Dark" : "Pro Light");
     };
     paint();
-    const observer = new MutationObserver(paint);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => observer.disconnect();
+    return onThemePaint(paint);
   }, [ready]);
 
   // The engine worker, booted once per page through the lazy module — and
@@ -186,7 +183,7 @@ export function Blotter({
     <div
       ref={hostRef}
       style={{ height }}
-      className="overflow-hidden rounded-sm border border-rule bg-surface [&_perspective-viewer]:h-full"
+      className="aurelio-blotter overflow-hidden rounded-sm border border-rule bg-surface [&_perspective-viewer]:h-full"
     >
       <PerspectiveViewer client={client} config={config} />
     </div>

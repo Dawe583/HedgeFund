@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createChart, LineSeries, type IChartApi, type UTCTimestamp } from "lightweight-charts";
 import type { TradingEquityFan } from "../api/trading";
+import { cssToken, onThemePaint } from "./chartTheme";
 
 /* The validation equity fan — Vibe's percentile bands over the Monte Carlo
    permuted paths, with the run's actual path drawn over them.
@@ -18,10 +19,22 @@ import type { TradingEquityFan } from "../api/trading";
    is the one line in the accent colour: it is the experiment, everything
    else is the null. */
 
-function cssToken(name: string, fallback: string): string {
-  if (typeof window === "undefined") return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
+function chartColors() {
+  return {
+    layout: { textColor: cssToken("--color-ink-soft", "#6f6a5f") },
+    grid: { horzLines: { color: cssToken("--color-hair", "#e5e0d4") } },
+    rightPriceScale: { borderColor: cssToken("--color-rule", "#cfc8b8") },
+  };
+}
+
+function seriesColors() {
+  const hairline = cssToken("--color-ink-faint", "#a39d8f");
+  return {
+    sample: hairline + "55",
+    outerBand: hairline,
+    innerBand: cssToken("--color-ink-soft", "#6f6a5f"),
+    actual: cssToken("--color-olive", "#5a6247"),
+  };
 }
 
 /** The fan is drawable when the bands and steps agree in length and there
@@ -43,39 +56,40 @@ export function EquityFanChart({ fan, height = 220 }: { fan: TradingEquityFan; h
 
   useEffect(() => {
     if (!canDraw || !hostRef.current) return;
+    const colors = chartColors();
     const chart: IChartApi = createChart(hostRef.current, {
+      ...colors,
       width: hostRef.current.clientWidth,
       height,
       layout: {
         background: { color: "transparent" },
-        textColor: cssToken("--color-ink-soft", "#6f6a5f"),
+        ...colors.layout,
         fontSize: 10,
         fontFamily: "Archivo, sans-serif",
       },
       grid: {
+        ...colors.grid,
         vertLines: { visible: false },
-        horzLines: { color: cssToken("--color-hair", "#e5e0d4") },
       },
-      rightPriceScale: { borderColor: cssToken("--color-rule", "#cfc8b8") },
       // the x axis is trade steps, not time — hidden, and the caption says
       // what it is. A date axis over step data would be the lie this chart
       // exists to not tell.
       timeScale: { visible: false },
     });
 
-    const hairline = cssToken("--color-ink-faint", "#a39d8f");
-    const ink = cssToken("--color-ink-soft", "#6f6a5f");
-    const accent = cssToken("--color-olive", "#5a6247");
+    const palette = seriesColors();
+    const recolor: ((colors: typeof palette) => void)[] = [];
 
-    const line = (color: string, width: 1 | 2, title: string) => {
+    const line = (tone: keyof typeof palette, width: 1 | 2, title: string) => {
       const series = chart.addSeries(LineSeries, {
-        color,
+        color: palette[tone],
         lineWidth: width,
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
         title,
       });
+      recolor.push((colors) => series.applyOptions({ color: colors[tone] }));
       return series;
     };
 
@@ -85,14 +99,14 @@ export function EquityFanChart({ fan, height = 220 }: { fan: TradingEquityFan; h
     // sample paths first, beneath everything — they are texture, not data ink
     for (const path of fan.samples.slice(0, 30)) {
       if (path.length !== fan.steps.length) continue;
-      line(hairline + "55", 1, "").setData(points(path));
+      line("sample", 1, "").setData(points(path));
     }
-    line(hairline, 1, "p5/p95").setData(points(fan.band_p5));
-    line(hairline, 1, "p5/p95").setData(points(fan.band_p95));
-    line(ink, 1, "p25/p75").setData(points(fan.band_p25));
-    line(ink, 1, "p25/p75").setData(points(fan.band_p75));
-    line(ink, 2, "p50").setData(points(fan.band_p50));
-    line(accent, 2, "actual").setData(points(fan.actual));
+    line("outerBand", 1, "p5/p95").setData(points(fan.band_p5));
+    line("outerBand", 1, "p5/p95").setData(points(fan.band_p95));
+    line("innerBand", 1, "p25/p75").setData(points(fan.band_p25));
+    line("innerBand", 1, "p25/p75").setData(points(fan.band_p75));
+    line("innerBand", 2, "p50").setData(points(fan.band_p50));
+    line("actual", 2, "actual").setData(points(fan.actual));
 
     chart.timeScale().fitContent();
 
@@ -100,7 +114,13 @@ export function EquityFanChart({ fan, height = 220 }: { fan: TradingEquityFan; h
       if (hostRef.current) chart.applyOptions({ width: hostRef.current.clientWidth });
     });
     observer.observe(hostRef.current);
+    const stopTheme = onThemePaint(() => {
+      chart.applyOptions(chartColors());
+      const colors = seriesColors();
+      recolor.forEach((apply) => apply(colors));
+    });
     return () => {
+      stopTheme();
       observer.disconnect();
       chart.remove();
     };

@@ -1,32 +1,30 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { chooseTheme, currentChoice, onChoiceChange } from "../themeRoot.ts";
-import { THEME_CHOICES, type ThemeChoice } from "./theme.ts";
-import { choiceClass } from "./choice";
-import { cardClass } from "./ui";
+import { readChoice, THEME_CHOICES, type ThemeChoice } from "./theme.ts";
+import { cardClass, inputClass } from "./ui";
 
-const LABEL: Record<ThemeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
+const LABEL: Record<ThemeChoice, string> = {
+  system: "System",
+  light: "Light",
+  dark: "Dark",
+  coastal: "Coastal",
+  parchment: "Parchment",
+  midnight: "Midnight",
+};
 
-/* How Aurelio looks in this browser: System, Light or Dark.
+export function ThemePicker() {
+  const choice = useSyncExternalStore(onChoiceChange, currentChoice);
+  return (
+    <label className="inline-flex flex-wrap items-center gap-x-2 text-xs text-ink-soft">
+      Theme
+      <select className={inputClass + " text-ink"} value={choice} onChange={(e) => chooseTheme(readChoice(e.target.value))}>
+        {THEME_CHOICES.map((c) => <option key={c} value={c}>{LABEL[c]}</option>)}
+      </select>
+    </label>
+  );
+}
 
-   Not a profile answer, and drawn apart from them on purpose. A profile
-   answer is saved with "Save profile" and goes to the database; this applies
-   on the press, is kept by the browser alone (themeRoot.ts) and is never
-   sent anywhere, so it sits in a card of its own, below the profile's save.
-
-   The three are toggle buttons in a group named "Theme", the pattern of the
-   Dashboard's chart and table switch: each named by its word, the one in use
-   pressed. */
 export default function ThemeSection() {
-  const [choice, setChoice] = useState<ThemeChoice>(currentChoice);
-
-  // A choice made in another tab of the app shows here too.
-  useEffect(() => onChoiceChange(setChoice), []);
-
-  function pick(next: ThemeChoice) {
-    chooseTheme(next);
-    setChoice(next);
-  }
-
   return (
     <section className={cardClass + " space-y-3 p-5"}>
       <h3 className="text-sm font-semibold text-ink">Theme</h3>
@@ -34,19 +32,7 @@ export default function ThemeSection() {
         How Aurelio looks in this browser. System follows your computer's light or dark
         setting.
       </p>
-      <div role="group" aria-label="Theme" className="flex flex-wrap gap-2">
-        {THEME_CHOICES.map((c) => (
-          <button
-            key={c}
-            type="button"
-            aria-pressed={choice === c}
-            onClick={() => pick(c)}
-            className={choiceClass(choice === c)}
-          >
-            {LABEL[c]}
-          </button>
-        ))}
-      </div>
+      <ThemePicker />
       <p className="text-xs text-ink-faint">
         Applies at once, and is kept in this browser only: it is not part of your profile,
         and “Save profile” does not keep it.

@@ -17,12 +17,12 @@
         } catch (refused) {
           choice = null;
         }
-        var dark =
-          choice === "dark" ||
-          (choice !== "light" &&
-            typeof window.matchMedia === "function" &&
-            window.matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+        if (["light", "dark", "coastal", "parchment", "midnight"].indexOf(choice) === -1) {
+          var dark = typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          choice = dark ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme", choice);
       })();
     </script>
     <title>Aurelio</title>

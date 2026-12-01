@@ -1,5 +1,5 @@
 /* One of a few answers to press, as classes (brief AY): the Profile's yes/no
-   questions and the Theme card.
+   questions and the Trading desk's book selector.
 
    The chosen one is filled with the olive tint, framed in the olive and
    underscored, so it is told from the others by more than its colour (WCAG

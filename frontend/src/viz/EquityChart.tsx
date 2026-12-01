@@ -6,6 +6,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { drawable, sortedUnique, type EquityPoint } from "./equityData";
+import { cssToken, onThemePaint } from "./chartTheme";
 
 /* An equity curve, drawn with lightweight-charts (v5 API, per the viz spike:
    chart.addSeries(AreaSeries, …), series typed ISeriesApi<"Area"> — and
@@ -18,14 +19,22 @@ import { drawable, sortedUnique, type EquityPoint } from "./equityData";
    snapshot); this component owns only "we cannot draw that".
 
    Colours: canvas 2d cannot read var(--color-…) strings, so the chart reads
-   the resolved token values once at creation. A theme switch while the chart
-   is mounted is not re-read — the spike's own constraint, acceptable because
-   the chart re-creates whenever its data identity changes anyway. */
+   resolved tokens when the theme is painted. */
 
-function cssToken(name: string, fallback: string): string {
-  if (typeof window === "undefined") return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
+function chartColors() {
+  const hair = cssToken("--color-hair", "#e5e0d4");
+  const rule = cssToken("--color-rule", "#cfc8b8");
+  return {
+    layout: { textColor: cssToken("--color-ink-soft", "#6f6a5f") },
+    grid: { vertLines: { color: hair }, horzLines: { color: hair } },
+    rightPriceScale: { borderColor: rule },
+    timeScale: { borderColor: rule },
+  };
+}
+
+function seriesColors() {
+  const accent = cssToken("--color-olive", "#5a6247");
+  return { lineColor: accent, topColor: accent + "33", bottomColor: accent + "05" };
 }
 
 export function EquityChart({
@@ -45,23 +54,19 @@ export function EquityChart({
 
   useEffect(() => {
     if (!canDraw || !hostRef.current) return;
+    const colors = chartColors();
     const chart: IChartApi = createChart(hostRef.current, {
+      ...colors,
       width: hostRef.current.clientWidth,
       height,
       layout: {
         background: { color: "transparent" },
-        textColor: cssToken("--color-ink-soft", "#6f6a5f"),
+        ...colors.layout,
         fontSize: 10,
         // The page's own face: a chart's axis is read beside the figures
         // around it, and a second typeface makes it a different document.
         fontFamily: "Archivo, sans-serif",
       },
-      grid: {
-        vertLines: { color: cssToken("--color-hair", "#e5e0d4") },
-        horzLines: { color: cssToken("--color-hair", "#e5e0d4") },
-      },
-      rightPriceScale: { borderColor: cssToken("--color-rule", "#cfc8b8") },
-      timeScale: { borderColor: cssToken("--color-rule", "#cfc8b8") },
       crosshair: {
         horzLine: { labelVisible: true },
       },
@@ -69,9 +74,7 @@ export function EquityChart({
     // One series, the olive accent — the dataviz rule for single-series
     // charts, the same hue the net-worth chart wears.
     const series = chart.addSeries(AreaSeries, {
-      lineColor: cssToken("--color-olive", "#5a6247"),
-      topColor: cssToken("--color-olive", "#5a6247") + "33",
-      bottomColor: cssToken("--color-olive", "#5a6247") + "05",
+      ...seriesColors(),
       lineWidth: 2,
       priceLineVisible: false,
     });
@@ -84,7 +87,12 @@ export function EquityChart({
       if (hostRef.current) chart.applyOptions({ width: hostRef.current.clientWidth });
     });
     observer.observe(hostRef.current);
+    const stopTheme = onThemePaint(() => {
+      chart.applyOptions(chartColors());
+      series.applyOptions(seriesColors());
+    });
     return () => {
+      stopTheme();
       observer.disconnect();
       chart.remove();
     };

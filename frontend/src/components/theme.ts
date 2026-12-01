@@ -10,14 +10,12 @@
    The choice lives in the browser's storage and nowhere else: it is how this
    browser shows the app, not a fact about the reader's money. */
 
-export type ThemeChoice = "system" | "light" | "dark";
-export type Theme = "light" | "dark";
+export const THEME_CHOICES = ["system", "light", "dark", "coastal", "parchment", "midnight"] as const;
+export type ThemeChoice = (typeof THEME_CHOICES)[number];
+export type Theme = Exclude<ThemeChoice, "system">;
 
 /** The browser storage key that keeps the choice. */
 export const THEME_KEY = "aurelio-theme";
-
-/** The three choices, in the order the Profile offers them. */
-export const THEME_CHOICES: readonly ThemeChoice[] = ["system", "light", "dark"];
 
 /** What the browser keeps for a choice: System keeps nothing, so a reader who
     never chose and one who chose System read back the same. */
@@ -25,10 +23,9 @@ export function storedValue(choice: ThemeChoice): string | null {
   return choice === "system" ? null : choice;
 }
 
-/** A stored value read back. Anything but "light" or "dark", nothing stored
-    included, is System. */
+/** Unknown or absent choices follow the system. */
 export function readChoice(stored: string | null | undefined): ThemeChoice {
-  return stored === "light" || stored === "dark" ? stored : "system";
+  return THEME_CHOICES.find((choice) => choice === stored) ?? "system";
 }
 
 /** The theme a choice paints, given whether the system asks for dark. */

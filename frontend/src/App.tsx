@@ -12,7 +12,7 @@ import Portfolio from "./components/Portfolio";
 import Records, { type RecordsPage } from "./components/Records";
 import Profile from "./components/Profile";
 import Goals from "./components/Goals";
-import ThemeSection from "./components/ThemeSection";
+import ThemeSection, { ThemePicker } from "./components/ThemeSection";
 import Analysis from "./components/Analysis";
 import ChatPanel from "./components/ChatPanel";
 import { Mark } from "./components/Emblem";
@@ -466,6 +466,9 @@ export default function App() {
                 </TabButton>
               ))}
             </nav>
+            <div className="sm:ml-auto">
+              <ThemePicker />
+            </div>
           </div>
         </header>
 

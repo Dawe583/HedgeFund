@@ -118,6 +118,56 @@ test("portfolio results show distinct stress metrics and flag synthetic data", a
   }
 });
 
+const holdout = {
+  protocol: "portfolio-replay-prospective-v1",
+  source: "prospective",
+  window_start: "2026-12-07",
+  window_end: "2027-06-07",
+  weeks: 26,
+  stress_drawdown_limit: .25,
+} as const;
+
+test("a pending portfolio holdout shows the frozen comparison, but no scores", async () => {
+  const [host, cleanup] = await render(React.createElement(PortfolioReplayCard, {
+    data: { state: "available", report: { ...holdout, evidence: "pending" } },
+  }));
+  try {
+    assert.match(host.textContent ?? "", /Prospective holdout pending — no results published/);
+    assert.match(host.textContent ?? "", /2026-12-07 to 2027-06-07/);
+    assert.match(host.textContent ?? "", /same-weight passive/);
+    assert.equal(host.querySelector("table"), null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a completed portfolio holdout separates benchmark excess from the allocation effect", async () => {
+  const [host, cleanup] = await render(React.createElement(PortfolioReplayCard, {
+    data: {
+      state: "available",
+      report: {
+        ...holdout, evidence: "completed",
+        input_sha256: "a".repeat(64), bars: 1092, gross_ceiling: 1, deployed_target: .9,
+        initial_cash: 10000, cases: [],
+        comparison: {
+          weekly_stress_trend: Array(26).fill(0), weekly_stress_passive: Array(26).fill(0),
+          stress_excess_return: .02, stress_passive_tilt_effect: -.05,
+          stress_lower_bound_2w: .01, stress_lower_bound_4w: .005, meets_research_hurdle: true,
+        },
+      },
+    },
+  }));
+  try {
+    assert.match(host.textContent ?? "", /met the research hurdle; independent replication is still needed/);
+    assert.match(host.textContent ?? "", /No strategy promotion/);
+    assert.match(host.textContent ?? "", /Stressed trend excess vs same-weight passive: \+2\.00 pp/);
+    assert.match(host.textContent ?? "", /\+1\.00 pp and \+0\.50 pp/);
+    assert.match(host.textContent ?? "", /Stressed passive crypto tilt vs balanced passive: -5\.00 pp/);
+  } finally {
+    cleanup();
+  }
+});
+
 const SIGNALS = {
   date: "2026-11-26",
   signals: [

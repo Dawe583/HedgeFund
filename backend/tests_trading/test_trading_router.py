@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.routers.trading import HEARTBEAT_ALIVE_S, get_trading_db, router
 from trading.config import get_settings
-from trading.portfolio_replay import build_report, fixture
+from trading.portfolio_replay import build_report, fixture, pending_report
 from trading.models import (
     BacktestRun,
     BacktestValidation,
@@ -67,6 +67,19 @@ def test_portfolio_replay_reads_only_a_validated_configured_report(client, tmp_p
     report["cases"][0]["base"]["peak_gross"] = 1.01
     path.write_text(json.dumps(report))
     assert c.get(url).json() == {"state": "invalid", "report": None}
+
+
+def test_portfolio_replay_exposes_only_the_frozen_pending_window(client, tmp_path, monkeypatch):
+    c, _ = client
+    monkeypatch.setattr(get_settings(), "data_dir", str(tmp_path))
+    url = "/api/trading/portfolio-replay"
+    path = tmp_path / "portfolio-replay.json"
+    report = pending_report()
+    path.write_text(json.dumps(report))
+    assert c.get(url).json() == {"state": "available", "report": report}
+    for change in ({"window_end": "2027-06-08"}, {"cases": []}, {"evidence": "completed"}):
+        path.write_text(json.dumps(report | change))
+        assert c.get(url).json() == {"state": "invalid", "report": None}
 
 
 def _write_verdict(sf, verdict="rejected", seed=42):

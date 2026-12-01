@@ -4,6 +4,7 @@ import type { Schemas } from "../api/types";
 import { cardClass, statLabelClass } from "./ui";
 
 const percent = (x: number) => `${(x * 100).toFixed(2)}%`;
+const points = (x: number) => `${x > 0 ? "+" : ""}${(x * 100).toFixed(2)} pp`;
 const cash = (x: number) => new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD",
 }).format(x);
@@ -33,12 +34,41 @@ export function PortfolioReplayCard({ data, failed = false }: {
         <p className={statLabelClass}>Research · Read only</p>
         <h4 id="portfolio-replay-title" className="font-display text-2xl leading-tight text-ink">Low-leverage portfolio replay</h4>
       </div>
-      {report ? (
+      {report?.evidence === "pending" ? (
         <>
-          <p className="text-sm text-ink-soft">
-            {report.source === "synthetic" ? "Synthetic fixture — not market data." : "Cached market inputs — not verified as a fresh holdout."}{" "}
-            Insufficient evidence for strategy promotion.
+          <p className="text-sm text-ink-soft">Prospective holdout pending — no results published.</p>
+          <p className="text-xs text-ink-soft">
+            {report.window_start} to {report.window_end} (exclusive, UTC) · {report.weeks} weeks.
+            The frozen test compares crypto-tilted trend with same-weight passive under stress,
+            with a marked drawdown limit below {percent(report.stress_drawdown_limit)}.
           </p>
+        </>
+      ) : report ? (
+        <>
+          {report.evidence === "completed" ? (
+            <div className="space-y-1 text-sm text-ink-soft">
+              <p>
+                Prospective holdout completed — {report.comparison.meets_research_hurdle
+                  ? "met the research hurdle; independent replication is still needed."
+                  : "did not meet the research hurdle."}{" "}
+                No strategy promotion.
+              </p>
+              <p>
+                Stressed trend excess vs same-weight passive: {points(report.comparison.stress_excess_return)}.
+                {" "}95% lower bounds (2- and 4-week blocks): {points(report.comparison.stress_lower_bound_2w)}
+                {" "}and {points(report.comparison.stress_lower_bound_4w)}.
+              </p>
+              <p>
+                Stressed passive crypto tilt vs balanced passive: {points(report.comparison.stress_passive_tilt_effect)}.
+                {" "}Marked stress drawdown limit: below {percent(report.stress_drawdown_limit)}.
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-ink-soft">
+              {report.source === "synthetic" ? "Synthetic fixture — not market data." : "Cached market inputs — not verified as a fresh holdout."}{" "}
+              Insufficient evidence for strategy promotion.
+            </p>
+          )}
           <p className="text-xs text-ink-soft">
             {report.window_start} to {report.window_end} (exclusive) · BTC and SP500 perpetuals · {report.gross_ceiling}× gross ceiling
           </p>

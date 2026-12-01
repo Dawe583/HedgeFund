@@ -7270,6 +7270,115 @@ export interface components {
             rule: "trend" | "passive" | "cash";
             stress: components["schemas"]["TradingPortfolioMetrics"];
         };
+        /** TradingPortfolioComparison */
+        TradingPortfolioComparison: {
+            /** Meets Research Hurdle */
+            meets_research_hurdle: boolean;
+            /** Stress Excess Return */
+            stress_excess_return: number;
+            /** Stress Lower Bound 2W */
+            stress_lower_bound_2w: number;
+            /** Stress Lower Bound 4W */
+            stress_lower_bound_4w: number;
+            /** Stress Passive Tilt Effect */
+            stress_passive_tilt_effect: number;
+            /** Weekly Stress Passive */
+            weekly_stress_passive: number[];
+            /** Weekly Stress Trend */
+            weekly_stress_trend: number[];
+        };
+        /** TradingPortfolioHoldoutCompleted */
+        TradingPortfolioHoldoutCompleted: {
+            /** Bars */
+            bars: number;
+            /** Cases */
+            cases: components["schemas"]["TradingPortfolioCase"][];
+            comparison: components["schemas"]["TradingPortfolioComparison"];
+            /** Deployed Target */
+            deployed_target: number;
+            /**
+             * Evidence
+             * @constant
+             */
+            evidence: "completed";
+            /**
+             * Gross Ceiling
+             * @constant
+             */
+            gross_ceiling: 1;
+            /** Initial Cash */
+            initial_cash: number;
+            /** Input Sha256 */
+            input_sha256: string;
+            /**
+             * Protocol
+             * @constant
+             */
+            protocol: "portfolio-replay-prospective-v1";
+            /**
+             * Source
+             * @constant
+             */
+            source: "prospective";
+            /**
+             * Stress Drawdown Limit
+             * @constant
+             */
+            stress_drawdown_limit: 0.25;
+            /**
+             * Weeks
+             * @constant
+             */
+            weeks: 26;
+            /**
+             * Window End
+             * Format: date
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date
+             */
+            window_start: string;
+        };
+        /** TradingPortfolioHoldoutPending */
+        TradingPortfolioHoldoutPending: {
+            /**
+             * Evidence
+             * @constant
+             */
+            evidence: "pending";
+            /**
+             * Protocol
+             * @constant
+             */
+            protocol: "portfolio-replay-prospective-v1";
+            /**
+             * Source
+             * @constant
+             */
+            source: "prospective";
+            /**
+             * Stress Drawdown Limit
+             * @constant
+             */
+            stress_drawdown_limit: 0.25;
+            /**
+             * Weeks
+             * @constant
+             */
+            weeks: 26;
+            /**
+             * Window End
+             * Format: date
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date
+             */
+            window_start: string;
+        };
         /** TradingPortfolioMetrics */
         TradingPortfolioMetrics: {
             /** Avg Crypto Exposure */
@@ -7289,7 +7398,8 @@ export interface components {
         };
         /** TradingPortfolioReplay */
         TradingPortfolioReplay: {
-            report?: components["schemas"]["TradingPortfolioReport"] | null;
+            /** Report */
+            report?: components["schemas"]["TradingPortfolioReport"] | components["schemas"]["TradingPortfolioHoldoutPending"] | components["schemas"]["TradingPortfolioHoldoutCompleted"] | null;
             /**
              * State
              * @enum {string}

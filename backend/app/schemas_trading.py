@@ -17,9 +17,13 @@ branches are explicit null, never omitted keys; the verdict is lowercase
 from __future__ import annotations
 
 import datetime as dt
+from math import isclose, prod
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
+from trading.portfolio_replay import (
+    HOLDOUT_END, HOLDOUT_START, HOLDOUT_WEEKS, STRESS_DRAWDOWN_LIMIT,
+)
 
 TradingVenue = Literal["default", "hyperliquid"]
 
@@ -42,9 +46,7 @@ class TradingPortfolioCase(BaseModel):
     stress: TradingPortfolioMetrics
 
 
-class TradingPortfolioReport(BaseModel):
-    protocol: Literal["portfolio-replay-v1"]
-    source: Literal["synthetic", "cached"]
+class _TradingPortfolioResults(BaseModel):
     window_start: dt.date
     window_end: dt.date
     input_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -52,7 +54,6 @@ class TradingPortfolioReport(BaseModel):
     gross_ceiling: Literal[1.0]
     initial_cash: FiniteFloat = Field(gt=0)
     deployed_target: FiniteFloat = Field(gt=0, le=1)
-    evidence: Literal["insufficient_data"]
     cases: list[TradingPortfolioCase] = Field(min_length=5, max_length=5)
 
     @model_validator(mode="after")
@@ -68,9 +69,72 @@ class TradingPortfolioReport(BaseModel):
         return self
 
 
+class TradingPortfolioReport(_TradingPortfolioResults):
+    protocol: Literal["portfolio-replay-v1"]
+    source: Literal["synthetic", "cached"]
+    evidence: Literal["insufficient_data"]
+
+
+class _TradingPortfolioHoldout(BaseModel):
+    protocol: Literal["portfolio-replay-prospective-v1"]
+    source: Literal["prospective"]
+    window_start: dt.date
+    window_end: dt.date
+    weeks: Literal[HOLDOUT_WEEKS]
+    stress_drawdown_limit: Literal[STRESS_DRAWDOWN_LIMIT]
+
+    @model_validator(mode="after")
+    def verify_window(self):
+        if (self.window_start.isoformat(), self.window_end.isoformat()) != (HOLDOUT_START, HOLDOUT_END):
+            raise ValueError("prospective window is fixed")
+        return self
+
+
+class TradingPortfolioHoldoutPending(_TradingPortfolioHoldout):
+    model_config = {"extra": "forbid"}
+
+    evidence: Literal["pending"]
+
+
+class TradingPortfolioComparison(BaseModel):
+    weekly_stress_trend: list[FiniteFloat] = Field(min_length=HOLDOUT_WEEKS, max_length=HOLDOUT_WEEKS)
+    weekly_stress_passive: list[FiniteFloat] = Field(min_length=HOLDOUT_WEEKS, max_length=HOLDOUT_WEEKS)
+    stress_excess_return: FiniteFloat
+    stress_passive_tilt_effect: FiniteFloat
+    stress_lower_bound_2w: FiniteFloat
+    stress_lower_bound_4w: FiniteFloat
+    meets_research_hurdle: bool
+
+
+class TradingPortfolioHoldoutCompleted(_TradingPortfolioHoldout, _TradingPortfolioResults):
+    evidence: Literal["completed"]
+    comparison: TradingPortfolioComparison
+
+    @model_validator(mode="after")
+    def verify_comparison(self):
+        pair = self.comparison
+        trend, passive = self.cases[2].stress, self.cases[3].stress
+        for weekly, result in ((pair.weekly_stress_trend, trend), (pair.weekly_stress_passive, passive)):
+            if min(weekly) <= -1 or not isclose(prod(1 + r for r in weekly) - 1, result.net_return, abs_tol=1e-12):
+                raise ValueError("weekly returns do not reconcile with the stress book")
+        excess = trend.net_return - passive.net_return
+        tilt = passive.net_return - self.cases[1].stress.net_return
+        hurdle = min(excess, pair.stress_lower_bound_2w, pair.stress_lower_bound_4w) > 0 and (
+            trend.max_drawdown < STRESS_DRAWDOWN_LIMIT
+        )
+        if (not isclose(excess, pair.stress_excess_return, abs_tol=1e-12)
+                or not isclose(tilt, pair.stress_passive_tilt_effect, abs_tol=1e-12)
+                or pair.meets_research_hurdle != hurdle):
+            raise ValueError("prospective comparison does not reconcile with the stress results")
+        return self
+
+
+TradingPortfolioArtifact = TradingPortfolioReport | TradingPortfolioHoldoutPending | TradingPortfolioHoldoutCompleted
+
+
 class TradingPortfolioReplay(BaseModel):
     state: Literal["absent", "invalid", "available"]
-    report: TradingPortfolioReport | None = None
+    report: TradingPortfolioArtifact | None = None
 
 
 class TradingStatus(BaseModel):

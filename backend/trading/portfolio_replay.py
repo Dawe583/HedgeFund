@@ -17,6 +17,15 @@ DEPLOYED = 0.90
 PROFILES = {"balanced": 0.25, "crypto_tilted": 0.50}
 COSTS = {"base": (9.5, 14), "stress": (24.5, 47)}
 PROTOCOL = "portfolio-replay-v1"
+PROSPECTIVE_PROTOCOL = "portfolio-replay-prospective-v1"
+HOLDOUT_START = "2026-12-07"
+HOLDOUT_END = "2027-06-07"
+WEEK = 7 * DAY
+HOLDOUT_WEEKS = 26
+STRESS_DRAWDOWN_LIMIT = .25
+BLOCK_SIZES = (2, 4)
+BOOTSTRAP_DRAWS = 20_000
+BOOTSTRAP_SEED = 20261207
 
 
 def fingerprint(raw: bytes) -> str:
@@ -25,6 +34,23 @@ def fingerprint(raw: bytes) -> str:
 
 def _date(ts: int) -> datetime:
     return datetime.fromtimestamp(ts / 1000, tz=UTC)
+
+
+def holdout_bounds() -> tuple[int, int]:
+    return tuple(int(datetime.fromisoformat(day).replace(tzinfo=UTC).timestamp() * 1000)
+                 for day in (HOLDOUT_START, HOLDOUT_END))
+
+
+def holdout_closed() -> bool:
+    return datetime.now(UTC) >= _date(holdout_bounds()[1])
+
+
+def pending_report() -> dict:
+    return {
+        "protocol": PROSPECTIVE_PROTOCOL, "source": "prospective", "evidence": "pending",
+        "window_start": HOLDOUT_START, "window_end": HOLDOUT_END,
+        "weeks": HOLDOUT_WEEKS, "stress_drawdown_limit": STRESS_DRAWDOWN_LIMIT,
+    }
 
 
 def read_tape(raw: bytes, start: int, end: int) -> np.ndarray:
@@ -77,7 +103,7 @@ def _target_notional(equity, current, weights, fee_rate):
     return weights * low
 
 
-def replay(tape, signals, weights, bps) -> dict:
+def replay(tape, signals, weights, bps, *, weekly_nav: list[float] | None = None) -> dict:
     cash = peak = INITIAL_CASH
     units = np.zeros(len(ASSETS))
     fees = funding = turnover = drawdown = peak_gross = crypto_sum = 0.0
@@ -120,7 +146,8 @@ def replay(tape, signals, weights, bps) -> dict:
             cash += delta
             funding += delta
             mark(opened)
-        crypto_sum += units[0] * closed[0] / mark(closed)
+        equity = mark(closed)
+        crypto_sum += units[0] * closed[0] / equity
         if i == len(tape) - 1:
             liquidation = units * closed
             if np.any((liquidation > 0) & (bar[:, 5] <= 0)):
@@ -130,7 +157,9 @@ def replay(tape, signals, weights, bps) -> dict:
             turnover += liquidation.sum()
             fees += cost
             units.fill(0)
-            mark(closed)
+            equity = mark(closed)
+        if weekly_nav is not None and (i + 1) % (WEEK // BAR) == 0:
+            weekly_nav.append(float(equity))
     return {
         "net_return": cash / INITIAL_CASH - 1, "max_drawdown": drawdown,
         "peak_gross": peak_gross, "avg_crypto_exposure": crypto_sum / len(tape),
@@ -139,27 +168,78 @@ def replay(tape, signals, weights, bps) -> dict:
     }
 
 
-def build_report(raw: bytes, start: int, end: int, *, synthetic: bool) -> dict:
+def _evaluate(raw: bytes, start: int, end: int, *, weekly: bool = False) -> tuple[dict, dict]:
     tape = read_tape(raw, start, end)
     trend = targets(tape)
     first = WARMUP // BAR
     tape = tape[first:]
     cases = []
+    returns = {}
     for profile, crypto in PROFILES.items():
         weights = DEPLOYED * np.array([crypto, 1 - crypto])
         for rule, signals in (("trend", trend[first:]), ("passive", np.ones(tape.shape[:2]))):
+            nav = [INITIAL_CASH] if weekly and profile == "crypto_tilted" else None
             cases.append({
                 "profile": profile, "rule": rule, "crypto_target": crypto * DEPLOYED,
-                **{cost: replay(tape, signals, weights, bps) for cost, bps in COSTS.items()},
+                **{cost: replay(tape, signals, weights, bps, weekly_nav=nav if cost == "stress" else None)
+                   for cost, bps in COSTS.items()},
             })
+            if nav is not None:
+                wealth = np.asarray(nav)
+                returns[rule] = (wealth[1:] / wealth[:-1] - 1).tolist()
     flat = replay(tape, np.zeros(tape.shape[:2]), np.zeros(len(ASSETS)), COSTS["base"])
     cases.append({"profile": "cash", "rule": "cash", "crypto_target": 0, "base": flat, "stress": flat})
     return {
-        "protocol": PROTOCOL, "source": "synthetic" if synthetic else "cached",
         "window_start": _date(start).date().isoformat(), "window_end": _date(end).date().isoformat(),
         "input_sha256": fingerprint(raw), "bars": len(tape), "gross_ceiling": GROSS_LIMIT,
         "initial_cash": INITIAL_CASH, "deployed_target": DEPLOYED,
-        "evidence": "insufficient_data", "cases": cases,
+        "cases": cases,
+    }, returns
+
+
+def build_report(raw: bytes, start: int, end: int, *, synthetic: bool) -> dict:
+    report, _ = _evaluate(raw, start, end)
+    return {
+        **report, "protocol": PROTOCOL, "source": "synthetic" if synthetic else "cached",
+        "evidence": "insufficient_data",
+    }
+
+
+def paired_lower_bounds(trend, passive) -> tuple[float, float]:
+    trend, passive = np.array(trend), np.array(passive)
+    n = HOLDOUT_WEEKS
+    if trend.shape != (n,) or passive.shape != (n,):
+        raise ValueError("paired returns must cover all 26 weeks")
+    rng = np.random.default_rng(BOOTSTRAP_SEED)
+    bounds = []
+    for block in BLOCK_SIZES:
+        starts = rng.integers(n, size=(BOOTSTRAP_DRAWS, -(-n // block)))
+        indices = ((starts[..., None] + np.arange(block)) % n).reshape(BOOTSTRAP_DRAWS, -1)[:, :n]
+        excess = np.prod(1 + trend[indices], axis=1) - np.prod(1 + passive[indices], axis=1)
+        bounds.append(float(np.quantile(excess, .05)))
+    return bounds[0], bounds[1]
+
+
+def build_holdout_report(raw: bytes) -> dict:
+    if not holdout_closed():
+        raise ValueError(f"Holdout is sealed until {HOLDOUT_END} 00:00 UTC")
+    report, returns = _evaluate(raw, *holdout_bounds(), weekly=True)
+    cases = {(case["profile"], case["rule"]): case["stress"] for case in report["cases"]}
+    trend = cases["crypto_tilted", "trend"]
+    passive = cases["crypto_tilted", "passive"]
+    lower_2, lower_4 = paired_lower_bounds(returns["trend"], returns["passive"])
+    excess = trend["net_return"] - passive["net_return"]
+    return {
+        **report, **pending_report(), "evidence": "completed",
+        "comparison": {
+            "weekly_stress_trend": returns["trend"], "weekly_stress_passive": returns["passive"],
+            "stress_excess_return": excess,
+            "stress_passive_tilt_effect": passive["net_return"] - cases["balanced", "passive"]["net_return"],
+            "stress_lower_bound_2w": lower_2, "stress_lower_bound_4w": lower_4,
+            "meets_research_hurdle": bool(
+                min(excess, lower_2, lower_4) > 0 and trend["max_drawdown"] < STRESS_DRAWDOWN_LIMIT
+            ),
+        },
     }
 
 

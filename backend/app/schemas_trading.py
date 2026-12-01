@@ -527,11 +527,25 @@ class TradingRiskPolicyDefault(BaseModel):
     flatten_on_kill: bool
 
 
+class TradingAssetClassBudget(BaseModel):
+    asset_class: str
+    max_gross_exposure: float
+
+
+class TradingDeskRiskBudget(BaseModel):
+    """Desk-wide gross and asset-class ceilings, as multiples of desk equity."""
+
+    max_gross_exposure: float
+    asset_class_caps: list[TradingAssetClassBudget]
+    applies_to: str
+
+
 class TradingRiskPolicy(BaseModel):
     """GET /api/trading/risk-policy — declared asset-class risk budgets and modest leverage caps."""
 
     policy_version: str
     profiles: list[TradingRiskProfileSpec]
+    desk_budget: TradingDeskRiskBudget
     default_unregistered: TradingRiskPolicyDefault
 
 

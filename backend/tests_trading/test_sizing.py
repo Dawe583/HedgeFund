@@ -186,7 +186,7 @@ def session_factory(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _two_bot_desk(session_factory, cfg_a, cfg_b):
+def _two_bot_desk(session_factory, cfg_a, cfg_b, risk_profile=None):
     """Boot a two-bot desk on identical replayed tapes and wait until both
     bots' entries are decided (fill OR veto). Modeled directly on
     test_desk.py's in-process multi-symbol test — nothing mocked."""
@@ -204,8 +204,10 @@ def _two_bot_desk(session_factory, cfg_a, cfg_b):
     raw.index = pd.date_range(start, periods=len(raw), freq="4h", tz="UTC")
 
     specs = [
-        DeskSpec(bot="bot_a", symbol="BTCUSDT", timeframe="4h", strategy_cls=BarOneFifty, bt_config=cfg_a),
-        DeskSpec(bot="bot_b", symbol="ETHUSDT", timeframe="4h", strategy_cls=BarOneFifty, bt_config=cfg_b),
+        DeskSpec(bot="bot_a", symbol="BTCUSDT", timeframe="4h", strategy_cls=BarOneFifty, bt_config=cfg_a,
+                 risk_profile=risk_profile),
+        DeskSpec(bot="bot_b", symbol="ETHUSDT", timeframe="4h", strategy_cls=BarOneFifty, bt_config=cfg_b,
+                 risk_profile=risk_profile),
     ]
     desk = DeskNode(specs=specs, session_factory=session_factory, seed_history=lambda s, t: [])
     desk.build()
@@ -287,3 +289,37 @@ def test_desk_gross_cap_vetoes_second_symbol(session_factory):
     # the loser's veto must show the winner's exposure in the book —
     # desk-wide truth, not a per-bot blind spot
     assert vetoes[vetoed_bot][0]["gross_notional_open"] > 0
+
+
+def test_declared_profiles_bind_the_desk_wide_budget(session_factory):
+    """Per-strategy caps wide enough for both ~2.3x entries (4.6x < 8x gross),
+    but declared risk profiles also bind the desk budget (3.5x of desk
+    equity): exactly one entry opens and the other is vetoed with
+    desk_gross_budget and the desk's numbers."""
+    from trading.risk_policy import DESK_RISK_BUDGET
+
+    cfg = BTConfig(fee_pct=0.0, slippage_bps=0.0, max_symbol_exposure=4.0, max_gross_exposure=8.0)
+    desk = _two_bot_desk(session_factory, cfg, cfg, risk_profile="crypto_high_risk")
+    entries = {
+        bot: [f for f in desk.states[bot].fills if f["role"] == "entry"]
+        for bot in ("bot_a", "bot_b")
+    }
+    vetoes = {bot: desk.states[bot].vetoes for bot in ("bot_a", "bot_b")}
+    assert sum(1 for bot in entries if entries[bot]) == 1
+    vetoed_bot = next(bot for bot in vetoes if vetoes[bot])
+    veto = vetoes[vetoed_bot][0]
+    assert veto["reason"] == "desk_gross_budget"
+    assert veto["asset_class"] == "crypto"
+    assert veto["desk_gross_cap"] == pytest.approx(DESK_RISK_BUDGET.max_gross_exposure)
+    assert veto["desk_gross_open"] > 0
+    assert veto["notional"] + veto["desk_gross_open"] > veto["desk_equity"] * veto["desk_gross_cap"]
+
+
+def test_legacy_specs_keep_per_strategy_caps_only(session_factory):
+    """Without a declared profile the desk budget does not apply: the same
+    wide per-strategy caps let both entries open."""
+    cfg = BTConfig(fee_pct=0.0, slippage_bps=0.0, max_symbol_exposure=4.0, max_gross_exposure=8.0)
+    desk = _two_bot_desk(session_factory, cfg, cfg)
+    for bot in ("bot_a", "bot_b"):
+        assert [f for f in desk.states[bot].fills if f["role"] == "entry"], bot
+        assert desk.states[bot].vetoes == []

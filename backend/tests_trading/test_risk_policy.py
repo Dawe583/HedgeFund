@@ -246,6 +246,7 @@ def test_registry_enforces_validation_risk_parity_and_threads_bt_config_to_desk(
     assert specs[0].bt_config.leverage == pytest.approx(1.75)
     assert specs[0].bt_config.max_gross_exposure == pytest.approx(3.5)
     assert specs[0].bt_config.killswitch_dd_pct == pytest.approx(0.25)
+    assert specs[0].risk_profile == "crypto_high_risk"
 
 
 def test_trading_api_exposes_risk_policy_and_version_risk_summary():
@@ -302,6 +303,12 @@ def test_trading_api_exposes_risk_policy_and_version_risk_summary():
             ]
             assert policy["profiles"][0]["max_leverage"] == pytest.approx(2.0)
             assert policy["default_unregistered"]["leverage"] == pytest.approx(1.0)
+            assert policy["desk_budget"]["max_gross_exposure"] == pytest.approx(3.5)
+            assert {c["asset_class"]: c["max_gross_exposure"] for c in policy["desk_budget"]["asset_class_caps"]} == {
+                "crypto": pytest.approx(3.5),
+                "equity": pytest.approx(2.0),
+                "commodity": pytest.approx(2.0),
+            }
 
             reg_resp = client.get("/api/trading/registry")
             assert reg_resp.status_code == 200
@@ -329,3 +336,55 @@ def test_version_risk_summary_matches_profile_metadata():
     assert summary["label"] == RISK_PROFILES["multi_asset_modest"].label
     assert summary["approved_leverage"] == pytest.approx(1.25)
     assert summary["max_leverage"] == pytest.approx(1.5)
+
+
+def test_desk_budget_derives_from_the_most_aggressive_declared_profiles():
+    from trading.risk_policy import DESK_RISK_BUDGET, derive_desk_budget
+
+    assert DESK_RISK_BUDGET.max_gross_exposure == pytest.approx(
+        max(p.max_gross_exposure for p in RISK_PROFILES.values())
+    )
+    assert DESK_RISK_BUDGET.cap_for("crypto") == pytest.approx(3.5)
+    assert DESK_RISK_BUDGET.cap_for("equity") == pytest.approx(2.0)
+    assert DESK_RISK_BUDGET.cap_for("commodity") == pytest.approx(2.0)
+    crypto_only = derive_desk_budget([RISK_PROFILES["crypto_standard"]])
+    assert dict(crypto_only.asset_class_caps) == {"crypto": pytest.approx(3.0)}
+
+
+def test_desk_budget_rejects_impossible_configs():
+    from trading.risk_policy import DeskRiskBudget
+
+    with pytest.raises(ValueError):
+        DeskRiskBudget(max_gross_exposure=0.0, asset_class_caps=())
+    with pytest.raises(ValueError):
+        DeskRiskBudget(max_gross_exposure=2.0, asset_class_caps=(("crypto", 2.5),))
+    with pytest.raises(ValueError):
+        DeskRiskBudget(max_gross_exposure=2.0, asset_class_caps=(("fx", 1.0),))
+
+
+def test_desk_budget_verdict_measures_gross_and_asset_class_against_desk_equity():
+    from trading.kernel import ExposureBook
+    from trading.risk_policy import DeskRiskBudget
+
+    budget = DeskRiskBudget(max_gross_exposure=3.0, asset_class_caps=(("crypto", 3.0), ("equity", 1.5)))
+    book = ExposureBook()
+    book.add("BTCUSDT-PERP.SIM", "o1", 1_000.0)
+    book.add("SPY.SIM", "o2", 1_200.0)
+    assert book.asset_class_notional("crypto") == pytest.approx(1_000.0)
+    assert book.asset_class_notional("equity") == pytest.approx(1_200.0)
+
+    # crypto fits its sleeve and the desk total
+    assert budget.verdict(book, "ETHUSDT-PERP.SIM", 700.0, 1_000.0) is None
+    # equity sleeve full even though the desk total has room
+    veto = budget.verdict(book, "QQQ.SIM", 400.0, 1_000.0)
+    assert veto["reason"] == "asset_class_budget"
+    assert veto["asset_class"] == "equity"
+    assert veto["asset_class_open"] == pytest.approx(1_200.0)
+    assert veto["asset_class_cap"] == pytest.approx(1.5)
+    # desk total binds before the crypto sleeve
+    veto = budget.verdict(book, "ETHUSDT-PERP.SIM", 900.0, 1_000.0)
+    assert veto["reason"] == "desk_gross_budget"
+    assert veto["desk_gross_open"] == pytest.approx(2_200.0)
+    # a desk that lost money gets proportionally less room
+    assert budget.verdict(book, "ETHUSDT-PERP.SIM", 700.0, 900.0)["reason"] == "desk_gross_budget"
+    assert budget.verdict(book, "ETHUSDT-PERP.SIM", 1.0, 0.0)["reason"] == "desk_equity_nonpositive"

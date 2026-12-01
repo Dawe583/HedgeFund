@@ -302,12 +302,99 @@ def version_risk_summary(
     }
 
 
+@dataclass(frozen=True)
+class DeskRiskBudget:
+    """Desk-wide gross and asset-class budgets, measured against desk equity.
+
+    Per-strategy caps compare one bot's entry with that bot's own equity, so
+    several declared strategies could together carry far more than modest
+    leverage. This budget is the portfolio-level contract: total gross notional
+    and each asset class's gross notional, divided by the summed equity of
+    every bot on the desk. Crypto keeps the larger sleeve; the total stays
+    modest. A breach vetoes the entry with its numbers; it is never resized.
+    """
+
+    max_gross_exposure: float
+    asset_class_caps: tuple[tuple[str, float], ...]
+
+    def __post_init__(self):
+        caps = dict(self.asset_class_caps)
+        if not (math.isfinite(self.max_gross_exposure) and self.max_gross_exposure > 0):
+            raise ValueError("desk gross budget must be finite and positive")
+        for asset_class, cap in caps.items():
+            if asset_class not in (ASSET_CLASS_CRYPTO, ASSET_CLASS_EQUITY, ASSET_CLASS_COMMODITY):
+                raise ValueError(f"unknown asset class {asset_class!r}")
+            if not (math.isfinite(cap) and 0 < cap <= self.max_gross_exposure):
+                raise ValueError(
+                    f"{asset_class} budget {cap!r} must be positive and at most the desk gross budget"
+                )
+
+    def cap_for(self, asset_class: str) -> float:
+        return dict(self.asset_class_caps).get(asset_class, self.max_gross_exposure)
+
+    def verdict(self, book, instrument_id: str, notional: float, desk_equity: float) -> dict | None:
+        """None when the entry fits; otherwise the veto with its inputs."""
+        asset_class = classify_asset_class(instrument_id)
+        gross_open = book.gross_notional()
+        class_open = book.asset_class_notional(asset_class)
+        reason = None
+        if not (math.isfinite(desk_equity) and desk_equity > 0):
+            reason = "desk_equity_nonpositive"
+        elif notional + gross_open > desk_equity * self.max_gross_exposure:
+            reason = "desk_gross_budget"
+        elif notional + class_open > desk_equity * self.cap_for(asset_class):
+            reason = "asset_class_budget"
+        if reason is None:
+            return None
+        return {
+            "reason": reason,
+            "instrument": instrument_id,
+            "asset_class": asset_class,
+            "notional": notional,
+            "desk_equity": desk_equity,
+            "desk_gross_open": gross_open,
+            "asset_class_open": class_open,
+            "desk_gross_cap": self.max_gross_exposure,
+            "asset_class_cap": self.cap_for(asset_class),
+        }
+
+    def to_spec_dict(self) -> dict:
+        return {
+            "max_gross_exposure": self.max_gross_exposure,
+            "asset_class_caps": [
+                {"asset_class": asset_class, "max_gross_exposure": cap}
+                for asset_class, cap in self.asset_class_caps
+            ],
+            "applies_to": "declared risk profiles on the paper desk",
+        }
+
+
+def derive_desk_budget(profiles: Iterable[RiskProfile]) -> DeskRiskBudget:
+    """The desk can never carry more than the most aggressive declared profile
+    allows: total gross is the largest profile gross, and each asset class is
+    capped by the largest gross of a profile that may trade it."""
+    profiles = tuple(profiles)
+    caps = []
+    for asset_class in (ASSET_CLASS_CRYPTO, ASSET_CLASS_EQUITY, ASSET_CLASS_COMMODITY):
+        allowed = [p.max_gross_exposure for p in profiles if asset_class in p.allowed_asset_classes]
+        if allowed:
+            caps.append((asset_class, max(allowed)))
+    return DeskRiskBudget(
+        max_gross_exposure=max(p.max_gross_exposure for p in profiles),
+        asset_class_caps=tuple(caps),
+    )
+
+
+DESK_RISK_BUDGET = derive_desk_budget(RISK_PROFILES.values())
+
+
 def risk_policy_summary() -> dict:
     """Read-only summary of all declared asset-class risk profiles."""
     default_cfg = BTConfig()
     return {
-        "policy_version": "risk-policy-v1",
+        "policy_version": "risk-policy-v2",
         "profiles": [RISK_PROFILES[k].to_spec_dict() for k in PROFILE_ORDER],
+        "desk_budget": DESK_RISK_BUDGET.to_spec_dict(),
         "default_unregistered": {
             "leverage": default_cfg.leverage,
             "risk_per_trade": default_cfg.risk_per_trade,

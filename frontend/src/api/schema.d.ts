@@ -6815,6 +6815,13 @@ export interface components {
             /** State */
             state: string;
         };
+        /** TradingAssetClassBudget */
+        TradingAssetClassBudget: {
+            /** Asset Class */
+            asset_class: string;
+            /** Max Gross Exposure */
+            max_gross_exposure: number;
+        };
         /**
          * TradingBotDivergence
          * @description One bot's divergence picture: the declared budget, the live feed
@@ -7042,6 +7049,18 @@ export interface components {
             signal_time?: string | null;
             /** Symbol */
             symbol: string;
+        };
+        /**
+         * TradingDeskRiskBudget
+         * @description Desk-wide gross and asset-class ceilings, as multiples of desk equity.
+         */
+        TradingDeskRiskBudget: {
+            /** Applies To */
+            applies_to: string;
+            /** Asset Class Caps */
+            asset_class_caps: components["schemas"]["TradingAssetClassBudget"][];
+            /** Max Gross Exposure */
+            max_gross_exposure: number;
         };
         /**
          * TradingDivergenceDistribution
@@ -7662,6 +7681,7 @@ export interface components {
          */
         TradingRiskPolicy: {
             default_unregistered: components["schemas"]["TradingRiskPolicyDefault"];
+            desk_budget: components["schemas"]["TradingDeskRiskBudget"];
             /** Policy Version */
             policy_version: string;
             /** Profiles */

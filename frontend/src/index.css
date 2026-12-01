@@ -171,15 +171,11 @@
    from the system's preference (components/theme.ts holds the rule), and
    themeRoot.ts keeps it in step. The light values above are never touched.
 
-   `color-scheme: dark` makes the browser draw its own parts for a dark page:
-   a date's calendar icon, a number's spin buttons, a select's open list, a
-   datalist's suggestions, the scrollbars. The mark's gold is the same in
-   both themes.
+   index.html sets the color scheme and canvas background before these
+   tokens load.
    ============================================================ */
 @layer base {
   :root[data-theme="dark"] {
-    color-scheme: dark;
-
     --color-ground: #231e19;
     --color-surface: #2a241e;
     --color-tint: #322b24;
@@ -250,8 +246,6 @@
   }
 
   :root[data-theme="midnight"] {
-    color-scheme: dark;
-
     --color-ground: #171c2b;
     --color-surface: #1e2537;
     --color-tint: #282f43;
@@ -331,11 +325,20 @@
   }
 }
 
-.aurelio-blotter perspective-viewer[theme] {
+/* Perspective sets theme variables on the viewer and again on its panels and tabs. */
+.aurelio-blotter :is(perspective-viewer, perspective-viewer [theme]) {
+  color-scheme: inherit;
   --psp--color: var(--color-ink);
   --psp--background-color: var(--color-surface);
+  --psp-inactive--color: var(--color-ink-soft);
   --psp-inactive--border-color: var(--color-rule);
+  --psp-active--color: var(--color-olive);
   --psp-datagrid--border-color: var(--color-hair);
+  --psp-datagrid--zebra--color: var(--color-tint);
   --psp-datagrid--pos-cell--color: var(--color-up);
   --psp-datagrid--neg-cell--color: var(--color-down);
+}
+
+.aurelio-blotter :is(perspective-viewer, perspective-viewer-datagrid) {
+  background-color: var(--color-surface);
 }

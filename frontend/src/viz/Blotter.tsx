@@ -54,25 +54,19 @@ export function Blotter({
   // a ref: reading a ref during render is a lint error under the React
   // compiler rules, and useState is exactly "compute once per instance".
   const [name] = useState(() => `blotter-${nextTableId++}`);
-  // The host div, so the viewer element's `theme` attribute can follow the
-  // app's own theme. The React wrapper forwards no attribute for it, and
-  // leaving the grid on Perspective's light-dark() default would follow the
-  // OS — wrong for an app whose dark face is a product decision, not the
-  // system's.
   const hostRef = useRef<HTMLDivElement | null>(null);
 
   const rowsEmpty = rows.length === 0;
 
   useEffect(() => {
-    const paint = () => {
-      const viewer = hostRef.current?.querySelector("perspective-viewer");
-      if (!viewer) return;
-      const dark = getComputedStyle(document.documentElement).colorScheme === "dark";
-      viewer.setAttribute("theme", dark ? "Pro Dark" : "Pro Light");
-    };
-    paint();
-    return onThemePaint(paint);
-  }, [ready]);
+    if (!ready || !client || rowsEmpty) return;
+    const viewer = hostRef.current?.querySelector<pspViewer.HTMLPerspectiveViewerElement>("perspective-viewer");
+    if (!viewer) return;
+    return onThemePaint(() => {
+      // The datagrid caches resolved colors for numeric cells in its model.
+      void viewer.restyleElement();
+    });
+  }, [ready, client, rowsEmpty]);
 
   // The engine worker, booted once per page through the lazy module — and
   // only when there is anything to show.

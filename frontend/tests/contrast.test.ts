@@ -165,6 +165,33 @@ test("each added palette meets AA text contrast and keeps chart marks readable",
   }
 });
 
+test("the inline canvas paints the actual palette ground before app styles load", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const early = html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
+  assert.ok(early);
+  for (const [name, theme] of Object.entries(THEMES)) {
+    const selector = name === "light" ? ":root" : `:root[data-theme="${name}"]`;
+    const declarations = early.split(`${selector} {`)[1]?.split("}")[0];
+    assert.ok(declarations?.includes(`background-color: var(--color-ground, ${colour(theme, "ground")});`), name);
+    if (name === "dark" || name === "midnight") assert.match(declarations!, /color-scheme: dark;/);
+    else if (name === "light") assert.match(declarations!, /color-scheme: light;/);
+  }
+});
+
+test("the blotter viewer and its themed panels read the active palette tokens", () => {
+  const viewer = block(".aurelio-blotter :is(perspective-viewer, perspective-viewer [theme])");
+  for (const [property, token] of Object.entries({
+    "--psp--background-color": "surface",
+    "--psp--color": "ink",
+    "--psp-inactive--border-color": "rule",
+    "--psp-datagrid--border-color": "hair",
+    "--psp-datagrid--pos-cell--color": "up",
+    "--psp-datagrid--neg-cell--color": "down",
+  })) {
+    assert.ok(viewer.includes(`${property}: var(--color-${token});`), property);
+  }
+});
+
 test("a gain stands as far from the accent as the dark theme keeps them, in each theme", () => {
   for (const [name, theme] of Object.entries(THEMES)) {
     const [olive, up] = [colour(theme, "olive"), colour(theme, "up")];

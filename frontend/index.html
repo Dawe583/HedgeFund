@@ -2,8 +2,27 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <style>
+      :root {
+        color-scheme: light;
+        background-color: var(--color-ground, #faf8f3);
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        background-color: var(--color-ground, #231e19);
+      }
+      :root[data-theme="coastal"] {
+        background-color: var(--color-ground, #eef3f6);
+      }
+      :root[data-theme="parchment"] {
+        background-color: var(--color-ground, #faf1e8);
+      }
+      :root[data-theme="midnight"] {
+        color-scheme: dark;
+        background-color: var(--color-ground, #171c2b);
+      }
+    </style>
     <!-- The theme, before the first paint: the reader's choice kept in this
          browser, or the system's preference. The rule is
          src/components/theme.ts's, and tests/theme.test.ts runs this very
@@ -25,6 +44,8 @@
         document.documentElement.setAttribute("data-theme", choice);
       })();
     </script>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Aurelio</title>
   </head>
   <body>

@@ -37,8 +37,10 @@ import {
   getTradingMandates,
   getTradingOrderCards,
   getPredictionsLatest,
+  getPredictionFreshness,
   getPredictionTrackRecord,
   type MLPrediction,
+  type MLPredictionFreshnessItem,
   type MLPredictionSeriesRecord,
 } from "../api/trading";
 import type { Schemas } from "../api/types";
@@ -51,6 +53,7 @@ import LedgerBrowser from "./LedgerBrowser";
 import { btnClass, cardClass, inputClass, Section, statLabelClass } from "./ui";
 import { apiError } from "./apiError";
 import { fmtAge } from "./tradingAge";
+import { predictionFreshnessBadge } from "./predictionFreshness";
 import {
   divergenceBudgetsOf,
   engineReading,
@@ -1639,9 +1642,11 @@ function fmtBoundary(trainedThrough: string): string {
 export function PredictionsStrip({
   predictions,
   trackRecord,
+  freshness,
 }: {
   predictions: MLPrediction[] | null;
   trackRecord: Schemas["MLPredictionTrackRecord"] | null;
+  freshness: MLPredictionFreshnessItem[] | null;
 }) {
   if (predictions === null) return <p className="text-ink-soft">Loading…</p>;
   if (predictions.length === 0) {
@@ -1657,6 +1662,7 @@ export function PredictionsStrip({
   const seriesKey = (s: Pick<MLPredictionSeriesRecord, "symbol" | "timeframe" | "artifact_kind">) =>
     `${s.symbol}:${s.timeframe}:${s.artifact_kind}`;
   for (const s of trackRecord?.series ?? []) recordByKey.set(seriesKey(s), s);
+  const freshnessByKey = new Map((freshness ?? []).map((s) => [seriesKey(s), s]));
   return (
     <div className={cardClass + " overflow-x-auto"}>
       <table className="w-full border-collapse tnum text-xs">
@@ -1668,6 +1674,7 @@ export function PredictionsStrip({
             <th className="px-3 py-1.5 text-left font-medium" title="the prediction inside its noise band — ±1σ shaded, ±3σ framed, zero at center">± noise</th>
             <th className="px-3 py-1.5 text-left font-medium" title="the last bar the model has ever seen — frozen artifacts carry their training boundary, the rolling series its structural embargo">Trained through</th>
             <th className="px-3 py-1.5 text-left font-medium" title="the anchor bar this prediction stands on">Bar</th>
+            <th className="px-3 py-1.5 text-left font-medium" title="relative to the stored research candle tape, not to wall-clock time">Freshness</th>
             <th className="px-3 py-1.5 text-right font-medium" title="scored outcomes at horizon close — hit rate over decided outcomes only, with its sample size">Track record</th>
           </tr>
         </thead>
@@ -1675,6 +1682,7 @@ export function PredictionsStrip({
           {predictions.map((p) => {
             const key = seriesKey(p);
             const rec = recordByKey.get(key);
+            const fresh = predictionFreshnessBadge(p.bar_close_time, freshnessByKey.get(key));
             const zAbs = Math.abs(p.z_score);
             const provenance =
               `${p.caveat} · noise basis: ${p.noise_basis} · trained through: ${p.trained_through}` +
@@ -1700,6 +1708,9 @@ export function PredictionsStrip({
                 <td className="px-3 py-1 text-ink-soft">{fmtBoundary(p.trained_through)}</td>
                 <td className="px-3 py-1 text-ink-soft">
                   {p.bar_close_time ? new Date(p.bar_close_time).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "—"}
+                </td>
+                <td className="px-3 py-1 whitespace-nowrap">
+                  <Badge tone={fresh.tone} title={fresh.title}>{fresh.label}</Badge>
                 </td>
                 <td className="px-3 py-1 text-right tabular-nums">
                   {!rec || rec.decided === 0 ? (
@@ -2291,6 +2302,7 @@ export default function Trading() {
   const [orderCards, setOrderCards] = useState<TradingOrderCard[] | null>(null);
   const [predictions, setPredictions] = useState<MLPrediction[] | null>(null);
   const [predictionRecord, setPredictionRecord] = useState<Schemas["MLPredictionTrackRecord"] | null>(null);
+  const [predictionFreshness, setPredictionFreshness] = useState<MLPredictionFreshnessItem[] | null>(null);
   const [mandatesError, setMandatesError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -2384,6 +2396,9 @@ export default function Trading() {
       .catch(() => {
         /* same discipline — the strip renders the predictions without the record */
       });
+    getPredictionFreshness()
+      .then((freshness) => alive && setPredictionFreshness(freshness))
+      .catch(() => alive && setPredictionFreshness(null));
     return () => {
       alive = false;
     };
@@ -2459,7 +2474,7 @@ export default function Trading() {
         hint="The ML program's only forward-looking measurement, given a memory: every prediction carries its noise scale and training boundary, and the scanner's track record is scored at horizon close against the candle store. A hit rate wears its sample size — small samples are decoration and are labelled exactly that."
       >
         {predictions !== null ? (
-          <PredictionsStrip predictions={predictions} trackRecord={predictionRecord} />
+          <PredictionsStrip predictions={predictions} trackRecord={predictionRecord} freshness={predictionFreshness} />
         ) : (
           <p className="text-sm text-ink-soft">Loading the predictions…</p>
         )}

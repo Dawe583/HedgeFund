@@ -42,7 +42,8 @@ import pickle
 from pathlib import Path
 
 import pandas as pd
-from sqlalchemy import select
+from sqlalchemy import create_engine, func, inspect, select
+from sqlalchemy.engine import URL, make_url
 
 from trading.ml_forecast import CACHE_DIR as FROZEN_CACHE_DIR
 
@@ -410,6 +411,84 @@ def latest_predictions(session) -> list[dict]:
         if key not in seen:
             seen[key] = p
     return [prediction_to_dict(p) for p in seen.values()]
+
+
+def _tape_freshness(research, series, now: dt.datetime) -> None:
+    from trading.kernel import TIMEFRAME_NS
+    from trading.models import Candle
+    from trading.storage import resolve_candle_venue
+
+    tapes: dict[tuple[str, str], tuple] = {}
+    for row in series:
+        symbol, timeframe = row["symbol"], row["timeframe"]
+        key = (symbol, timeframe)
+        if key not in tapes:
+            filters = [Candle.symbol == symbol, Candle.timeframe == timeframe]
+            venue = resolve_candle_venue(research, filters)
+            filters.append(Candle.venue == venue)
+            cutoff = now - dt.timedelta(seconds=TIMEFRAME_NS.get(timeframe, 0) / 1e9)
+            latest, latest_closed = research.execute(
+                select(
+                    func.max(Candle.open_time),
+                    func.max(Candle.open_time).filter(Candle.open_time <= cutoff),
+                ).where(*filters)
+            ).one()
+            tapes[key] = (filters, latest, latest_closed)
+        filters, latest, latest_closed = tapes[key]
+        if latest is None:
+            continue
+        anchor = _naive(row["bar_close_time"])
+        # Frozen inference reads the last stored feature row. Rolling only
+        # catches up when its offline producer has handled the next closed bar.
+        expected = latest_closed if row["artifact_kind"] == "rolling" else latest
+        row.update(
+            latest_candle_open_time=latest,
+            bars_behind=research.scalar(
+                select(func.count()).select_from(Candle).where(*filters, Candle.open_time > anchor)
+            ),
+            status="current" if expected == anchor else "stale",
+        )
+
+
+def prediction_freshness(session) -> list[dict]:
+    """Compare committed anchors against the scanner's default research tape.
+
+    last_scan_ts is the latest *committed* scan timestamp: an idempotent
+    scan which adds no row does not leave a timestamp in the database.
+    """
+    from trading.models import Candle, Prediction, make_session_factory
+    from trading.research import DEFAULT_RESEARCH_DB
+
+    if not inspect(session.connection()).has_table(Prediction.__tablename__):
+        return []
+    key = (Prediction.symbol, Prediction.timeframe, Prediction.artifact_kind)
+    rows = session.execute(
+        select(
+            *key,
+            func.max(Prediction.bar_close_time).label("bar_close_time"),
+            func.max(Prediction.ts).label("last_scan_ts"),
+            func.count().filter(Prediction.scored_at.is_(None)).label("pending"),
+        ).group_by(*key).order_by(*key)
+    ).mappings()
+    series = [
+        dict(row, latest_candle_open_time=None, bars_behind=None, status="no_tape")
+        for row in rows
+    ]
+    path = Path(make_url(DEFAULT_RESEARCH_DB).database)
+    if not series or not path.exists():
+        return series
+
+    # Do not use make_engine here: its SQLite pragmas set WAL mode on connect.
+    engine = create_engine(
+        URL.create("sqlite", database=path.resolve().as_uri(), query={"mode": "ro", "uri": "true"})
+    )
+    try:
+        with make_session_factory(engine)() as research:
+            if inspect(research.connection()).has_table(Candle.__tablename__):
+                _tape_freshness(research, series, _naive(_now()))
+    finally:
+        engine.dispose()
+    return series
 
 
 # Below this sample size a hit rate is decoration, not evidence — the same

@@ -126,6 +126,19 @@ TRADING_VENUE = "binance-usdm"
 VENUE_PREFERENCE = ("binance-usdm", "hyperliquid", "ccxt:binanceusdm", "binance", "yahoo", "")
 
 
+def resolve_candle_venue(session, filters, *, venue: str | None = None) -> str | None:
+    if venue is not None:
+        return venue
+    venues = [v for v in session.scalars(select(Candle.venue).where(*filters).distinct()) if v is not None]
+    if not venues:
+        return None
+    if len(venues) == 1:
+        return venues[0]
+    chosen = min(venues, key=lambda v: VENUE_PREFERENCE.index(v) if v in VENUE_PREFERENCE else len(VENUE_PREFERENCE))
+    log.warning("candles: resolved venues %s to %r by preference order", sorted(venues), chosen)
+    return chosen
+
+
 def load_candles_df(
     session,
     symbol: str,
@@ -150,20 +163,7 @@ def load_candles_df(
     filters = [Candle.symbol == symbol, Candle.timeframe == timeframe]
     if open_before is not None:
         filters.append(Candle.open_time < open_before)
-    q0 = select(Candle.venue).where(*filters).distinct()
-    venues = [r[0] for r in session.execute(q0).all() if r[0] is not None]
-    chosen = venue
-    if chosen is None:
-        if len(venues) == 1:
-            chosen = venues[0]
-        elif venues:
-            chosen = min(venues, key=lambda v: VENUE_PREFERENCE.index(v) if v in VENUE_PREFERENCE else len(VENUE_PREFERENCE))
-            log.warning(
-                "load_candles_df: %s %s stored under %d venues %s — resolved to %r by preference order",
-                symbol, timeframe, len(venues), sorted(venues), chosen,
-            )
-        else:
-            chosen = venue  # None — no rows at all, the empty frame below is the answer
+    chosen = resolve_candle_venue(session, filters, venue=venue)
     frames: list[pd.DataFrame] = []
     last_ts: dt.datetime | None = None
     instrument_type = ""

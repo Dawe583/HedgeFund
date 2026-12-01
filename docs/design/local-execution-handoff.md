@@ -349,6 +349,11 @@ RESEARCH_COPY=/absolute/path/to/research-copy.db
    offline producer refreshes the rolling artifact. An unchanged rolling
    timestamp after that series' next eligible closed candle is stale,
    not a passed freshness check.
+   Check the dashboard's **Predictions → Freshness** column or
+   `GET /api/trading/predictions/freshness` (`/api/predictions/freshness` on the
+   engine gateway). These read the default `backend/data/research.db` and
+   report tape-relative freshness and the last committed scan per series;
+   they cannot attest that ingestion is current or that a no-op scan ran.
    Record the producer cadence or leave rolling freshness unverified; do
    not add retraining to the scanner. Roll back by disabling only the job. See
    [scanner docs](../../scripts/scan_predictions.py) for macOS and cron options.

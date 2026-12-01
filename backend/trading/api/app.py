@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.schemas_trading import MLPredictionFreshness
 from trading.backtest.engine import BTConfig, walk_forward
 from trading.kernel import run_kernel_backtest
 from trading.config import get_settings
@@ -330,6 +331,19 @@ def _track_record_snapshot() -> dict:
         return track_record(session)
     finally:
         session.close()
+
+
+@app.get("/api/predictions/freshness", response_model=MLPredictionFreshness)
+async def predictions_freshness():
+    """Compare each prediction series with its research candle tape."""
+    return await asyncio.to_thread(_predictions_freshness_snapshot)
+
+
+def _predictions_freshness_snapshot() -> dict:
+    from trading.predictions import prediction_freshness
+
+    with session_factory() as session:
+        return {"series": prediction_freshness(session)}
 
 
 def _predictions_snapshot(symbol: str, limit: int) -> list[dict]:

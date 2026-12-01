@@ -27,6 +27,7 @@ from sqlalchemy.pool import NullPool
 from app.trading_auth import require_write_token
 from app.schemas_trading import (
     ApproveRequest,
+    MLPredictionFreshness,
     MLPredictionsLatest,
     MLPredictionTrackRecord,
     AuditChainVerification,
@@ -1867,3 +1868,11 @@ def predictions_track_record(db: Session = Depends(get_trading_db)) -> dict:
         return track_record(db)
     except (OperationalError, SQLAlchemyError):
         return {"series": [], "small_sample_threshold": SMALL_SAMPLE_N, "caveat": CAVEAT}
+
+
+@router.get("/predictions/freshness", response_model=MLPredictionFreshness)
+def predictions_freshness(db: Session = Depends(get_trading_db)) -> dict:
+    """Compare each prediction series with its research candle tape."""
+    from trading.predictions import prediction_freshness
+
+    return {"series": prediction_freshness(db)}

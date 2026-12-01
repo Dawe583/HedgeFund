@@ -23,6 +23,7 @@ export interface LedgerVerdictRow {
   params_json: string;
   phase: string;
   verdict: string;
+  recorded_verdict?: string | null;
   trades_n: number;
   min_trades: number | null;
   sharpe: number | null;
@@ -34,6 +35,7 @@ export interface LedgerVerdictRow {
   venue: string | null;
   seed: number;
   elapsed_s: number | null;
+  run_id?: number | null;
 }
 
 export interface LedgerVerdictsResponse {
@@ -55,6 +57,36 @@ export interface LedgerSummaryResponse {
   note?: string;
 }
 
+export interface LedgerBudgetRow {
+  family: string;
+  declared: number | null;
+  spent: number;
+}
+
+export interface LedgerBudgetsResponse {
+  rows: LedgerBudgetRow[];
+  note?: string;
+}
+
+export type LedgerCurveStatus = "ok" | "no_curve" | "unmatched_run";
+
+export interface LedgerEquityPoint {
+  t: string;
+  equity: number;
+}
+
+export interface LedgerCurveResponse {
+  row_id: number;
+  run_id: number | null;
+  status: LedgerCurveStatus;
+  equity_curve: LedgerEquityPoint[] | null;
+  note?: string | null;
+  bot?: string | null;
+  symbol?: string | null;
+  timeframe?: string | null;
+  engine_version?: string | null;
+}
+
 export async function getLedgerVerdicts(family?: string, limit = 100): Promise<LedgerVerdictsResponse> {
   const q = new URLSearchParams();
   if (family) q.set("family", family);
@@ -64,4 +96,12 @@ export async function getLedgerVerdicts(family?: string, limit = 100): Promise<L
 
 export async function getLedgerSummary(): Promise<LedgerSummaryResponse> {
   return (await api.get<LedgerSummaryResponse>("/api/ledger/summary")).data;
+}
+
+export async function getLedgerBudgets(): Promise<LedgerBudgetsResponse> {
+  return (await api.get<LedgerBudgetsResponse>("/api/ledger/budgets")).data;
+}
+
+export async function getLedgerRowCurve(rowId: number): Promise<LedgerCurveResponse> {
+  return (await api.get<LedgerCurveResponse>(`/api/ledger/verdicts/${rowId}/curve`)).data;
 }

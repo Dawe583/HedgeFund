@@ -75,7 +75,8 @@ CREATE TABLE IF NOT EXISTS search_ledger (
     reasons_json TEXT NOT NULL,
     elapsed_s REAL,
     legs_json TEXT,
-    wf_windows_json TEXT
+    wf_windows_json TEXT,
+    run_id INTEGER
 )
 """
 
@@ -118,6 +119,10 @@ def open_ledger(db_path: str) -> sqlite3.Connection:
         # the upper bootstrap bound was measured but never persisted; rows
         # before this column cannot recover it and honestly carry NULL
         conn.execute("ALTER TABLE search_ledger ADD COLUMN sharpe_ci_hi REAL")
+    if "run_id" not in cols:
+        # optional verified FK to backtest_runs.id — NULL when no BacktestRun
+        # was persisted for this sweep cell (never guessed or backfilled)
+        conn.execute("ALTER TABLE search_ledger ADD COLUMN run_id INTEGER")
     conn.commit()
     return conn
 
@@ -129,7 +134,7 @@ def ledger_append(conn: sqlite3.Connection, row: dict) -> int:
         " wf_positive, wf_total, sharpe,"
         " profit_factor, max_dd_pct, rails, data_start, data_end, data_rows,"
         " seed, reasons_json, elapsed_s, legs_json, wf_windows_json, venue, power_label,"
-        " min_detectable_sharpe"
+        " min_detectable_sharpe, run_id"
     )
     placeholders = ", ".join("?" for _ in cols.split(","))
     cur = conn.execute(

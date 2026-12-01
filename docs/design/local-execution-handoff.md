@@ -352,14 +352,13 @@ RESEARCH_COPY=/absolute/path/to/research-copy.db
    Record the producer cadence or leave rolling freshness unverified; do
    not add retraining to the scanner. Roll back by disabling only the job. See
    [scanner docs](../../scripts/scan_predictions.py) for macOS and cron options.
-3. The [budget API](https://github.com/Dawe583/HedgeFund/pull/10) is already
-   implemented; don't rebuild it. If David still needs equity drill-down,
-   inspect `backend/trading/api/ledger.py`, `frontend/src/api/tradingLedger.ts`
-   and `frontend/src/components/LedgerBrowser.tsx`. Only link rows to a curve
-   with a verified run identifier; show “no curve recorded” otherwise.
-   Add one API test for a missing or unmatched run and a UI unit case for
-   each mapped state, then repeat P0 checks. Don't infer a curve from summary
-   stats or give a void/untestable row a green badge.
+3. The [budget API](https://github.com/Dawe583/HedgeFund/pull/10) and verified-`run_id`
+   equity curve drill-down (`GET /api/ledger/verdicts/{row_id}/curve`) are
+   implemented in `backend/trading/api/ledger.py`, `frontend/src/api/tradingLedger.ts`,
+   and `frontend/src/components/LedgerBrowser.tsx`. Rows only link to a curve when
+   they carry a verified `run_id` matching a persisted `backtest_runs` row (and
+   show “no curve recorded” otherwise), and `void`/`untestable` rows remain muted
+   rather than green. Don't infer a curve from summary stats.
 
 ## P5 — Carry research, not a deployment project
 

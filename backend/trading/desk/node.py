@@ -30,6 +30,7 @@ from pathlib import Path
 from trading.backtest.engine import BTConfig
 from trading.desk.worker import FeedHealth
 from trading.divergence import DivergenceBudget, budget_breaches, dev_ticks, reference_price
+from trading.risk_policy import DESK_RISK_BUDGET
 from trading.kernel import (
     TIMEFRAME_BAR_SPEC,
     TIMEFRAME_NS,
@@ -66,6 +67,10 @@ class DeskSpec:
     # for everything else (tests, pre-registry soak bots). Never None: an
     # undeclared budget IS the default contract, honestly reported.
     budget: "DivergenceBudget" = field(default_factory=lambda: DivergenceBudget())
+    # the registered version's declared risk profile; a declared profile also
+    # binds the desk-wide asset-class budget (risk_policy.DESK_RISK_BUDGET).
+    # None keeps the legacy per-strategy caps only.
+    risk_profile: str | None = None
 
 
 def make_harness_config():
@@ -898,6 +903,9 @@ class DeskNode:
                 halt_sentinel_path=self.halt_sentinel_path,
             )
             state.on_veto = self._make_veto_hook(spec)
+            if spec.risk_profile is not None:
+                state.desk_budget = DESK_RISK_BUDGET
+                state.desk_equity = self._realized_total
             state.kill_latch_check = self._make_kill_latch_check(spec)
             state.on_rail_highwater = self._make_highwater_hook(spec)
             state.on_rail_event = self._make_rail_hook(spec)

@@ -1089,6 +1089,16 @@ export function RiskPolicyStrip({ policy }: { policy: TradingRiskPolicy }) {
             ))}
           </tbody>
         </table>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-rule px-3 py-1.5 text-[0.68rem] text-ink-faint">
+          <span className="font-medium uppercase tracking-[0.1em] text-ink-soft">Desk budget</span>
+          <span className="tnum text-ink">{fmtLeverage(policy.desk_budget.max_gross_exposure)} gross</span>
+          {policy.desk_budget.asset_class_caps.map((cap) => (
+            <span key={cap.asset_class} className="tnum">
+              {cap.asset_class} {fmtLeverage(cap.max_gross_exposure)}
+            </span>
+          ))}
+          <span>of desk equity · {policy.desk_budget.applies_to}</span>
+        </div>
       </div>
     </div>
   );

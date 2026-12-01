@@ -98,6 +98,7 @@ def resolve_roster_specs(session_factory) -> list:
                     # the roster carries it resolved (defaults when the
                     # version never declared one)
                     budget=entry["budget"],
+                    risk_profile=entry.get("risk_profile"),
                 )
             )
     return specs

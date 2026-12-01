@@ -321,6 +321,14 @@ test("risk policy strip renders asset-class profiles and modest leverage caps", 
             flatten_on_kill: true,
           },
         ],
+        desk_budget: {
+          max_gross_exposure: 3.5,
+          asset_class_caps: [
+            { asset_class: "crypto", max_gross_exposure: 3.5 },
+            { asset_class: "equity", max_gross_exposure: 2.0 },
+          ],
+          applies_to: "declared risk profiles on the paper desk",
+        },
         default_unregistered: {
           leverage: 1.0,
           risk_per_trade: 0.01,
@@ -339,6 +347,9 @@ test("risk policy strip renders asset-class profiles and modest leverage caps", 
   assert.match(text, /1\.5x \(max 2x\)/);
   assert.match(text, /Multi-asset · modest/);
   assert.match(text, /1x \(max 1\.5x\)/);
+  assert.match(text, /Desk budget/);
+  assert.match(text, /3\.5x gross/);
+  assert.match(text, /equity 2x/);
   cleanup();
 });
 

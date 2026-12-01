@@ -198,6 +198,15 @@ class ExposureBook:
     def gross_notional(self) -> float:
         return sum(sum(bucket.values()) for bucket in self._by_instrument.values())
 
+    def asset_class_notional(self, asset_class: str) -> float:
+        from trading.risk_policy import classify_asset_class
+
+        return sum(
+            sum(bucket.values())
+            for instrument_id, bucket in self._by_instrument.items()
+            if classify_asset_class(instrument_id) == asset_class
+        )
+
 
 class HarnessRunState:
     """Everything the run records for reconstruction. One instance per run —
@@ -230,6 +239,11 @@ class HarnessRunState:
         self.on_veto = None
         # shared across the desk's strategies; a backtest runs its own
         self.exposure_book = exposure_book if exposure_book is not None else ExposureBook()
+        # desk-wide asset-class budget (risk_policy.DeskRiskBudget) and the
+        # desk equity it is measured against; the desk wires both for bots
+        # with a declared risk profile, backtests pass neither
+        self.desk_budget = None
+        self.desk_equity = None
         # desk provenance hook: fn(event, pos_dict) called synchronously when
         # a position's entry fills ("entry") and when it settles ("close").
         # Backtests pass nothing — the reconstruction reads state wholesale.
@@ -935,6 +949,14 @@ def _make_strategy_class():
                 }
                 self._veto_entry(veto)
                 return {"outcome": "veto:" + cap_breach, "details": veto}
+            desk_budget = self._state.desk_budget
+            if desk_budget is not None:
+                desk_equity = self._state.desk_equity() if self._state.desk_equity else equity
+                veto = desk_budget.verdict(book, iid, notional, desk_equity)
+                if veto is not None:
+                    veto.update(side=side_str, signal_bar=sig_bar)
+                    self._veto_entry(veto)
+                    return {"outcome": "veto:" + veto["reason"], "details": veto}
 
             if side_str == "long":
                 stop_price = close_k - stop_dist

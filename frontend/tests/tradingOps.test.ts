@@ -24,6 +24,7 @@ for (const key of ["window", "document", "navigator", "HTMLElement", "CustomEven
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
+const { WorkspaceHeading, WorkspaceIndex } = await import("../src/components/Workspace.tsx");
 const {
   SignalsTapeForTest,
   PerStrategyPanelsForTest,
@@ -52,6 +53,21 @@ async function render(node: React.ReactElement): Promise<[HTMLElement, () => voi
   cleanups.push(cleanup);
   return [host, cleanup];
 }
+
+test("the workspace gives the page a heading and a named index with section links", async () => {
+  const [host, cleanup] = await render(React.createElement(React.Fragment, null,
+    React.createElement(WorkspaceHeading, { eyebrow: "Trading operations", title: "Trading desk", description: "Paper books and risk." }),
+    React.createElement(WorkspaceIndex, { label: "Trading sections", items: [["desk-positions", "Positions & risk"]] }),
+  ));
+  try {
+    assert.equal(host.querySelector("h1")?.textContent, "Trading desk");
+    const link = host.querySelector('nav[aria-label="Trading sections"] a');
+    assert.equal(link?.getAttribute("href"), "#desk-positions");
+    assert.equal(link?.textContent?.trim(), "Positions & risk");
+  } finally {
+    cleanup();
+  }
+});
 
 const SIGNALS = {
   date: "2026-11-26",

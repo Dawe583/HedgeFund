@@ -12,8 +12,12 @@ const DARK = "(prefers-color-scheme: dark)";
 
 let current: ThemeChoice = "system";
 
-// A switch on screen, told when another tab changes the choice.
+// Controls are told when the choice changes in this tab or another.
 const listeners = new Set<(choice: ThemeChoice) => void>();
+
+function notifyChoice(): void {
+  for (const heard of listeners) heard(current);
+}
 
 function systemDark(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia(DARK).matches;
@@ -45,7 +49,7 @@ export function followTheme(): void {
     if (e.key !== null && e.key !== THEME_KEY) return;
     current = readChoice(e.key === null ? null : e.newValue);
     paint();
-    for (const heard of listeners) heard(current);
+    notifyChoice();
   });
 }
 
@@ -54,7 +58,7 @@ export function currentChoice(): ThemeChoice {
   return current;
 }
 
-/** Calls `heard` when another tab changes the choice; returns the way to stop. */
+/** Calls `heard` whenever the choice changes; returns the way to stop. */
 export function onChoiceChange(heard: (choice: ThemeChoice) => void): () => void {
   listeners.add(heard);
   return () => {
@@ -75,4 +79,5 @@ export function chooseTheme(choice: ThemeChoice): void {
     // Refused: painted for this page, not kept.
   }
   paint();
+  notifyChoice();
 }

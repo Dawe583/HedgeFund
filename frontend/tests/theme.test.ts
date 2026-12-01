@@ -17,14 +17,18 @@ import {
   appliedTheme,
   readChoice,
   storedValue,
+  type Theme,
 } from "../src/components/theme.ts";
 
 // What the browser keeps (null: nothing; "refused": a storage that throws on
 // a read, as a blocked one does) -> the theme on a light system, on a dark one.
-const TABLE: [string | null, "light" | "dark", "light" | "dark"][] = [
+const TABLE: [string | null, Theme, Theme][] = [
   [null, "light", "dark"],
   ["light", "light", "light"],
   ["dark", "dark", "dark"],
+  ["coastal", "coastal", "coastal"],
+  ["parchment", "parchment", "parchment"],
+  ["midnight", "midnight", "midnight"],
   ["system", "light", "dark"],
   ["", "light", "dark"],
   ["Dark", "light", "dark"],
@@ -90,8 +94,8 @@ test("index.html's own script paints what the rule says, a refused storage inclu
   }
 });
 
-test("the Profile offers System, Light and Dark, in that order", () => {
-  assert.deepEqual(THEME_CHOICES, ["system", "light", "dark"]);
+test("the picker offers the existing choices followed by the new palettes", () => {
+  assert.deepEqual(THEME_CHOICES, ["system", "light", "dark", "coastal", "parchment", "midnight"]);
 });
 
 test("a choice is kept as its word, and System keeps nothing", () => {
@@ -108,4 +112,8 @@ test("what a choice keeps, read back on the next load, is that choice", () => {
   assert.equal(painted(storedValue("dark"), false), "dark");
   assert.equal(painted(storedValue("light"), true), "light");
   assert.equal(painted(storedValue("system"), true), "dark");
+  for (const choice of THEME_CHOICES.slice(3)) {
+    assert.equal(readChoice(storedValue(choice)), choice);
+    assert.equal(painted(storedValue(choice), false), choice);
+  }
 });

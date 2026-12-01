@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { THEME_CHOICES } from "../src/components/theme.ts";
 
 const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,
@@ -41,7 +42,14 @@ const LIGHT_OWN = declared(block("@theme static"));
 const DARK_OWN = declared(block(':root[data-theme="dark"]'));
 // The dark block sits on the same root and wins: a token it does not declare
 // keeps the light declaration, and a var() reads the dark tokens.
-const THEMES = { light: LIGHT_OWN, dark: { ...LIGHT_OWN, ...DARK_OWN } };
+const THEMES = {
+  light: LIGHT_OWN,
+  dark: { ...LIGHT_OWN, ...DARK_OWN },
+  ...Object.fromEntries(THEME_CHOICES.slice(3).map((name) => [
+    name,
+    { ...LIGHT_OWN, ...declared(block(`:root[data-theme="${name}"]`)) },
+  ])),
+};
 
 /** A token's colour in a theme, as #rrggbb, its var() followed. */
 function colour(theme: Record<string, string>, name: string): string {
@@ -145,7 +153,46 @@ test("every text token reads 4.5:1 or more on every fill it is painted on, in th
   assert.deepEqual(belowAA(THEMES.dark), []);
 });
 
-test("a gain stands as far from the accent as the dark theme keeps them, in both themes", () => {
+test("each added palette meets AA text contrast and keeps chart marks readable", () => {
+  for (const name of THEME_CHOICES.slice(3)) {
+    const theme = THEMES[name as keyof typeof THEMES];
+    assert.deepEqual(belowAA(theme), [], name);
+    for (const under of ["ground", "surface"]) {
+      for (const series of ["chart-1", "chart-2", "chart-3"]) {
+        assert.ok(contrast(rgb(colour(theme, series)), fill(theme, under)) >= 3, `${name}: ${series} on ${under}`);
+      }
+    }
+  }
+});
+
+test("the inline canvas paints the actual palette ground before app styles load", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const early = html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
+  assert.ok(early);
+  for (const [name, theme] of Object.entries(THEMES)) {
+    const selector = name === "light" ? ":root" : `:root[data-theme="${name}"]`;
+    const declarations = early.split(`${selector} {`)[1]?.split("}")[0];
+    assert.ok(declarations?.includes(`background-color: var(--color-ground, ${colour(theme, "ground")});`), name);
+    if (name === "dark" || name === "midnight") assert.match(declarations!, /color-scheme: dark;/);
+    else if (name === "light") assert.match(declarations!, /color-scheme: light;/);
+  }
+});
+
+test("the blotter viewer and its themed panels read the active palette tokens", () => {
+  const viewer = block(".aurelio-blotter :is(perspective-viewer, perspective-viewer [theme])");
+  for (const [property, token] of Object.entries({
+    "--psp--background-color": "surface",
+    "--psp--color": "ink",
+    "--psp-inactive--border-color": "rule",
+    "--psp-datagrid--border-color": "hair",
+    "--psp-datagrid--pos-cell--color": "up",
+    "--psp-datagrid--neg-cell--color": "down",
+  })) {
+    assert.ok(viewer.includes(`${property}: var(--color-${token});`), property);
+  }
+});
+
+test("a gain stands as far from the accent as the dark theme keeps them, in each theme", () => {
   for (const [name, theme] of Object.entries(THEMES)) {
     const [olive, up] = [colour(theme, "olive"), colour(theme, "up")];
     const apart = distance(olive, up);

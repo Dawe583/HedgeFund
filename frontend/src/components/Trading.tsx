@@ -52,6 +52,8 @@ import { EquityChart } from "../viz/EquityChart";
 import { fromApiCurve } from "../viz/equityData";
 import { EmptyState } from "./Emblem";
 import LedgerBrowser from "./LedgerBrowser";
+import { choiceClass } from "./choice";
+import { WorkspaceHeading, WorkspaceIndex } from "./Workspace";
 import { btnClass, cardClass, inputClass, Section, statLabelClass } from "./ui";
 import { apiError } from "./apiError";
 import { fmtAge } from "./tradingAge";
@@ -67,9 +69,19 @@ import {
   fmtTicks,
   runsNewestFirst,
   verdictBadge,
-  type BadgeTone,
+type BadgeTone,
   type DivergenceBudgets,
 } from "./tradingStatus";
+
+const DESK_INDEX = [
+  ["desk-positions", "Positions & risk"],
+  ["desk-carry", "Carry book"],
+  ["desk-predictions", "Predictions"],
+  ["desk-lifecycle", "Lifecycle"],
+  ["desk-mandates", "Mandates"],
+  ["desk-research", "Research"],
+  ["desk-strategies", "Strategies"],
+] as const;
 
 /* TRADING — the trading plane's page, structured as the design's information
    architecture (hedge-fund-os.md §8) lays it out: the positions blotter first,
@@ -104,7 +116,7 @@ function Badge({ tone, children, title }: { tone: BadgeTone; children: string; t
     <span
       title={title}
       className={
-        "inline-block rounded-md px-2 py-1 text-[0.7rem] font-medium tracking-wide " +
+        "inline-block rounded-sm px-2 py-1 text-[0.7rem] font-medium tracking-wide " +
         TONE_CLASS[tone]
       }
     >
@@ -140,10 +152,10 @@ function EngineHeader({
   const tone = pending ? "neutral" : engineTone(reading);
   const surface =
     tone === "up"
-      ? "border-rule bg-up-tint"
+      ? "bg-up-tint"
       : tone === "warn"
-        ? "border-rule bg-warn-tint"
-        : "border-rule bg-surface";
+        ? "bg-warn-tint"
+        : "bg-surface";
   const lamp = tone === "up" ? "bg-up" : tone === "warn" ? "bg-warn" : "bg-ink-faint";
   const knownVenues = status?.available_venues ?? availableVenues;
   const hyperliquidLabel =
@@ -151,8 +163,9 @@ function EngineHeader({
       ? "Hyperliquid paper"
       : "Hyperliquid paper (no book)";
   return (
-    <div className={"engine-header " + surface}>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+    <section className={"rounded-sm border border-rule " + surface + " p-5 sm:p-6"}>
+      <h2 className="mb-3 font-display text-2xl leading-tight text-ink">Paper books</h2>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <span className="flex items-center gap-2">
           <span className={"inline-block h-2 w-2 rounded-full " + lamp} aria-hidden="true" />
           <span className="text-sm font-medium text-ink">Engine</span>
@@ -162,7 +175,7 @@ function EngineHeader({
           <div
             role="group"
             aria-label="Paper book venue"
-            className="inline-flex items-center rounded-md border border-rule bg-surface p-0.5 text-xs"
+            className="flex flex-wrap items-center gap-2"
           >
             {(
               [
@@ -177,12 +190,7 @@ function EngineHeader({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onVenueChange(key)}
-                  className={
-                    "rounded px-2.5 py-1 transition-colors " +
-                    (active
-                      ? "bg-ink text-ground font-medium"
-                      : "text-ink-soft hover:text-ink")
-                  }
+                  className={choiceClass(active)}
                 >
                   {label}
                 </button>
@@ -201,7 +209,7 @@ function EngineHeader({
           </span>
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -2271,29 +2279,29 @@ function CarryBookStrip({ book }: { book: TradingCarryBook }) {
   );
   if (book.state === "absent" || book.state === "invalid") {
     return (
-      <div className={cardClass} data-testid="carry-book">
+      <div className={cardClass + " p-5"} data-testid="carry-book">
         {header}
         <p className="mt-2 text-sm text-ink-soft">
           {book.state === "absent"
             ? "No carry paper book has been created. Nothing here is inferred or backfilled."
             : `The file is not a readable carry book: ${book.note ?? "unknown error"}.`}
-          <span className="ml-1 font-mono text-xs">{book.path}</span>
+          <span className="ml-1 break-all text-xs">{book.path}</span>
         </p>
       </div>
     );
   }
   const totals = book.totals;
   return (
-    <div className={cardClass} data-testid="carry-book">
+    <div className={cardClass + " space-y-3 p-5"} data-testid="carry-book">
       {header}
       {totals && (
-        <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <dl className="grid grid-cols-2 gap-3 border-t border-hair pt-3 sm:grid-cols-5">
           {(["spot_pnl", "perp_pnl", "funding", "fees", "net"] as const).map((key) => {
             const value = key === "fees" ? `-${totals.fees}` : totals[key];
             return (
               <div key={key}>
                 <dt className={statLabelClass}>{key === "spot_pnl" ? "Spot leg" : key === "perp_pnl" ? "Perp leg" : key === "funding" ? "Funding" : key === "fees" ? "Fees" : "Net realized"}</dt>
-                <dd className={"font-mono text-sm " + cashTone(value)} title={totals[key]}>{fmtCash(value)}</dd>
+                <dd className={"font-display text-xl tnum " + cashTone(value)} title={totals[key]}>{fmtCash(value)}</dd>
               </div>
             );
           })}
@@ -2306,28 +2314,28 @@ function CarryBookStrip({ book }: { book: TradingCarryBook }) {
         {book.next_settlement_due ? ` · next due ${book.next_settlement_due}` : ""}
       </p>
       {(book.events ?? []).length > 0 && (
-        <table className="mt-3 w-full text-left text-xs">
-          <thead>
-            <tr className="text-ink-soft">
-              <th className="py-1">Event</th><th>At (UTC)</th><th>Spot / perp</th><th>Rate · mark</th><th className="text-right">Cash</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(book.events ?? []).map((e) => {
-              return (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-rule text-olive">
+                <th className="py-1">Event</th><th>At (UTC)</th><th>Spot / perp</th><th>Rate · mark</th><th className="text-right">Cash</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(book.events ?? []).map((e) => (
                 <tr key={e.id} className="border-t border-hair">
-                  <td className="py-1">{e.kind}</td>
-                  <td className="font-mono">{e.at}</td>
-                  <td className="font-mono">{e.spot_price && e.perp_price ? `${e.spot_price} / ${e.perp_price}` : "—"}</td>
-                  <td className="font-mono">{e.rate && e.mark ? `${e.rate} · ${e.mark}` : "—"}</td>
-                  <td className={"text-right font-mono " + cashTone(e.net)} title={`legs ${e.spot_pnl} / ${e.perp_pnl} · funding ${e.funding} · fees ${e.fees}`}>{fmtCash(e.net)}</td>
+                  <td className="py-1 pr-3">{e.kind}</td>
+                  <td className="pr-3">{e.at}</td>
+                  <td className="pr-3">{e.spot_price && e.perp_price ? `${e.spot_price} / ${e.perp_price}` : "—"}</td>
+                  <td className="pr-3">{e.rate && e.mark ? `${e.rate} · ${e.mark}` : "—"}</td>
+                  <td className={"text-right " + cashTone(e.net)} title={`legs ${e.spot_pnl} / ${e.perp_pnl} · funding ${e.funding} · fees ${e.fees}`}>{fmtCash(e.net)}</td>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
-      <p className="mt-2 text-xs text-ink-soft">Realized cash only — no mark-to-market, no return on capital, and this book is not part of the desk roster.</p>
+      <p className="text-xs text-ink-soft">Realized cash only — no mark-to-market, no return on capital, and this book is not part of the desk roster.</p>
     </div>
   );
 }
@@ -2493,6 +2501,8 @@ export default function Trading() {
 
   return (
     <div className="space-y-8">
+      <WorkspaceHeading eyebrow="Trading operations" title="Trading desk" description="Paper books, risk and research evidence in one place." />
+      <WorkspaceIndex label="Trading sections" items={DESK_INDEX} />
       <EngineHeader
         status={status}
         error={statusError}
@@ -2509,16 +2519,6 @@ export default function Trading() {
           onChanged={() => setRailsReloadKey((k) => k + 1)}
         />
       )}
-
-      <nav aria-label="Trading sections" className="desk-nav">
-        <a href="#desk-positions">Positions & risk</a>
-        <a href="#desk-carry">Carry book</a>
-        <a href="#desk-predictions">Predictions</a>
-        <a href="#desk-lifecycle">Lifecycle</a>
-        <a href="#desk-mandates">Mandates</a>
-        <a href="#desk-research">Research</a>
-        <a href="#desk-strategies">Strategies</a>
-      </nav>
 
       <Section
         id="desk-positions"

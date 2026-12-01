@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PerspectiveViewer } from "@perspective-dev/react";
 import type * as psp from "@perspective-dev/client";
 import type * as pspViewer from "@perspective-dev/viewer";
+import { onThemePaint } from "./chartTheme";
 
 /* A blotter: the Perspective datagrid behind one React component, generic
    over the row shape. Used wherever a table is scanned rather than read —
@@ -53,29 +54,19 @@ export function Blotter({
   // a ref: reading a ref during render is a lint error under the React
   // compiler rules, and useState is exactly "compute once per instance".
   const [name] = useState(() => `blotter-${nextTableId++}`);
-  // The host div, so the viewer element's `theme` attribute can follow the
-  // app's own theme. The React wrapper forwards no attribute for it, and
-  // leaving the grid on Perspective's light-dark() default would follow the
-  // OS — wrong for an app whose dark face is a product decision, not the
-  // system's.
   const hostRef = useRef<HTMLDivElement | null>(null);
 
   const rowsEmpty = rows.length === 0;
 
-  // "Pro Dark"/"Pro Light" are Perspective's own dense professional themes —
-  // the terminal genre the rest of the page wears, in the grid's own dialect.
   useEffect(() => {
-    const paint = () => {
-      const viewer = hostRef.current?.querySelector("perspective-viewer");
-      if (!viewer) return;
-      const dark = document.documentElement.getAttribute("data-theme") !== "light";
-      viewer.setAttribute("theme", dark ? "Pro Dark" : "Pro Light");
-    };
-    paint();
-    const observer = new MutationObserver(paint);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => observer.disconnect();
-  }, [ready]);
+    if (!ready || !client || rowsEmpty) return;
+    const viewer = hostRef.current?.querySelector<pspViewer.HTMLPerspectiveViewerElement>("perspective-viewer");
+    if (!viewer) return;
+    return onThemePaint(() => {
+      // The datagrid caches resolved colors for numeric cells in its model.
+      void viewer.restyleElement();
+    });
+  }, [ready, client, rowsEmpty]);
 
   // The engine worker, booted once per page through the lazy module — and
   // only when there is anything to show.
@@ -186,7 +177,7 @@ export function Blotter({
     <div
       ref={hostRef}
       style={{ height }}
-      className="overflow-hidden rounded-sm border border-rule bg-surface [&_perspective-viewer]:h-full"
+      className="aurelio-blotter overflow-hidden rounded-sm border border-rule bg-surface [&_perspective-viewer]:h-full"
     >
       <PerspectiveViewer client={client} config={config} />
     </div>

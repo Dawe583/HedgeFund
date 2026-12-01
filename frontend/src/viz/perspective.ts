@@ -40,8 +40,7 @@ async function bootstrap(): Promise<psp.Client> {
     // Side-effect imports: registering the render plugins with the viewer.
     import("@perspective-dev/viewer-datagrid"),
     import("@perspective-dev/viewer-charts"),
-    // Theme tokens. The themes use light-dark(), so the viewer follows the OS
-    // scheme on its own — the spike verified white-in-light is correct.
+    // Base widget styles; the blotter maps their colors to the app palette.
     import("@perspective-dev/viewer/dist/css/themes.css"),
   ]);
   await perspective_viewer.init({

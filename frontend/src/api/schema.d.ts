@@ -2010,6 +2010,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trading/portfolio-replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portfolio Replay
+         * @description Read the configured research artifact without running or writing a replay.
+         */
+        get: operations["portfolio_replay_api_trading_portfolio_replay_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trading/positions": {
         parameters: {
             query?: never;
@@ -7233,6 +7253,92 @@ export interface components {
             /** Cards */
             cards: components["schemas"]["TradingOrderCard"][];
         };
+        /** TradingPortfolioCase */
+        TradingPortfolioCase: {
+            base: components["schemas"]["TradingPortfolioMetrics"];
+            /** Crypto Target */
+            crypto_target: number;
+            /**
+             * Profile
+             * @enum {string}
+             */
+            profile: "balanced" | "crypto_tilted" | "cash";
+            /**
+             * Rule
+             * @enum {string}
+             */
+            rule: "trend" | "passive" | "cash";
+            stress: components["schemas"]["TradingPortfolioMetrics"];
+        };
+        /** TradingPortfolioMetrics */
+        TradingPortfolioMetrics: {
+            /** Avg Crypto Exposure */
+            avg_crypto_exposure: number;
+            /** Fees Slippage */
+            fees_slippage: number;
+            /** Funding */
+            funding: number;
+            /** Max Drawdown */
+            max_drawdown: number;
+            /** Net Return */
+            net_return: number;
+            /** Peak Gross */
+            peak_gross: number;
+            /** Turnover */
+            turnover: number;
+        };
+        /** TradingPortfolioReplay */
+        TradingPortfolioReplay: {
+            report?: components["schemas"]["TradingPortfolioReport"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "absent" | "invalid" | "available";
+        };
+        /** TradingPortfolioReport */
+        TradingPortfolioReport: {
+            /** Bars */
+            bars: number;
+            /** Cases */
+            cases: components["schemas"]["TradingPortfolioCase"][];
+            /** Deployed Target */
+            deployed_target: number;
+            /**
+             * Evidence
+             * @constant
+             */
+            evidence: "insufficient_data";
+            /**
+             * Gross Ceiling
+             * @constant
+             */
+            gross_ceiling: 1;
+            /** Initial Cash */
+            initial_cash: number;
+            /** Input Sha256 */
+            input_sha256: string;
+            /**
+             * Protocol
+             * @constant
+             */
+            protocol: "portfolio-replay-v1";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "synthetic" | "cached";
+            /**
+             * Window End
+             * Format: date
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date
+             */
+            window_start: string;
+        };
         /**
          * TradingPosition
          * @description One open position, exactly what the OpenPosition row carries.
@@ -11775,6 +11881,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portfolio_replay_api_trading_portfolio_replay_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TradingPortfolioReplay"];
                 };
             };
         };

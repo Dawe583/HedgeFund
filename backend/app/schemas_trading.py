@@ -19,9 +19,58 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
 TradingVenue = Literal["default", "hyperliquid"]
+
+
+class TradingPortfolioMetrics(BaseModel):
+    net_return: FiniteFloat = Field(ge=-1)
+    max_drawdown: FiniteFloat = Field(ge=0, le=1)
+    peak_gross: FiniteFloat = Field(ge=0, le=1)
+    avg_crypto_exposure: FiniteFloat = Field(ge=0, le=1)
+    turnover: FiniteFloat = Field(ge=0)
+    fees_slippage: FiniteFloat = Field(ge=0)
+    funding: FiniteFloat
+
+
+class TradingPortfolioCase(BaseModel):
+    profile: Literal["balanced", "crypto_tilted", "cash"]
+    rule: Literal["trend", "passive", "cash"]
+    crypto_target: FiniteFloat = Field(ge=0, le=1)
+    base: TradingPortfolioMetrics
+    stress: TradingPortfolioMetrics
+
+
+class TradingPortfolioReport(BaseModel):
+    protocol: Literal["portfolio-replay-v1"]
+    source: Literal["synthetic", "cached"]
+    window_start: dt.date
+    window_end: dt.date
+    input_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    bars: int = Field(gt=0)
+    gross_ceiling: Literal[1.0]
+    initial_cash: FiniteFloat = Field(gt=0)
+    deployed_target: FiniteFloat = Field(gt=0, le=1)
+    evidence: Literal["insufficient_data"]
+    cases: list[TradingPortfolioCase] = Field(min_length=5, max_length=5)
+
+    @model_validator(mode="after")
+    def verify_comparisons(self):
+        expected = [
+            ("balanced", "trend", .225), ("balanced", "passive", .225),
+            ("crypto_tilted", "trend", .45), ("crypto_tilted", "passive", .45), ("cash", "cash", 0),
+        ]
+        if [(r.profile, r.rule, r.crypto_target) for r in self.cases] != expected:
+            raise ValueError("report is missing its fixed portfolio comparisons")
+        if self.bars != (self.window_end - self.window_start).days * 6:
+            raise ValueError("report window and 4-hour count disagree")
+        return self
+
+
+class TradingPortfolioReplay(BaseModel):
+    state: Literal["absent", "invalid", "available"]
+    report: TradingPortfolioReport | None = None
 
 
 class TradingStatus(BaseModel):

@@ -43,6 +43,8 @@ from app.schemas_trading import (
     TradingApprovalResult,
     TradingClosedTrade,
     TradingModelRegistry,
+    TradingPortfolioReplay,
+    TradingPortfolioReport,
     TradingRegistry,
     TradingDivergenceStatus,
     TradingPosition,
@@ -1897,3 +1899,20 @@ def carry_book() -> dict:
         return {"path": str(path), **read_snapshot(path)}
     except (ValueError, sqlite3.DatabaseError) as exc:
         return {"state": "invalid", "path": str(path), "note": str(exc)}
+
+
+@router.get("/portfolio-replay", response_model=TradingPortfolioReplay)
+def portfolio_replay() -> TradingPortfolioReplay:
+    """Read the configured research artifact without running or writing a replay."""
+    path = Path(get_settings().data_dir) / "portfolio-replay.json"
+    try:
+        with path.open("rb") as source:
+            raw = source.read(65_537)
+        if len(raw) > 65_536:
+            return TradingPortfolioReplay(state="invalid")
+        report = TradingPortfolioReport.model_validate_json(raw)
+    except FileNotFoundError:
+        return TradingPortfolioReplay(state="absent")
+    except (OSError, ValueError):
+        return TradingPortfolioReplay(state="invalid")
+    return TradingPortfolioReplay(state="available", report=report)

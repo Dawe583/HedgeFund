@@ -347,3 +347,9 @@ export type TradingCarryBook = Schemas["TradingCarryBook"];
 export async function getCarryBook(): Promise<TradingCarryBook> {
   return (await api.get<TradingCarryBook>("/api/trading/carry-book")).data;
 }
+
+export type TradingPortfolioReplay = Schemas["TradingPortfolioReplay"];
+
+export async function getPortfolioReplay(): Promise<TradingPortfolioReplay> {
+  return (await api.get<TradingPortfolioReplay>("/api/trading/portfolio-replay")).data;
+}

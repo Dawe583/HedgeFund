@@ -19,6 +19,7 @@ from pathlib import Path
 from functools import lru_cache
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import TypeAdapter
 from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
@@ -43,8 +44,8 @@ from app.schemas_trading import (
     TradingApprovalResult,
     TradingClosedTrade,
     TradingModelRegistry,
+    TradingPortfolioArtifact,
     TradingPortfolioReplay,
-    TradingPortfolioReport,
     TradingRegistry,
     TradingDivergenceStatus,
     TradingPosition,
@@ -58,6 +59,7 @@ from app.schemas_trading import (
     TradingValidationQueue,
     TradingVenue,
 )
+from trading.portfolio_replay import holdout_closed
 from trading.config import get_settings
 from trading.models import (
     Approval,
@@ -1901,6 +1903,9 @@ def carry_book() -> dict:
         return {"state": "invalid", "path": str(path), "note": str(exc)}
 
 
+_portfolio_artifact = TypeAdapter(TradingPortfolioArtifact)
+
+
 @router.get("/portfolio-replay", response_model=TradingPortfolioReplay)
 def portfolio_replay() -> TradingPortfolioReplay:
     """Read the configured research artifact without running or writing a replay."""
@@ -1910,7 +1915,9 @@ def portfolio_replay() -> TradingPortfolioReplay:
             raw = source.read(65_537)
         if len(raw) > 65_536:
             return TradingPortfolioReplay(state="invalid")
-        report = TradingPortfolioReport.model_validate_json(raw)
+        report = _portfolio_artifact.validate_json(raw)
+        if report.evidence == "completed" and not holdout_closed():
+            return TradingPortfolioReplay(state="invalid")
     except FileNotFoundError:
         return TradingPortfolioReplay(state="absent")
     except (OSError, ValueError):

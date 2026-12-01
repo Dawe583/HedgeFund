@@ -701,6 +701,24 @@ class MLPredictionsLatest(BaseModel):
     predictions: list[MLPrediction]
 
 
+class MLPredictionFreshnessItem(BaseModel):
+    """Tape-relative freshness of the newest anchor and committed scan."""
+
+    symbol: str
+    timeframe: str
+    artifact_kind: str
+    bar_close_time: dt.datetime
+    last_scan_ts: dt.datetime
+    latest_candle_open_time: dt.datetime | None
+    bars_behind: int | None
+    status: Literal["current", "stale", "no_tape"]
+    pending: int
+
+
+class MLPredictionFreshness(BaseModel):
+    series: list[MLPredictionFreshnessItem]
+
+
 class MLPredictionSeriesRecord(BaseModel):
     """One series' scored aggregate. Every statistic carries its sample:
     `hit_rate` is over DECIDED outcomes only (ties excluded), and

@@ -322,6 +322,7 @@ export type MLPrediction = Schemas["MLPrediction"];
     decoration — the strip's job is to show the label, never to argue
     with it. */
 export type MLPredictionSeriesRecord = Schemas["MLPredictionSeriesRecord"];
+export type MLPredictionFreshnessItem = Schemas["MLPredictionFreshnessItem"];
 
 export async function getPredictionsLatest(): Promise<MLPrediction[]> {
   return (await api.get<Schemas["MLPredictionsLatest"]>("/api/trading/predictions/latest")).data
@@ -331,4 +332,9 @@ export async function getPredictionsLatest(): Promise<MLPrediction[]> {
 export async function getPredictionTrackRecord(): Promise<Schemas["MLPredictionTrackRecord"]> {
   return (await api.get<Schemas["MLPredictionTrackRecord"]>("/api/trading/predictions/track-record"))
     .data;
+}
+
+export async function getPredictionFreshness(): Promise<MLPredictionFreshnessItem[]> {
+  return (await api.get<Schemas["MLPredictionFreshness"]>("/api/trading/predictions/freshness"))
+    .data.series;
 }

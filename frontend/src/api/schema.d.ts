@@ -2030,6 +2030,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trading/predictions/freshness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Predictions Freshness
+         * @description Compare each prediction series with its research candle tape.
+         */
+        get: operations["predictions_freshness_api_trading_predictions_freshness_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trading/predictions/latest": {
         parameters: {
             query?: never;
@@ -5231,6 +5251,44 @@ export interface components {
             ts: string | null;
             /** Z Score */
             z_score: number;
+        };
+        /** MLPredictionFreshness */
+        MLPredictionFreshness: {
+            /** Series */
+            series: components["schemas"]["MLPredictionFreshnessItem"][];
+        };
+        /**
+         * MLPredictionFreshnessItem
+         * @description Tape-relative freshness of the newest anchor and committed scan.
+         */
+        MLPredictionFreshnessItem: {
+            /** Artifact Kind */
+            artifact_kind: string;
+            /**
+             * Bar Close Time
+             * Format: date-time
+             */
+            bar_close_time: string;
+            /** Bars Behind */
+            bars_behind: number | null;
+            /**
+             * Last Scan Ts
+             * Format: date-time
+             */
+            last_scan_ts: string;
+            /** Latest Candle Open Time */
+            latest_candle_open_time: string | null;
+            /** Pending */
+            pending: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "current" | "stale" | "no_tape";
+            /** Symbol */
+            symbol: string;
+            /** Timeframe */
+            timeframe: string;
         };
         /**
          * MLPredictionSeriesRecord
@@ -11630,6 +11688,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    predictions_freshness_api_trading_predictions_freshness_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MLPredictionFreshness"];
                 };
             };
         };

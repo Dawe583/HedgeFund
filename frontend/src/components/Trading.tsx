@@ -112,18 +112,26 @@ function Badge({ tone, children, title }: { tone: BadgeTone; children: string; t
 function EngineHeader({
   status,
   error,
+  loading = false,
   venue = "default",
+  availableVenues = null,
   onVenueChange,
 }: {
   status: TradingStatus | null;
   error: string | null;
+  loading?: boolean;
   venue?: TradingVenue;
+  availableVenues?: TradingVenue[] | null;
   onVenueChange?: (next: TradingVenue) => void;
 }) {
   // The backend failing to answer is read as unreachable, not offline — the
-  // distinction tradingStatus.engineReading exists to keep.
-  const reading = engineReading(error !== null ? null : status);
-  const tone = engineTone(reading);
+  // distinction tradingStatus.engineReading exists to keep. A pending fetch
+  // renders neutral loading copy rather than claiming the backend failed.
+  const pending = loading && error === null && status === null;
+  const reading = pending
+    ? { line: "Loading paper book…", state: "offline" as const }
+    : engineReading(error !== null ? null : status);
+  const tone = pending ? "neutral" : engineTone(reading);
   const surface =
     tone === "up"
       ? "border-rule bg-up-tint"
@@ -131,7 +139,11 @@ function EngineHeader({
         ? "border-rule bg-warn-tint"
         : "border-rule bg-surface";
   const lamp = tone === "up" ? "bg-up" : tone === "warn" ? "bg-warn" : "bg-ink-faint";
-  const hasHyperliquid = status?.available_venues?.includes("hyperliquid") ?? false;
+  const knownVenues = status?.available_venues ?? availableVenues;
+  const hyperliquidLabel =
+    knownVenues === null || knownVenues.includes("hyperliquid")
+      ? "Hyperliquid paper"
+      : "Hyperliquid paper (no book)";
   return (
     <div className={"engine-header " + surface}>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
@@ -149,7 +161,7 @@ function EngineHeader({
             {(
               [
                 ["default", "Control / Binance"],
-                ["hyperliquid", hasHyperliquid ? "Hyperliquid paper" : "Hyperliquid paper (no book)"],
+                ["hyperliquid", hyperliquidLabel],
               ] as const
             ).map(([key, label]) => {
               const active = venue === key;
@@ -2236,12 +2248,15 @@ export default function Trading() {
   const [venue, setVenue] = useState<TradingVenue>("default");
   const [status, setStatus] = useState<TradingStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusLoading, setStatusLoading] = useState<boolean>(true);
+  const [availableVenues, setAvailableVenues] = useState<TradingVenue[] | null>(null);
 
   const handleVenueChange = (next: TradingVenue) => {
     if (next === venue) return;
     setVenue(next);
     setStatus(null);
     setStatusError(null);
+    setStatusLoading(true);
     setStrategies(null);
     setStrategiesError(null);
     setPositions(null);
@@ -2281,12 +2296,22 @@ export default function Trading() {
   useEffect(() => {
     let alive = true;
     setStatusError(null);
+    setStatusLoading(true);
     setPositionsError(null);
     setStrategiesError(null);
     setRegistryError(null);
     getTradingStatus(venue)
-      .then((s) => alive && setStatus(s))
-      .catch((e) => alive && setStatusError(apiError(e, "The trading status could not be loaded.")));
+      .then((s) => {
+        if (!alive) return;
+        setStatus(s);
+        setAvailableVenues(s.available_venues ?? ["default"]);
+        setStatusLoading(false);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setStatusError(apiError(e, "The trading status could not be loaded."));
+        setStatusLoading(false);
+      });
     getBacktestRuns()
       .then((r) => alive && setRuns(r))
       .catch((e) => alive && setRunsError(apiError(e, "The backtest record could not be loaded.")));
@@ -2366,7 +2391,14 @@ export default function Trading() {
 
   return (
     <div className="space-y-8">
-      <EngineHeader status={status} error={statusError} venue={venue} onVenueChange={handleVenueChange} />
+      <EngineHeader
+        status={status}
+        error={statusError}
+        loading={statusLoading}
+        venue={venue}
+        availableVenues={availableVenues}
+        onVenueChange={handleVenueChange}
+      />
       {rails !== null && (
         <KillSwitchControl
           available={rails.manual_killswitch_available}

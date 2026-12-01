@@ -144,7 +144,7 @@ function EngineHeader({
           <div
             role="group"
             aria-label="Paper book venue"
-            className="inline-flex items-center rounded-md border border-rule bg-paper/70 p-0.5 text-xs"
+            className="inline-flex items-center rounded-md border border-rule bg-surface p-0.5 text-xs"
           >
             {(
               [
@@ -162,7 +162,7 @@ function EngineHeader({
                   className={
                     "rounded px-2.5 py-1 transition-colors " +
                     (active
-                      ? "bg-ink text-paper font-medium"
+                      ? "bg-ink text-ground font-medium"
                       : "text-ink-soft hover:text-ink")
                   }
                 >
@@ -2236,6 +2236,24 @@ export default function Trading() {
   const [venue, setVenue] = useState<TradingVenue>("default");
   const [status, setStatus] = useState<TradingStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+
+  const handleVenueChange = (next: TradingVenue) => {
+    if (next === venue) return;
+    setVenue(next);
+    setStatus(null);
+    setStatusError(null);
+    setStrategies(null);
+    setStrategiesError(null);
+    setPositions(null);
+    setPositionsError(null);
+    setRails(null);
+    setRegistry(null);
+    setRegistryError(null);
+    setTrades(null);
+    setDivergence(null);
+    setSignalsToday(null);
+    setPanels(null);
+  };
   const [runs, setRuns] = useState<BacktestRun[] | null>(null);
   const [runsError, setRunsError] = useState<string | null>(null);
   const [positions, setPositions] = useState<TradingPosition[] | null>(null);
@@ -2348,7 +2366,7 @@ export default function Trading() {
 
   return (
     <div className="space-y-8">
-      <EngineHeader status={status} error={statusError} venue={venue} onVenueChange={setVenue} />
+      <EngineHeader status={status} error={statusError} venue={venue} onVenueChange={handleVenueChange} />
       {rails !== null && (
         <KillSwitchControl
           available={rails.manual_killswitch_available}

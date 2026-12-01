@@ -54,3 +54,25 @@ outbound data publisher is a separate integration.
 4. Store the token values as sensitive variables in the API project and set
    `HEDGEFUND_PI_ORIGIN` to the protected HTTPS origin. Never give either
    Vercel project the Pi's `TRADING_ENGINE_TOKEN`.
+
+## Read-only snapshot mode
+
+When no protected origin is reachable from Vercel (for example while the paper
+desks run on a temporary host), the dashboard project can serve a read-only
+snapshot instead of relaying:
+
+1. On the paper host, run the gateway on `127.0.0.1:8000` and the publisher:
+   `BLOB_READ_WRITE_TOKEN=... HEDGEFUND_SNAPSHOT_PREFIX=<random 16+ chars> node deploy/snapshot-publisher.mjs`.
+   It discovers every parameter-free JSON `GET` route from `/openapi.json`
+   (plus `?venue=hyperliquid` where supported), fetches them, and overwrites
+   one bundle at `<prefix>/snapshot.json` every
+   `HEDGEFUND_SNAPSHOT_INTERVAL_SECONDS` (default 60). The host only makes
+   outbound HTTPS requests.
+2. On the dashboard project, set `HEDGEFUND_SNAPSHOT_URL` to the bundle URL the
+   publisher prints on its first upload. When it is set, `api/relay.mjs`
+   answers `GET` requests from the bundle and rejects every write with 405.
+
+The prefix is the only thing keeping the public Blob URL unguessable; treat it
+like a credential and rotate it if it leaks. Each upload is one Blob advanced
+operation, so on the Hobby plan raise the interval to stay inside the monthly
+quota. Unset `HEDGEFUND_SNAPSHOT_URL` to return to the live relay.

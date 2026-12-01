@@ -135,15 +135,6 @@ export default function Profile() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold text-ink">Profile &amp; goals</h2>
-        <p className="text-sm text-ink-soft">
-          A short questionnaire that gives Aurelio your context. Saved on your
-          machine; sent to the AI model through OpenRouter when you run an
-          analysis or ask the chat.
-        </p>
-      </div>
-
       {error && <p className="text-down">{error}</p>}
 
       {topicsOf(questions).map((topic) => {
@@ -151,7 +142,7 @@ export default function Profile() {
         if (qs.length === 0) return null;
         return (
           <section key={topic} className={cardClass + " space-y-4 p-5"}>
-            <h3 className="text-sm font-semibold text-ink">{topic}</h3>
+            <h3 className="font-display text-xl leading-tight text-ink">{topic}</h3>
             {qs.map((q) => (
               <QuestionField
                 key={q.key}
@@ -246,7 +237,7 @@ function OtherAnswers({
   return (
     <section className={cardClass + " space-y-4 p-5"}>
       <div>
-        <h3 className="text-sm font-semibold text-ink">Other answers</h3>
+        <h3 className="font-display text-xl leading-tight text-ink">Other answers</h3>
         <p className="mt-1 text-sm text-ink-soft">
           Answers to questions this form does not ask, recorded in the chat. The chat and
           the analyses read them like the rest: change one or delete it here, then save.
@@ -321,7 +312,7 @@ function BaseCurrencySection({
 }) {
   return (
     <section className={cardClass + " space-y-3 p-5"}>
-      <h3 className="text-sm font-semibold text-ink">Base currency</h3>
+      <h3 className="font-display text-xl leading-tight text-ink">Base currency</h3>
       <p className="text-sm text-ink-soft">
         Every total is shown in this currency: your net worth, its history, every
         converted figure. Changing it moves all of them, the history included:
@@ -400,7 +391,7 @@ function TaxSection({
   return (
     <section className={cardClass + " space-y-4 p-5"}>
       <div>
-        <h3 className="text-sm font-semibold text-ink">Tax</h3>
+        <h3 className="font-display text-xl leading-tight text-ink">Tax</h3>
         <p className="mt-1 text-sm text-ink-soft">
           Your own rates, used for an estimate shown beside your portfolio
           figures. Aurelio never puts a tax inside a total: not your net worth,

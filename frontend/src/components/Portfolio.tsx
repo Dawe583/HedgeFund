@@ -8,6 +8,7 @@ import {
 } from "react";
 import { getPortfolio, type Portfolio as PortfolioData } from "../api/portfolio";
 import type { TaxEstimate } from "../api/tax";
+import { prettyLabel } from "./labels";
 import {
   createTransaction,
   deleteTransaction,
@@ -403,7 +404,7 @@ export default function Portfolio({
   return (
     <div className="space-y-10">
     <Section
-      title="Portfolio"
+      title="Positions"
       hint="Your investment positions (latest situation of each institution). Refresh to pull live market prices and see profit/loss vs the recorded value."
       explain={COST_WORDS}
     >
@@ -564,7 +565,7 @@ export default function Portfolio({
                   <td className="px-4 py-2.5">
                     <div className="font-medium text-ink">{r.asset_name}</div>
                     <div className="text-xs text-ink-soft">
-                      {[r.symbol, r.asset_class, dividendWord(r.distribution_policy, r.last_dividend)]
+                      {[r.symbol, r.asset_class && prettyLabel(r.asset_class), dividendWord(r.distribution_policy, r.last_dividend)]
                         .filter(Boolean)
                         .join(" · ")}
                     </div>
@@ -843,7 +844,7 @@ function ExposureMatrix({ cells }: { cells: MatrixCell[] }) {
         <tbody>
           {classes.map((k) => (
             <tr key={k}>
-              <td className="py-1 pr-3 text-ink">{k}</td>
+              <td className="py-1 pr-3 text-ink">{prettyLabel(k)}</td>
               {regions.map((r) => {
                 const v = at(k, r);
                 return (

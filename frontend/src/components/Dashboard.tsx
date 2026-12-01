@@ -25,6 +25,7 @@ import { UnconvertedNotice } from "./UnconvertedNotice";
 import { Explainer, SAVINGS_RATE, StatCard, apiError, cardClass, locale, money, statLabelClass } from "./ui";
 import type { Money } from "./money";
 import { WorkspaceHeading, WorkspaceIndex } from "./Workspace";
+import { prettyLabel } from "./labels";
 
 /* Chart decisions (see the project's dataviz rules):
    - Net worth over time is ONE series: the headline metric. The components
@@ -48,10 +49,6 @@ const pctFmt = new Intl.NumberFormat(locale, {
 });
 const compact = new Intl.NumberFormat(locale, { notation: "compact" });
 
-// "fund_etf" -> "Fund Etf", "real_estate" -> "Real Estate"
-function prettyLabel(s: string): string {
-  return s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-}
 
 /* The names the notice gives each figure the backend measured a code's share
    of (brief BA): the page's own words for them. */

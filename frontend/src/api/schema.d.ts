@@ -1132,9 +1132,7 @@ export interface paths {
         };
         /**
          * Ledger Summary
-         * @description Counts by family/phase/verdict — the same shape the evidence room
-         *     renders, so the app and the public page never disagree about what the
-         *     ledger says.
+         * @description Counts by family/phase/effective verdict; void rows are not survivors.
          */
         get: operations["ledger_summary_api_ledger_summary_get"];
         put?: never;
@@ -7049,6 +7047,8 @@ export interface components {
             entry_price: number;
             /** Entry Ref Price */
             entry_ref_price: number | null;
+            /** Funding Pnl */
+            funding_pnl?: number | null;
             /** Gate Source */
             gate_source: string;
             /** Id */
@@ -7333,6 +7333,8 @@ export interface components {
         };
         /** TradingStatus */
         TradingStatus: {
+            /** Available Venues */
+            available_venues?: ("default" | "hyperliquid")[];
             /** Db Ok */
             db_ok: boolean;
             /**
@@ -7346,6 +7348,12 @@ export interface components {
             strategies_registered: number;
             /** Validations Total */
             validations_total: number;
+            /**
+             * Venue
+             * @default default
+             * @enum {string}
+             */
+            venue?: "default" | "hyperliquid";
         };
         /** TradingStrategy */
         TradingStrategy: {
@@ -11283,7 +11291,9 @@ export interface operations {
     };
     trading_divergence_api_trading_divergence_get: {
         parameters: {
-            query?: never;
+            query?: {
+                venue?: "default" | "hyperliquid";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11297,6 +11307,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TradingDivergenceStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -11497,7 +11516,9 @@ export interface operations {
     };
     list_positions_api_trading_positions_get: {
         parameters: {
-            query?: never;
+            query?: {
+                venue?: "default" | "hyperliquid";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11513,11 +11534,22 @@ export interface operations {
                     "application/json": components["schemas"]["TradingPosition"][];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     list_recent_trades_api_trading_positions_recent_trades_get: {
         parameters: {
-            query?: never;
+            query?: {
+                venue?: "default" | "hyperliquid";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11531,6 +11563,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TradingClosedTrade"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -11577,7 +11618,9 @@ export interface operations {
     };
     trading_rails_api_trading_rails_get: {
         parameters: {
-            query?: never;
+            query?: {
+                venue?: "default" | "hyperliquid";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11593,11 +11636,22 @@ export interface operations {
                     "application/json": components["schemas"]["TradingRailsStatus"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     trading_registry_api_trading_registry_get: {
         parameters: {
-            query?: never;
+            query?: {
+                venue?: "default" | "hyperliquid";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11611,6 +11665,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TradingRegistry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -11652,7 +11715,9 @@ export interface operations {
     };
     signals_today_api_trading_signals_today_get: {
         parameters: {
-            query?: never;
+            query?: {
+                venue?: "default" | "hyperliquid";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11668,11 +11733,22 @@ export interface operations {
                     "application/json": components["schemas"]["TradingSignalsToday"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     trading_status_api_trading_status_get: {
         parameters: {
-            query?: never;
+            query?: {
+                venue?: "default" | "hyperliquid";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11688,11 +11764,22 @@ export interface operations {
                     "application/json": components["schemas"]["TradingStatus"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     trading_strategies_api_trading_strategies_get: {
         parameters: {
-            query?: never;
+            query?: {
+                venue?: "default" | "hyperliquid";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11708,11 +11795,22 @@ export interface operations {
                     "application/json": components["schemas"]["TradingStrategy"][];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     strategy_panels_api_trading_strategy_panels_get: {
         parameters: {
-            query?: never;
+            query?: {
+                venue?: "default" | "hyperliquid";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11726,6 +11824,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TradingStrategyPanel"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

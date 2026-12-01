@@ -239,6 +239,18 @@ test("blotter dev column: in-budget mono, breaching red, unmeasured a dash", asy
   assert.ok((host3.textContent ?? "").includes("—"), "unmeasured reads as a dash");
   assert.equal(host3.querySelectorAll(".text-down").length, 1, "a dash never colors");
   cleanup3();
+
+  // booked open-position funding renders a signed Funding column when present
+  const [host4, cleanup4] = await render(
+    React.createElement(PositionsBlotterForTest, {
+      positions: [{ ...POSITION, funding_pnl: -1.25 }],
+      fetchedAt: Date.now(),
+      budgets,
+    }),
+  );
+  assert.ok((host4.textContent ?? "").includes("Funding"), "Funding column appears when funding_pnl is recorded");
+  assert.ok((host4.textContent ?? "").includes("-1.25"), "booked negative funding renders signed");
+  cleanup4();
 });
 
 /* ---- today's vetoes in the rails strip ------------------------------------ */

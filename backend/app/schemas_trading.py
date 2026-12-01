@@ -19,7 +19,9 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+TradingVenue = Literal["default", "hyperliquid"]
 
 
 class TradingStatus(BaseModel):
@@ -28,6 +30,8 @@ class TradingStatus(BaseModel):
     db_ok: bool
     strategies_registered: int
     validations_total: int
+    venue: TradingVenue = "default"
+    available_venues: list[TradingVenue] = Field(default_factory=lambda: ["default"])
 
 
 class TradingRailExposure(BaseModel):
@@ -212,6 +216,9 @@ class TradingPosition(BaseModel):
     entry_dev_ticks: float | None
     entry_ref_price: float | None
     entry_lag_bars: int | None
+    # Booked hourly funding accrued on this open position (from funding_open/<bot>
+    # KV state matching this row id). Null when no funding has been booked.
+    funding_pnl: float | None = None
 
 
 class TradingClosedTrade(BaseModel):

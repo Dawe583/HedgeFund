@@ -30,6 +30,7 @@ import {
   type TradingStrategy,
   type TradingStrategyPanel,
   type TradingValidationQueue,
+  type TradingVenue,
   type TradingMandate,
   type TradingOrderCard,
   type TradingRegistryVersion,
@@ -108,11 +109,29 @@ function Badge({ tone, children, title }: { tone: BadgeTone; children: string; t
 
 /* Engine state and counters retain their backend provenance. */
 
-function EngineHeader({ status, error }: { status: TradingStatus | null; error: string | null }) {
+function EngineHeader({
+  status,
+  error,
+  loading = false,
+  venue = "default",
+  availableVenues = null,
+  onVenueChange,
+}: {
+  status: TradingStatus | null;
+  error: string | null;
+  loading?: boolean;
+  venue?: TradingVenue;
+  availableVenues?: TradingVenue[] | null;
+  onVenueChange?: (next: TradingVenue) => void;
+}) {
   // The backend failing to answer is read as unreachable, not offline — the
-  // distinction tradingStatus.engineReading exists to keep.
-  const reading = engineReading(error !== null ? null : status);
-  const tone = engineTone(reading);
+  // distinction tradingStatus.engineReading exists to keep. A pending fetch
+  // renders neutral loading copy rather than claiming the backend failed.
+  const pending = loading && error === null && status === null;
+  const reading = pending
+    ? { line: "Loading paper book…", state: "offline" as const }
+    : engineReading(error !== null ? null : status);
+  const tone = pending ? "neutral" : engineTone(reading);
   const surface =
     tone === "up"
       ? "border-rule bg-up-tint"
@@ -120,6 +139,11 @@ function EngineHeader({ status, error }: { status: TradingStatus | null; error: 
         ? "border-rule bg-warn-tint"
         : "border-rule bg-surface";
   const lamp = tone === "up" ? "bg-up" : tone === "warn" ? "bg-warn" : "bg-ink-faint";
+  const knownVenues = status?.available_venues ?? availableVenues;
+  const hyperliquidLabel =
+    knownVenues === null || knownVenues.includes("hyperliquid")
+      ? "Hyperliquid paper"
+      : "Hyperliquid paper (no book)";
   return (
     <div className={"engine-header " + surface}>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
@@ -128,6 +152,38 @@ function EngineHeader({ status, error }: { status: TradingStatus | null; error: 
           <span className="text-sm font-medium text-ink">Engine</span>
         </span>
         <span className="text-sm text-ink-soft">{reading.line}</span>
+        {onVenueChange && (
+          <div
+            role="group"
+            aria-label="Paper book venue"
+            className="inline-flex items-center rounded-md border border-rule bg-surface p-0.5 text-xs"
+          >
+            {(
+              [
+                ["default", "Control / Binance"],
+                ["hyperliquid", hyperliquidLabel],
+              ] as const
+            ).map(([key, label]) => {
+              const active = venue === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onVenueChange(key)}
+                  className={
+                    "rounded px-2.5 py-1 transition-colors " +
+                    (active
+                      ? "bg-ink text-ground font-medium"
+                      : "text-ink-soft hover:text-ink")
+                  }
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {status && error === null && (
           <span className="ml-auto flex flex-wrap gap-x-6 text-xs text-ink-soft">
             <span className="flex items-baseline gap-2">
@@ -566,6 +622,7 @@ export function PositionsBlotter({
   budgets?: DivergenceBudgets;
 }) {
   const elapsed = (useNow(1000) - fetchedAt) / 1000;
+  const hasFunding = positions.some((p) => p.funding_pnl !== null && p.funding_pnl !== undefined);
   return (
     <div className={cardClass + " overflow-x-auto"}>
       <table className="w-full border-collapse text-xs">
@@ -578,6 +635,7 @@ export function PositionsBlotter({
             <th className="px-3 py-1.5 text-right font-medium">Entry</th>
             <th className="px-3 py-1.5 text-right font-medium">Stop</th>
             <th className="px-3 py-1.5 text-right font-medium">Target</th>
+            {hasFunding && <th className="px-3 py-1.5 text-right font-medium">Funding</th>}
             <th className="px-3 py-1.5 text-right font-medium">Dev</th>
             <th className="px-3 py-1.5 text-right font-medium">Age</th>
             <th className="px-3 py-1.5 text-right font-medium">Conf</th>
@@ -628,6 +686,27 @@ export function PositionsBlotter({
                 <td className="px-3 py-1 text-right tabular-nums text-ink">{p.entry_price}</td>
                 <td className="px-3 py-1 text-right tabular-nums text-down">{p.stop_loss}</td>
                 <td className="px-3 py-1 text-right tabular-nums text-up">{p.take_profit}</td>
+                {hasFunding && (
+                  <td
+                    className={
+                      "px-3 py-1 text-right tabular-nums tnum " +
+                      (p.funding_pnl === null || p.funding_pnl === undefined
+                        ? "text-ink-faint"
+                        : p.funding_pnl >= 0
+                          ? "text-up"
+                          : "text-down")
+                    }
+                    title={
+                      p.funding_pnl === null || p.funding_pnl === undefined
+                        ? "no hourly funding booked on this open position"
+                        : "booked hourly funding accrued while open (paper USD)"
+                    }
+                  >
+                    {p.funding_pnl === null || p.funding_pnl === undefined
+                      ? "—"
+                      : `${p.funding_pnl >= 0 ? "+" : ""}${p.funding_pnl.toFixed(2)}`}
+                  </td>
+                )}
                 <td
                   className={
                     "px-3 py-1 text-right tabular-nums tnum " +
@@ -2166,8 +2245,30 @@ export const MandateSectionForTest = MandateSection;
 
 export default function Trading() {
 
+  const [venue, setVenue] = useState<TradingVenue>("default");
   const [status, setStatus] = useState<TradingStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusLoading, setStatusLoading] = useState<boolean>(true);
+  const [availableVenues, setAvailableVenues] = useState<TradingVenue[] | null>(null);
+
+  const handleVenueChange = (next: TradingVenue) => {
+    if (next === venue) return;
+    setVenue(next);
+    setStatus(null);
+    setStatusError(null);
+    setStatusLoading(true);
+    setStrategies(null);
+    setStrategiesError(null);
+    setPositions(null);
+    setPositionsError(null);
+    setRails(null);
+    setRegistry(null);
+    setRegistryError(null);
+    setTrades(null);
+    setDivergence(null);
+    setSignalsToday(null);
+    setPanels(null);
+  };
   const [runs, setRuns] = useState<BacktestRun[] | null>(null);
   const [runsError, setRunsError] = useState<string | null>(null);
   const [positions, setPositions] = useState<TradingPosition[] | null>(null);
@@ -2194,49 +2295,63 @@ export default function Trading() {
 
   useEffect(() => {
     let alive = true;
-    getTradingStatus()
-      .then((s) => alive && setStatus(s))
-      .catch((e) => alive && setStatusError(apiError(e, "The trading status could not be loaded.")));
+    setStatusError(null);
+    setStatusLoading(true);
+    setPositionsError(null);
+    setStrategiesError(null);
+    setRegistryError(null);
+    getTradingStatus(venue)
+      .then((s) => {
+        if (!alive) return;
+        setStatus(s);
+        setAvailableVenues(s.available_venues ?? ["default"]);
+        setStatusLoading(false);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setStatusError(apiError(e, "The trading status could not be loaded."));
+        setStatusLoading(false);
+      });
     getBacktestRuns()
       .then((r) => alive && setRuns(r))
       .catch((e) => alive && setRunsError(apiError(e, "The backtest record could not be loaded.")));
-    getTradingStrategies()
+    getTradingStrategies(venue)
       .then((s) => alive && setStrategies(s))
       .catch((e) => alive && setStrategiesError(apiError(e, "The strategies registry could not be loaded.")));
-    getTradingPositions()
+    getTradingPositions(venue)
       .then((p) => {
         if (!alive) return;
         setPositions(p);
         setPositionsAt(Date.now());
       })
       .catch((e) => alive && setPositionsError(apiError(e, "The positions could not be loaded.")));
-    getTradingRails()
+    getTradingRails(venue)
       .then((r) => alive && setRails(r))
       .catch(() => {
         /* the strip is rail evidence; its failure renders as no strip,
            never as a blank page over the positions beside it */
       });
-    getTradingRegistry()
+    getTradingRegistry(venue)
       .then((v) => alive && setRegistry(v))
       .catch((e) => alive && setRegistryError(apiError(e, "The lifecycle registry could not be loaded.")));
-    getRecentTrades()
+    getRecentTrades(venue)
       .then((t) => alive && setTrades(t))
       .catch(() => {
         /* the strip is supplementary evidence; its failure must not blank
            the positions blotter beside it — absence renders as no strip */
       });
-    getTradingDivergence()
+    getTradingDivergence(venue)
       .then((d) => alive && setDivergence(d))
       .catch(() => {
         /* same discipline as the other evidence strips — its failure
            renders as no strip, never as a blank page */
       });
-    getTradingSignalsToday()
+    getTradingSignalsToday(venue)
       .then((s) => alive && setSignalsToday(s))
       .catch(() => {
         /* supplementary evidence — failure renders as no tape, never a blank page */
       });
-    getStrategyPanels()
+    getStrategyPanels(venue)
       .then((p) => alive && setPanels(p))
       .catch(() => {
         /* same discipline */
@@ -2272,11 +2387,18 @@ export default function Trading() {
     return () => {
       alive = false;
     };
-  }, [railsReloadKey, registryReloadKey]);
+  }, [venue, railsReloadKey, registryReloadKey]);
 
   return (
     <div className="space-y-8">
-      <EngineHeader status={status} error={statusError} />
+      <EngineHeader
+        status={status}
+        error={statusError}
+        loading={statusLoading}
+        venue={venue}
+        availableVenues={availableVenues}
+        onVenueChange={handleVenueChange}
+      />
       {rails !== null && (
         <KillSwitchControl
           available={rails.manual_killswitch_available}

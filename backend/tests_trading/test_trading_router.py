@@ -314,6 +314,8 @@ POSITION_KEYS = {
     "gate_source",
     # slice 5: per-fill divergence evidence, nullable
     "entry_dev_ticks", "entry_ref_price", "entry_lag_bars",
+    # Hyperliquid hourly funding accrued on this open position, nullable
+    "funding_pnl",
 }
 CLOSED_TRADE_KEYS = {
     "id", "bot", "symbol", "side", "qty", "entry_price", "exit_price",
@@ -817,3 +819,216 @@ def test_recent_trades_pre_seam_have_no_chain_and_say_so(client):
     row = c.get("/api/trading/positions/recent-trades").json()[0]
     assert row["signal_time"] is None
     assert row["signal_chain"] == {}
+
+
+def test_hyperliquid_venue_absent_book_is_honest_empty_and_isolated(client, tmp_path, monkeypatch):
+    """When hyperliquid-paper/desk.db does not exist, ?venue=hyperliquid must
+    return honest offline/empty responses, never create the file, and never
+    leak rows from the default control DB."""
+    from trading.config import get_settings
+    from trading.models import RiskEvent, SignalRecord
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setenv("TRADING_DATA_DIR", str(data_dir))
+    get_settings.cache_clear()
+    try:
+        c, sf = client
+        now = dt.datetime.now(dt.UTC)
+        _write_position(sf, opened_seconds_ago=60)
+        _write_trade(sf)
+        with sf() as session:
+            session.add(BotStatus(name="binance-bot", running=True, last_heartbeat=now))
+            session.add(
+                SignalRecord(
+                    bot="binance-bot", symbol="BTCUSDT", timeframe="1h",
+                    bar_time=now, side="long", confidence=0.8, outcome="entered",
+                )
+            )
+            session.add(
+                RiskEvent(
+                    bot="binance-bot", symbol="BTCUSDT", rail="daily_loss",
+                    decision="veto", inputs_json="{}",
+                )
+            )
+            session.commit()
+
+        hl_db = data_dir / "hyperliquid-paper" / "desk.db"
+        assert not hl_db.exists()
+
+        status = c.get("/api/trading/status?venue=hyperliquid")
+        assert status.status_code == 200
+        sbody = status.json()
+        assert sbody["venue"] == "hyperliquid"
+        assert sbody["available_venues"] == ["default"]
+        assert sbody["engine_state"] == "offline"
+        assert sbody["db_ok"] is False
+        assert sbody["last_tick_at"] is None
+
+        assert c.get("/api/trading/positions?venue=hyperliquid").json() == []
+        assert c.get("/api/trading/positions/recent-trades?venue=hyperliquid").json() == []
+        assert c.get("/api/trading/signals/today?venue=hyperliquid").json()["signals"] == []
+        assert c.get("/api/trading/divergence?venue=hyperliquid").json() == {"bots": [], "breach_events": []}
+        assert c.get("/api/trading/registry?venue=hyperliquid").json() == {"versions": []}
+        assert c.get("/api/trading/strategy-panels?venue=hyperliquid").json() == []
+
+        rails = c.get("/api/trading/rails?venue=hyperliquid").json()
+        assert rails["bots"] == []
+        assert rails["recent_events"] == []
+        assert rails["vetoes_today"] == []
+        assert rails["halt_sentinel"] is False
+        assert rails["halt_sentinel_path"].endswith("hyperliquid-paper/HALT")
+
+        assert not hl_db.exists()
+    finally:
+        get_settings.cache_clear()
+
+
+def test_hyperliquid_venue_reads_isolated_book_funding_and_shared_killswitch(client, tmp_path, monkeypatch):
+    """?venue=hyperliquid reads positions (with open funding_pnl), trades,
+    signals, rails, divergence, and HALT from hyperliquid-paper/ while reading
+    the shared manual kill-switch from the control DB, never pooling books."""
+    from trading.config import get_settings
+    from trading.models import OpenPosition, RiskEvent, SignalRecord, Trade, set_state
+
+    data_dir = tmp_path / "data"
+    hl_dir = data_dir / "hyperliquid-paper"
+    hl_dir.mkdir(parents=True)
+    hl_db_path = hl_dir / "desk.db"
+    monkeypatch.setenv("TRADING_DATA_DIR", str(data_dir))
+    get_settings.cache_clear()
+
+    hl_engine = make_engine(f"sqlite:///{hl_db_path}")
+    init_schema(hl_engine)
+    hl_sf = make_session_factory(hl_engine)
+    try:
+        c, default_sf = client
+        now = dt.datetime.now(dt.UTC)
+
+        # Default (control/Binance) DB: different bot + tripped shared kill-switch
+        _write_position(default_sf, opened_seconds_ago=120)
+        with default_sf() as session:
+            session.add(BotStatus(name="__killswitch", running=False, mode="risk", note="control halt"))
+            session.commit()
+
+        # Isolated Hyperliquid book + Hyperliquid HALT sentinel
+        (hl_dir / "HALT").write_text("halt\n")
+        with hl_sf() as session:
+            session.add(BotStatus(name="hl-ctrl", running=True, last_heartbeat=now))
+            pos = OpenPosition(
+                bot="hl-ctrl", symbol="xyz:SP500", side="long", qty=0.25,
+                entry_price=5800.0, stop_loss=5700.0, take_profit=6000.0,
+                opened_at=now - dt.timedelta(seconds=90), confidence=0.7,
+                gate_source="kernel",
+            )
+            session.add(pos)
+            session.flush()
+            set_state(session, "funding_open/hl-ctrl", {"row_id": pos.id, "funding_pnl": -1.25})
+            set_state(
+                session,
+                "rails/hl-ctrl",
+                {
+                    "written_at": now.isoformat(),
+                    "equity": 998.75,
+                    "peak_equity": 1000.0,
+                    "drawdown_pct": 0.125,
+                    "killswitch_dd_pct": 12.0,
+                    "kill_tripped": False,
+                    "daily_loss": 1.25,
+                    "daily_loss_limit": 50.0,
+                    "daily_loss_consumed": 2.5,
+                    "daily_breached": False,
+                    "loss_streak": 0,
+                    "max_losses": 3,
+                    "cooldown_remaining_s": 0.0,
+                    "vetoes_total": 1,
+                    "divergence": {
+                        "budget_dev_ticks": 5.0,
+                        "budget_entry_lag_bars": 1,
+                        "budget_missed_bars": 2,
+                        "missed_bars": 0,
+                        "backfilled_bars": 0,
+                    },
+                },
+            )
+            session.add(
+                Trade(
+                    bot="hl-ctrl", symbol="xyz:SP500", side="long", qty=0.25,
+                    entry_price=5750.0, exit_price=5790.0,
+                    entry_time=now - dt.timedelta(hours=4),
+                    exit_time=now - dt.timedelta(hours=1),
+                    pnl=9.5, fees=0.5, confidence=0.7, mode="paper", gate_source="kernel",
+                )
+            )
+            session.add(
+                SignalRecord(
+                    bot="hl-ctrl", symbol="xyz:SP500", timeframe="1h",
+                    bar_time=now, side="long", confidence=0.7, outcome="entered",
+                )
+            )
+            session.add(
+                RiskEvent(
+                    bot="hl-ctrl", symbol="xyz:SP500", rail="halt_sentinel",
+                    decision="veto", inputs_json='{"reason":"halt"}',
+                )
+            )
+            session.commit()
+
+        # Status: both venues advertise hyperliquid availability, but report own state
+        st_hl = c.get("/api/trading/status?venue=hyperliquid").json()
+        assert st_hl["venue"] == "hyperliquid"
+        assert st_hl["available_venues"] == ["default", "hyperliquid"]
+        assert st_hl["engine_state"] == "running"
+        assert st_hl["db_ok"] is True
+
+        st_def = c.get("/api/trading/status").json()
+        assert st_def["venue"] == "default"
+        assert st_def["available_venues"] == ["default", "hyperliquid"]
+        assert st_def["engine_state"] == "offline"
+
+        # Positions: strictly isolated + booked funding_pnl surfaced
+        pos_hl = c.get("/api/trading/positions?venue=hyperliquid").json()
+        assert len(pos_hl) == 1
+        assert pos_hl[0]["bot"] == "hl-ctrl"
+        assert pos_hl[0]["symbol"] == "xyz:SP500"
+        assert pos_hl[0]["funding_pnl"] == -1.25
+
+        pos_def = c.get("/api/trading/positions").json()
+        assert len(pos_def) == 1
+        assert pos_def[0]["bot"] == "scalp"
+        assert pos_def[0]["funding_pnl"] is None
+
+        # Stale funding_open row_id must NOT attach to a different open position
+        with hl_sf() as session:
+            set_state(session, "funding_open/hl-ctrl", {"row_id": 99999, "funding_pnl": -99.0})
+            session.commit()
+        assert c.get("/api/trading/positions?venue=hyperliquid").json()[0]["funding_pnl"] is None
+
+        # Recent trades, signals, panels, divergence are strictly HL book
+        trades_hl = c.get("/api/trading/positions/recent-trades?venue=hyperliquid").json()
+        assert [t["bot"] for t in trades_hl] == ["hl-ctrl"]
+        sigs_hl = c.get("/api/trading/signals/today?venue=hyperliquid").json()["signals"]
+        assert [s["bot"] for s in sigs_hl] == ["hl-ctrl"]
+        panels_hl = c.get("/api/trading/strategy-panels?venue=hyperliquid").json()
+        assert [p["bot"] for p in panels_hl] == ["hl-ctrl"]
+        div_hl = c.get("/api/trading/divergence?venue=hyperliquid").json()
+        assert [b["bot"] for b in div_hl["bots"]] == ["hl-ctrl"]
+
+        # Rails: shared manual kill-switch from control DB, HL HALT sentinel, HL bots/events
+        rails_hl = c.get("/api/trading/rails?venue=hyperliquid").json()
+        assert rails_hl["manual_killswitch"] is True
+        assert rails_hl["manual_killswitch_note"] == "control halt"
+        assert rails_hl["halt_sentinel"] is True
+        assert [b["bot"] for b in rails_hl["bots"]] == ["hl-ctrl"]
+        assert [e["bot"] for e in rails_hl["recent_events"]] == ["hl-ctrl"]
+
+        # Default rails: HALT sentinel is still False (HL sentinel is isolated)
+        rails_def = c.get("/api/trading/rails").json()
+        assert rails_def["halt_sentinel"] is False
+        assert rails_def["manual_killswitch"] is True
+
+        # Invalid venue is rejected with 422
+        assert c.get("/api/trading/status?venue=kraken").status_code == 422
+    finally:
+        hl_engine.dispose()
+        get_settings.cache_clear()

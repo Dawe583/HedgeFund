@@ -92,12 +92,18 @@ export interface BacktestTrade {
    muted "not validated" state, which is exactly what the badge does. */
 export type Verdict = "validated" | "rejected" | null;
 
-export async function getTradingStatus(): Promise<TradingStatus> {
-  return (await api.get<TradingStatus>("/api/trading/status")).data;
+export type TradingVenue = "default" | "hyperliquid";
+
+function venueQuery(venue?: TradingVenue): string {
+  return venue === "hyperliquid" ? "?venue=hyperliquid" : "";
 }
 
-export async function getTradingStrategies(): Promise<TradingStrategy[]> {
-  return (await api.get<TradingStrategy[]>("/api/trading/strategies")).data;
+export async function getTradingStatus(venue?: TradingVenue): Promise<TradingStatus> {
+  return (await api.get<TradingStatus>(`/api/trading/status${venueQuery(venue)}`)).data;
+}
+
+export async function getTradingStrategies(venue?: TradingVenue): Promise<TradingStrategy[]> {
+  return (await api.get<TradingStrategy[]>(`/api/trading/strategies${venueQuery(venue)}`)).data;
 }
 
 export async function getBacktestRuns(): Promise<BacktestRun[]> {
@@ -119,8 +125,8 @@ export type TradingPosition = Schemas["TradingPosition"];
 /** One settled round-trip — the recent-trades strip's evidence row. */
 export type TradingClosedTrade = Schemas["TradingClosedTrade"];
 
-export async function getTradingPositions(): Promise<TradingPosition[]> {
-  return (await api.get<TradingPosition[]>("/api/trading/positions")).data;
+export async function getTradingPositions(venue?: TradingVenue): Promise<TradingPosition[]> {
+  return (await api.get<TradingPosition[]>(`/api/trading/positions${venueQuery(venue)}`)).data;
 }
 
 /** The desk's rail state: per-bot kill-switch/drawdown, daily loss consumed,
@@ -133,12 +139,12 @@ export type TradingRailsStatus = Schemas["TradingRailsStatus"];
 export type TradingBotRails = Schemas["TradingBotRails"];
 export type TradingRiskEvent = Schemas["TradingRiskEvent"];
 
-export async function getTradingRails(): Promise<TradingRailsStatus> {
-  return (await api.get<TradingRailsStatus>("/api/trading/rails")).data;
+export async function getTradingRails(venue?: TradingVenue): Promise<TradingRailsStatus> {
+  return (await api.get<TradingRailsStatus>(`/api/trading/rails${venueQuery(venue)}`)).data;
 }
 
-export async function getRecentTrades(): Promise<TradingClosedTrade[]> {
-  return (await api.get<TradingClosedTrade[]>("/api/trading/positions/recent-trades")).data;
+export async function getRecentTrades(venue?: TradingVenue): Promise<TradingClosedTrade[]> {
+  return (await api.get<TradingClosedTrade[]>(`/api/trading/positions/recent-trades${venueQuery(venue)}`)).data;
 }
 
 /** The slice-5 divergence surface: per bot, the declared drift budget, the
@@ -150,8 +156,8 @@ export async function getRecentTrades(): Promise<TradingClosedTrade[]> {
 export type TradingDivergenceStatus = Schemas["TradingDivergenceStatus"];
 export type TradingBotDivergence = Schemas["TradingBotDivergence"];
 
-export async function getTradingDivergence(): Promise<TradingDivergenceStatus> {
-  return (await api.get<TradingDivergenceStatus>("/api/trading/divergence")).data;
+export async function getTradingDivergence(venue?: TradingVenue): Promise<TradingDivergenceStatus> {
+  return (await api.get<TradingDivergenceStatus>(`/api/trading/divergence${venueQuery(venue)}`)).data;
 }
 
 /* ---- M4 control surfaces: the first write paths of this client.
@@ -184,8 +190,8 @@ export type TradingRegistryVersion = Schemas["TradingRegistryVersion"];
 export type TradingTrackRecord = Schemas["TradingTrackRecord"];
 export type TradingApprovalResult = Schemas["TradingApprovalResult"];
 
-export async function getTradingRegistry(): Promise<TradingRegistryVersion[]> {
-  return (await api.get<Schemas["TradingRegistry"]>("/api/trading/registry")).data.versions;
+export async function getTradingRegistry(venue?: TradingVenue): Promise<TradingRegistryVersion[]> {
+  return (await api.get<Schemas["TradingRegistry"]>(`/api/trading/registry${venueQuery(venue)}`)).data.versions;
 }
 
 /** Confirm the paper → candidate_live approval card. `fingerprint` must be
@@ -232,8 +238,8 @@ export function isConflict(e: unknown): boolean {
 export type TradingSignalItem = Schemas["TradingSignalItem"];
 export type TradingSignalsToday = Schemas["TradingSignalsToday"];
 
-export async function getTradingSignalsToday(): Promise<TradingSignalsToday> {
-  return (await api.get<TradingSignalsToday>("/api/trading/signals/today")).data;
+export async function getTradingSignalsToday(venue?: TradingVenue): Promise<TradingSignalsToday> {
+  return (await api.get<TradingSignalsToday>(`/api/trading/signals/today${venueQuery(venue)}`)).data;
 }
 
 /** One bot's per-strategy panel: the cumulative realized net pnl curve
@@ -241,8 +247,8 @@ export async function getTradingSignalsToday(): Promise<TradingSignalsToday> {
     portfolio equity rows — those are desk-wide by design) and the count. */
 export type TradingStrategyPanel = Schemas["TradingStrategyPanel"];
 
-export async function getStrategyPanels(): Promise<TradingStrategyPanel[]> {
-  return (await api.get<TradingStrategyPanel[]>("/api/trading/strategy-panels")).data;
+export async function getStrategyPanels(venue?: TradingVenue): Promise<TradingStrategyPanel[]> {
+  return (await api.get<TradingStrategyPanel[]>(`/api/trading/strategy-panels${venueQuery(venue)}`)).data;
 }
 
 /** The validation queue: versions awaiting the gates (research state, no

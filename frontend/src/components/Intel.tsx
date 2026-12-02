@@ -15,6 +15,7 @@ import {
 import { cardClass, Section, statLabelClass } from "./ui";
 import { apiError } from "./apiError";
 import { EmptyState } from "./Emblem";
+import { IntelTape } from "./IntelTape";
 import {
   alertsBySeverity,
   filterFeed,
@@ -403,6 +404,7 @@ export default function Intel() {
 
   return (
     <div className="space-y-8">
+      <IntelTape alerts={alerts} feed={feed} budget={budget} />
       {error !== null && <p className="text-sm text-warn">{error}</p>}
 
       <Section

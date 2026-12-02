@@ -1,0 +1,19 @@
+[Unit]
+Description=HedgeFund ScaleDown crypto news watch
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund/backend
+EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
+ExecStart=/home/dawe/.local/bin/uv run python -m trading.scaledown_news_watch --interval 1800
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+MemoryMax=512M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

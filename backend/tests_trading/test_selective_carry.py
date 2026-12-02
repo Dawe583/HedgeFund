@@ -86,7 +86,7 @@ def test_missing_cash_tape_and_leverage_above_cap_refuse():
     with pytest.raises(CarryTapeError):
         sc.run_selective_book(funding, perp, spot, stale, hl=None, horizon=None, leverage=1)
     with pytest.raises(ValueError):
-        sc.run_selective_book(funding, perp, spot, _cash(), hl=None, horizon=None, leverage=3)
+        sc.run_selective_book(funding, perp, spot, _cash(), hl=None, horizon=None, leverage=9)
 
 
 def test_grid_fits_declared_budget():

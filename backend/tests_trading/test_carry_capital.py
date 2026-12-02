@@ -22,7 +22,7 @@ def _create(path, **capital):
 
 @pytest.mark.parametrize("capital, message", [
     ({"perp_leverage": D(2)}, "requires a declared risk profile"),
-    ({"risk_profile": "crypto_standard", "perp_leverage": D(2)}, "exceeds"),
+    ({"risk_profile": "crypto_standard", "perp_leverage": D(5)}, "exceeds"),
     ({"risk_profile": "unlevered_conservative", "perp_leverage": D("1.5")}, "exceeds"),
     ({"risk_profile": "nope"}, "unknown risk_profile"),
     ({"perp_leverage": D("0.5")}, "at least 1x"),

@@ -39,6 +39,7 @@ from sqlalchemy import inspect
 
 from trading.backtest.engine import BTConfig, BarsPerYear
 from trading.bots import BreakoutVol, HFTMomentum, MeanRev, ScalpTrend
+from trading.bots.model_decision_bot import ModelDecision
 from trading.config import get_settings
 from trading.features import build_features
 from trading.funding import COLUMN as FUNDING_COLUMN, attach_funding
@@ -139,6 +140,19 @@ STRATEGIES: dict[str, dict] = {
         "timeframe": "15m",
         "symbols": ["BTCUSDT"],
         "description": "Mean-reversion strategy on 15m bars; fades overextensions back to the mean.",
+    },
+    "modeldecision": {
+        "key": "modeldecision",
+        "cls": ModelDecision,
+        "name": "ModelDecision",
+        "timeframe": "4h",
+        "symbols": ["BTCUSDT", "ETHUSDT"],
+        "description": (
+            "P family (2026-12-02): model-decided crypto — a base crypto engine's "
+            "entries trade only when the causal rolling ML forecaster confirms the "
+            "direction, with model-disagreement vetoes recorded on the signals tape. "
+            "Declare under a crypto risk profile; leverage up to 8x via crypto_high_risk."
+        ),
     },
 }
 

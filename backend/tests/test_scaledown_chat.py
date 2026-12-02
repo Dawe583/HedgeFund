@@ -1,0 +1,425 @@
+"""ScaleDown, inside the chat: compaction, an intent hint, and a card's fields.
+
+Three optional capabilities, and every test here passes with no key. The rule
+the whole file is built around is the one the client already keeps: a call
+that has no key, or that fails, returns None, and the chat behaves exactly as
+it did before ScaleDown existed. So each capability is tested twice — once
+with the key absent (the original path, untouched) and once with a fake in
+place — and the fallback is asserted by identity, not by length: the history a
+failed summary leaves behind is the very list `_wire` produced.
+
+The fakes replace `scaledown_client.summarize/classify/extract` themselves,
+which is the boundary the app calls through, and the real client is never
+reached: `SCALEDOWN_API_KEY` is deleted for every test here, whatever the
+reader's environment holds.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+import scaledown_client
+from app import advisor, chat, crud, models, schemas, scaledown_chat, tools
+from app.database import SessionLocal
+
+KEY = "test-key-not-real"
+
+
+@pytest.fixture(autouse=True)
+def _no_scaledown_key(monkeypatch):
+    """No test in this file may reach the real API, whatever is exported.
+
+    conftest deletes OPENROUTER_API_KEY for the same reason and does not know
+    this one; a key left in the environment would turn every compaction test
+    into a real call to a paid endpoint."""
+    monkeypatch.delenv("SCALEDOWN_API_KEY", raising=False)
+
+
+def _with_key(monkeypatch):
+    monkeypatch.setenv("SCALEDOWN_API_KEY", KEY)
+
+
+def _conversation(db, turns: int) -> models.ChatConversation:
+    """A conversation of `turns` question/answer pairs, each answer plain
+    words: the wire shape a real one has, without tools in the way."""
+    conv = crud.create_chat_conversation(db)
+    for n in range(turns):
+        crud.append_chat_message(db, conv, "user", [{"kind": "text", "text": f"question {n}"}])
+        crud.append_chat_message(
+            db, conv, "assistant", [{"kind": "text", "text": f"answer {n}"}], status="done"
+        )
+    return conv
+
+
+def _card(conv, db, *, outcome: str, question: str = "sposta 100 sul conto") -> str:
+    """One stored turn that proposed a card, answered as `outcome`, and the id
+    its call carries. The block is the shape `tools.answer` stores."""
+    call_id = f"call_{len(conv.messages)}"
+    crud.append_chat_message(db, conv, "user", [{"kind": "text", "text": question}])
+    crud.append_chat_message(
+        db,
+        conv,
+        "assistant",
+        [
+            {
+                "kind": "card",
+                "card_id": f"card_{call_id}",
+                "call_id": call_id,
+                "tool": "write_flow",
+                "title": "Change an amount",
+                "arguments": {"amount": 100},
+                "outcome": outcome,
+            }
+        ],
+        status="done",
+    )
+    return call_id
+
+
+def _asked(conv) -> list[dict]:
+    """The conversation's turns as the model would read them with nothing
+    summarised: what `_messages` puts after the picture and its
+    acknowledgement."""
+    return chat._wire(conv.messages)
+
+
+def _call_ids(messages: list[dict]) -> set[str]:
+    ids = set()
+    for m in messages:
+        for call in m.get("tool_calls") or ():
+            ids.add(call["id"])
+        if m.get("role") == "tool":
+            ids.add(m["tool_call_id"])
+    return ids
+
+
+# --- 1. History compaction ----------------------------------------------------
+
+
+def test_without_a_key_the_history_is_the_history(monkeypatch):
+    """The path the app had before ScaleDown: every turn, no summary, and no
+    call attempted. A conversation that is long changes nothing."""
+    with SessionLocal() as db:
+        conv = _conversation(db, 30)
+        monkeypatch.setattr(
+            scaledown_client, "summarize", _refuse("summarize"), raising=True
+        )
+        built = chat._messages(db, conv)
+        full = _asked(conv)
+
+    assert len(built) == 2 + 60
+    assert built[0]["content"].startswith("Here is my complete financial picture")
+    assert built[2:] == full
+    assert built[-1]["content"].startswith("answer 29")
+
+
+def test_a_short_conversation_is_never_summarised(monkeypatch):
+    """Long means long. One summarize call per turn on every conversation
+    would be a cost paid for a history that already fits."""
+    _with_key(monkeypatch)
+    monkeypatch.setattr(scaledown_client, "summarize", _refuse("summarize"), raising=True)
+    with SessionLocal() as db:
+        conv = _conversation(db, 5)
+        built = chat._messages(db, conv)
+
+    assert len(built) == 2 + 10
+
+
+def test_a_long_history_becomes_a_summary_and_the_recent_turns(monkeypatch):
+    """Older turns are replaced by one summary, the picture and its
+    acknowledgement are untouched, and the newest turns travel word for word —
+    which is what the question being answered needs."""
+    _with_key(monkeypatch)
+    seen: list[str] = []
+
+    def fake(text: str, *, max_tokens: int = 1000) -> str:
+        seen.append(text)
+        return "They asked thirty things about their money."
+
+    monkeypatch.setattr(scaledown_client, "summarize", fake)
+    with SessionLocal() as db:
+        conv = _conversation(db, 30)
+        built = chat._messages(db, conv)
+        full = _asked(conv)
+
+    assert seen, "a long history must reach the summarizer"
+    assert "question 0" in seen[0] and "question 29" not in seen[0]
+    assert len(built) < len(full)
+    assert "They asked thirty things about their money." in built[2]["content"]
+    # The newest turns travel word for word, and no turn is invented: what is
+    # left of the history is the tail, unchanged.
+    assert built[-1] == full[-1]
+    assert built[-3:] == full[-3:]
+    assert built[3:] == full[len(full) - (len(built) - 3):]
+
+
+def test_a_failed_summary_leaves_the_history_exactly_as_it_was(monkeypatch):
+    """None is the client's answer for a missing key and for a failure alike,
+    and both must land on the same path: the history unchanged."""
+    _with_key(monkeypatch)
+    monkeypatch.setattr(scaledown_client, "summarize", lambda text, **kw: None)
+    with SessionLocal() as db:
+        conv = _conversation(db, 30)
+        built = chat._messages(db, conv)
+        full = _asked(conv)
+
+    assert built[2:] == full, "the history is what it was, turn for turn"
+
+
+def test_a_card_and_its_call_are_never_split_or_lost(monkeypatch):
+    """A card still waiting for the reader is active: it stays, and its call
+    goes with it. A tool turn whose call was summarised away is a conversation
+    the API refuses, so the cut never lands inside a call/result pair."""
+    _with_key(monkeypatch)
+    monkeypatch.setattr(scaledown_client, "summarize", lambda text, **kw: "Earlier: many things.")
+    with SessionLocal() as db:
+        conv = _conversation(db, 10)
+        pending = _card(conv, db, outcome="pending")
+        for n in range(10, 25):
+            crud.append_chat_message(
+                db, conv, "user", [{"kind": "text", "text": f"question {n}"}]
+            )
+            crud.append_chat_message(
+                db, conv, "assistant", [{"kind": "text", "text": f"answer {n}"}], status="done"
+            )
+        built = chat._messages(db, conv)
+
+    assert pending in _call_ids(built), "the waiting card must survive, verbatim"
+    unanswered: list[str] = []
+    for message in built:
+        unanswered.extend(call["id"] for call in message.get("tool_calls") or ())
+        if message.get("role") == "tool":
+            assert message["tool_call_id"] in unanswered, "a tool turn must answer a call before it"
+            unanswered.remove(message["tool_call_id"])
+    assert not unanswered, "every call the history keeps must carry its answer"
+
+
+def test_a_decided_card_in_the_older_part_is_summarised_not_dropped(monkeypatch):
+    """A card the reader settled long ago is older than the tail, and the
+    summary is told what became of it — a later answer must not re-propose
+    what was already confirmed."""
+    _with_key(monkeypatch)
+    seen: list[str] = []
+    monkeypatch.setattr(
+        scaledown_client, "summarize", lambda text, **kw: (seen.append(text), "Earlier: a card.")[1]
+    )
+    with SessionLocal() as db:
+        conv = _conversation(db, 5)
+        settled = _card(conv, db, outcome="confirmed")
+        for n in range(5, 30):
+            crud.append_chat_message(
+                db, conv, "user", [{"kind": "text", "text": f"question {n}"}]
+            )
+            crud.append_chat_message(
+                db, conv, "assistant", [{"kind": "text", "text": f"answer {n}"}], status="done"
+            )
+        built = chat._messages(db, conv)
+
+    assert settled not in _call_ids(built), "the tail is what stays verbatim"
+    assert "confirmed" in seen[0]
+
+
+def test_compaction_leaves_the_cache_markers_inside_the_history(monkeypatch):
+    """`_kept_prefixes` reads indices off whatever list it is given, and a
+    marker past the end of a request is a refusal from the provider. The
+    compacted list must still be a list those indices are valid in."""
+    _with_key(monkeypatch)
+    monkeypatch.setattr(scaledown_client, "summarize", lambda text, **kw: "Earlier: many things.")
+    with SessionLocal() as db:
+        conv = _conversation(db, 30)
+        built = chat._messages(db, conv)
+
+    kept = chat._kept_prefixes(built)
+    assert kept
+    assert all(0 <= i < len(built) for i in kept)
+    assert len(kept) <= 4, "Anthropic refuses a request with more than four markers"
+
+
+# --- 2. The intent hint -------------------------------------------------------
+
+
+def test_no_key_means_no_hint_and_no_call(monkeypatch):
+    monkeypatch.setattr(scaledown_client, "classify", _refuse("classify"), raising=True)
+    assert scaledown_chat.intent_hint("quanto ho sul conto?") is None
+
+
+def test_the_hint_is_the_label_it_was_given(monkeypatch):
+    """ScaleDown answers `top_label`, which is what the forecaster reads too."""
+    _with_key(monkeypatch)
+    asked: list[tuple] = []
+
+    def fake(text, labels, *, multi_label=False):
+        asked.append((text, labels))
+        return {"top_label": "quick_answer"}
+
+    monkeypatch.setattr(scaledown_client, "classify", fake)
+    assert scaledown_chat.intent_hint("quanto ho sul conto?") == "quick_answer"
+    text, labels = asked[0]
+    assert text == "quanto ho sul conto?"
+    assert {label["name"] for label in labels} == {"quick_answer", "full_analysis", "card_action"}
+    assert all(label["rubric"].strip() for label in labels)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        {},
+        {"top_label": None},
+        {"top_label": ""},
+        {"top_label": "chit_chat"},
+        {"top_label": ["quick_answer"]},
+        {"top_label": {"name": "quick_answer"}},
+        {"label": "something_else"},
+    ],
+)
+def test_an_unknown_or_missing_label_is_no_hint(monkeypatch, answer):
+    """A label the app does not know is the same as no label: the hint is an
+    optimization and nothing may branch on a string it did not choose."""
+    _with_key(monkeypatch)
+    monkeypatch.setattr(scaledown_client, "classify", lambda *a, **kw: answer)
+    assert scaledown_chat.intent_hint("ciao") is None
+
+
+def test_a_turn_carries_the_hint_and_answers_the_same_either_way(monkeypatch):
+    """The hint rides along on the prepared turn. It changes nothing about the
+    answer: with no key, with an unknown label and with a known one, the same
+    question produces the same events."""
+
+    def _fake_stream(monkeypatch):
+        def fake(system, messages, model=None, tools=None, cache_at=None, kept_to=None):
+            yield ("text", "You have 1,000 on the account.")
+
+        monkeypatch.setattr(advisor, "stream_llm", fake)
+
+    def _asked_and_answered() -> tuple[str | None, list[str]]:
+        with SessionLocal() as db:
+            turn = chat.prepare(db, schemas.ChatRequest(content="quanto ho sul conto?"))
+        # Outside the session that built it: the answer is stored in a session
+        # of its own, and a read transaction still open here would hold the
+        # write lock this suite runs SQLite under.
+        return turn.intent, [event.kind for event in chat.stream(turn)]
+
+    _fake_stream(monkeypatch)
+    hintless, without_key = _asked_and_answered()
+
+    _with_key(monkeypatch)
+    monkeypatch.setattr(scaledown_client, "classify", lambda *a, **kw: {"top_label": "chit_chat"})
+    unknown, with_unknown = _asked_and_answered()
+
+    monkeypatch.setattr(
+        scaledown_client, "classify", lambda *a, **kw: {"top_label": "full_analysis"}
+    )
+    hint, with_hint = _asked_and_answered()
+
+    assert hintless is None and unknown is None
+    assert hint == "full_analysis"
+    assert without_key == with_unknown == with_hint == ["start", "delta", "done"]
+
+
+def test_answering_a_card_asks_no_intent(monkeypatch):
+    """A turn that answers a card is a card action by construction, and the
+    reader is waiting on a write that has already been decided: no hint is
+    worth a network call in front of it."""
+    _with_key(monkeypatch)
+    monkeypatch.setattr(scaledown_client, "classify", _refuse("classify", raised=AssertionError))
+    with SessionLocal() as db:
+        conv = _conversation(db, 1)
+        call_id = _card(conv, db, outcome="pending")
+        turn = chat.resume(db, f"card_{call_id}", schemas.ChatCardDecision(decision="reject"))
+
+    assert turn.intent is None
+
+
+# --- 3. The fields of a confirm card -----------------------------------------
+
+GOOD = {"amount": "1500.00", "ticker": "aapl", "side": "buy", "date": "2026-03-02"}
+
+
+def _extract_returning(monkeypatch, value):
+    _with_key(monkeypatch)
+    seen: list[tuple] = []
+
+    def fake(text, schema, *, system=None):
+        seen.append((text, schema, system))
+        return value
+
+    monkeypatch.setattr(scaledown_client, "extract", fake)
+    return seen
+
+
+def test_the_fields_a_question_names_come_back_validated(monkeypatch):
+    """A proposal for the confirm card, in the app's own spelling: the ticker
+    uppercased, the side one of the two, the amount a decimal string."""
+    seen = _extract_returning(monkeypatch, GOOD)
+    got = scaledown_chat.card_fields("compra 1500 di aapl il 2 marzo")
+
+    assert got == {
+        "amount": "1500.00",
+        "ticker": "AAPL",
+        "side": "buy",
+        "date": "2026-03-02",
+    }
+    text, schema, system = seen[0]
+    assert text == "compra 1500 di aapl il 2 marzo"
+    assert set(schema["properties"]) == {"amount", "ticker", "side", "date"}
+    assert schema["properties"]["side"]["enum"] == ["buy", "sell"]
+    assert system, "the extractor is told to take only what the text says"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        [],
+        "AAPL",
+        {},
+        {"amount": "1500", "ticker": "AAPL", "side": "hold"},
+        {"amount": "1500", "ticker": "", "side": "buy"},
+        {"amount": "-1500", "ticker": "AAPL", "side": "buy"},
+        {"amount": "a lot", "ticker": "AAPL", "side": "buy"},
+        {"amount": True, "ticker": "AAPL", "side": "buy"},
+        {"amount": "1500", "ticker": "AAPL", "side": "buy", "date": "2 March 2026"},
+        {"amount": "1500", "ticker": "AAPL", "side": "buy", "date": "2026-13-45"},
+        {"amount": "1500", "ticker": "AAPL", "side": "buy", "date": 20260302},
+        {"amount": "1500", "ticker": "AA PL", "side": "buy"},
+        {"amount": "1500", "ticker": "AAPL", "side": "buy", "quantity": 3},
+        {"ticker": "AAPL", "side": "buy"},
+    ],
+)
+def test_an_invalid_extraction_is_none(monkeypatch, answer):
+    """Every shape that is not exactly the four fields, valid, is refused
+    whole. A half-read card would be a purchase the reader never asked for."""
+    _extract_returning(monkeypatch, answer)
+    assert scaledown_chat.card_fields("compra qualcosa") is None
+
+
+def test_no_key_means_no_fields_and_no_call(monkeypatch):
+    monkeypatch.setattr(scaledown_client, "extract", _refuse("extract"), raising=True)
+    assert scaledown_chat.card_fields("compra 1500 di aapl") is None
+
+
+def test_proposing_the_fields_writes_nothing(monkeypatch):
+    """It is a proposal for a card, not a trade: nothing on record moves, no
+    order exists, and the module holds no writer to reach one with."""
+    _extract_returning(monkeypatch, GOOD)
+    with SessionLocal() as db:
+        conv = _conversation(db, 1)
+        before = [(m.role, m.blocks) for m in conv.messages]
+        registry = dict(tools.REGISTRY)
+        assert scaledown_chat.card_fields("compra 1500 di aapl") is not None
+        db.expire_all()
+        after = [(m.role, m.blocks) for m in crud.get_chat_conversation(db, conv.id).messages]
+
+    assert after == before
+    assert tools.REGISTRY == registry
+    assert not hasattr(scaledown_chat, "crud"), "the module that reads a question must not write"
+
+
+def _refuse(name: str, *, raised=AssertionError):
+    """A stand-in that fails the test if the app calls it at all."""
+
+    def refuse(*args, **kwargs):
+        raise raised(f"scaledown_client.{name} was called with no key set")
+
+    return refuse

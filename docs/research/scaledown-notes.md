@@ -46,3 +46,26 @@ L-carry | l-carry-alwayson | BTCUSDT | A | validated | 0 | +10.7
 ## 2026-12-02 21:47 UTC — alpha_bench
 
 The alpha bench results are not yet available.
+
+## 2026-12-02 21:47 UTC — family_verdicts
+
+The provided text is a research note for a paper trading desk containing a table of L-carry strategy test results. The most important outcome is that the `l-carry-alwayson` hypothesis was validated for ETHUSDT (Sharpe +2.99) and BTCUSDT (Sharpe +4.25), but rejected for SOLUSDT (Sharpe -0.07). Among other parameter variations, `l-carry-r42-b50bp` was validated only for BTCUSDT (3 trades, Sharpe +3.67); `l-carry-r42-b30bp` was validated for ETHUSDT (8 trades, Sharpe +1.71) and BTCUSDT (5 trades, Sharpe +3.38) but rejected for SOLUSDT; and `l-carry-r21-b50bp` was validated for ETHUSDT (8 trades, Sharpe +1.61) and BTCUSDT, while being rejected for SOLUSDT (20 trades, Sharpe -0.46). No advice or profit promise is included.
+
+## 2026-12-02 22:02 UTC — family_verdicts
+
+The provided text is a research note for a paper trading desk detailing the validation status of L-carry strategies across SOLUSDT, ETHUSDT, and BTCUSDT pairs.
+
+**Key Findings:**
+*   **BTCUSDT (l-carry-r42-b50bp):** Validated with 3 trades, Sharpe +3.67, CI +1.81.
+*   **ETHUSDT (l-carry-alwayson):** Validated with 0 trades, Sharpe +2.99, CI +1.59.
+*   **BTCUSDT (l-carry-alwayson):** Validated with 0 trades, Sharpe +4.25, CI +2.46.
+*   **BTCUSDT (l-carry-r42-b30bp):** Validated with 5 trades, Sharpe +3.38, CI +1.39.
+*   **ETHUSDT (l-carry-r42-b30bp):** Validated with 8 trades, Sharpe +1.71, CI +0.14.
+*   **ETHUSDT (l-carry-r21-b50bp):** Validated with 8 trades, Sharpe +1.61, CI +0.07.
+*   **SOLUSDT (l-carry-alwayson):** Rejected with 0 trades, Sharpe -0.07, CI -1.62.
+*   **SOLUSDT (l-carry-r42-b50bp):** Rejected with 10 trades, Sharpe +0.90, CI -0.66.
+*   **SOLUSDT (l-carry-r42-b30bp):** Rejected with 14 trades, Sharpe +0.60, CI -1.04.
+*   **SOLUSDT (l-carry-r21-b50bp):** Rejected with 20 trades, Sharpe -0.46, CI -2.08.
+*   **BTCUSDT (l-carry-r21-b50bp):** Data incomplete.
+
+All entries are Phase B tests. No advice or profit promises are included.

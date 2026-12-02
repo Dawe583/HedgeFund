@@ -26,6 +26,7 @@ import { Explainer, SAVINGS_RATE, StatCard, apiError, cardClass, locale, money, 
 import type { Money } from "./money";
 import { WorkspaceHeading, WorkspaceIndex } from "./Workspace";
 import { MarketWatch } from "./MarketWatch";
+import { ScaledownPanel } from "./ScaledownPanel";
 import { prettyLabel } from "./labels";
 
 /* Chart decisions (see the project's dataviz rules):
@@ -335,6 +336,7 @@ export default function Dashboard() {
   if (series.length > 1) index.push(["wealth-history", "History"]);
   if (allocationItems.length > 0) index.push(["wealth-allocation", "Allocation"]);
   if (cash) index.push(["wealth-cash-flow", "Cash flow"]);
+  index.push(["wealth-scaledown", "ScaleDown"]);
 
   return (
     <div className="space-y-8">
@@ -572,6 +574,13 @@ export default function Dashboard() {
           </Panel>
         )}
       </div>
+
+      {/* Read-only, and the last section on purpose: the desk's paper research
+          qualifies no figure above it, and a compact feed must not push the
+          wealth it sits under off a small screen. */}
+      <Panel id="wealth-scaledown" title="ScaleDown research">
+        <ScaledownPanel />
+      </Panel>
     </div>
   );
 }

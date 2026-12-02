@@ -91,7 +91,7 @@ def test_search_empty_query(client):
 
 def test_crypto_board(client, monkeypatch):
     monkeypatch.setattr(
-        market, "_fetch_coingecko_markets", lambda: [{"id": "bitcoin", "symbol": "BTC", "name": "Bitcoin", "price": 1, "changePercent24h": 1, "marketCap": 1, "volume24h": 1, "rank": 1, "sparkline": [1, 2]}]
+        market, "_fetch_coingecko_markets", lambda: [{"id": "bitcoin", "symbol": "BTC", "name": "Bitcoin", "price": 1, "changePercent24H": 1, "marketCap": 1, "volume24h": 1, "rank": 1, "sparkline": [1, 2]}]
     )
     r = client.get("/api/market/crypto")
     assert r.status_code == 200 and r.json()[0]["symbol"] == "BTC"

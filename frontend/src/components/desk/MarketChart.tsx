@@ -12,6 +12,8 @@ import { getHistory, type Candle } from "../../api/market";
 import { bollinger, ema, macd, rsi, sma, vwap } from "../../indicators";
 import { cssToken, onThemePaint } from "../../viz/chartTheme";
 import { Panel } from "./common";
+import { LiveQuoteStrip } from "./OrderBook";
+import { useHyperliquidStream } from "./hyperliquid";
 
 /* The desk's price chart: one lightweight-charts canvas with the candle
    series, a volume histogram on an overlay scale, overlay indicators drawn as
@@ -122,6 +124,27 @@ export default function MarketChart({ symbol, height = 380, children }: {
   const [lower, setLower] = useState<"none" | "rsi" | "macd">("none");
   const [candles, setCandles] = useState<Candle[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const live = useHyperliquidStream(symbol);
+  const liveCandle = useRef<{ update: (bar: { time: UTCTimestamp; open: number; high: number; low: number; close: number }) => void } | null>(null);
+  const liveVol = useRef<{ update: (bar: { time: UTCTimestamp; value: number }) => void } | null>(null);
+
+  // Merge the streamed 1m candle into the chart's last bar: same bar time,
+  // widened high/low, latest close — so the tape moves without repainting.
+  useEffect(() => {
+    const c = live?.candle;
+    if (!c || !candles?.length || !liveCandle.current) return;
+    const last = candles[candles.length - 1];
+    const barWidth = candles.length > 1 ? candles[1].time - candles[0].time : 86_400;
+    const bar = c.time >= last.time + barWidth
+      ? { time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }
+      : { time: last.time, open: last.open, high: Math.max(last.high, c.high), low: Math.min(last.low, c.low), close: c.close };
+    try {
+      liveCandle.current.update(bar as { time: UTCTimestamp; open: number; high: number; low: number; close: number });
+      liveVol.current?.update({ time: bar.time as UTCTimestamp, value: c.volume });
+    } catch {
+      /* a bar older than the series is a no-op */
+    }
+  }, [live?.candle, candles]);
 
   useEffect(() => {
     let alive = true;
@@ -199,6 +222,8 @@ export default function MarketChart({ symbol, height = 380, children }: {
       const s = chart.addSeries(LineSeries, { color, lineWidth: w, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
       s.setData(data);
     }
+    liveCandle.current = candleSeries;
+    liveVol.current = vol;
     chart.timeScale().fitContent();
     const ro = new ResizeObserver(() => {
       if (host.current) chart.applyOptions({ width: host.current.clientWidth });
@@ -209,6 +234,8 @@ export default function MarketChart({ symbol, height = 380, children }: {
       stopTheme();
       ro.disconnect();
       chart.remove();
+      liveCandle.current = null;
+      liveVol.current = null;
     };
   }, [candles, ind, height]);
 
@@ -248,6 +275,7 @@ export default function MarketChart({ symbol, height = 380, children }: {
         </span>
       }
     >
+      <LiveQuoteStrip live={live} />
       {failed && !candles ? (
         <p className="px-3 py-3 text-sm text-ink-faint">History unavailable for {symbol} right now.</p>
       ) : !candles ? (

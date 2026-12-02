@@ -278,3 +278,53 @@ export async function getShortVolume(symbol: string): Promise<ShortVolumeDay[]> 
 export async function getInsider(symbol: string): Promise<InsiderTx[]> {
   return (await api.get(`/api/market/insider/${encodeURIComponent(symbol)}`)).data;
 }
+
+// ---------------------------------------------------------------------------
+// Hyperliquid real-time stream (SSE)
+// ---------------------------------------------------------------------------
+
+export interface StreamQuote {
+  coin: string;
+  price: number | null;
+  previousDay: number | null;
+  changePercent: number | null;
+  volume24h: number | null;
+  openInterest: number | null;
+  funding: number | null;
+  time: string;
+}
+
+export interface StreamBook {
+  coin: string;
+  bids: [number, number][];
+  asks: [number, number][];
+  time: string;
+}
+
+export interface StreamCandle {
+  coin: string;
+  candle: Candle;
+}
+
+const KNOWN_COINS = new Set([
+  "BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "DOT", "LINK",
+  "LTC", "MATIC", "HYPE", "ARB", "OP", "SUI", "NEAR", "ATOM", "FIL", "INJ",
+  "TIA", "SEI", "APT", "WIF", "PEPE", "JUP", "ENA", "ONDO", "RENDER", "FET",
+]);
+
+/** "BTC-USD" / "BTCUSDT" / "BTC" -> "BTC", or null when the symbol is not
+    plausibly a crypto perp (so equities never open a stream). */
+export function cryptoCoin(symbol: string): string | null {
+  let s = symbol.trim().toUpperCase();
+  if (s.endsWith("-PERP")) s = s.slice(0, -5);
+  else if (s.endsWith("-USD")) s = s.slice(0, -4);
+  else if (s.endsWith("USDT")) s = s.slice(0, -4);
+  if (!/^[A-Z0-9]{2,15}$/.test(s)) return null;
+  if (symbol.toUpperCase().endsWith("-USD") || KNOWN_COINS.has(s)) return s;
+  return null;
+}
+
+/** SSE endpoint streaming quote/book/candle events for one Hyperliquid perp. */
+export function cryptoStreamUrl(coin: string): string {
+  return `/api/market/crypto/stream/${encodeURIComponent(coin)}`;
+}

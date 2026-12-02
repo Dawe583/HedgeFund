@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { searchSymbols, type SearchHit } from "../api/market";
 import MarketChart from "./desk/MarketChart";
+import { OrderBookPanel } from "./desk/OrderBook";
 import PositionsChart from "./desk/PositionsChart";
 import {
   CryptoPanel, EarningsCalendarPanel, EconCalendarPanel, HeatmapPanel, IndexTape,
@@ -156,10 +157,13 @@ export default function Desk() {
       )}
 
       {section === "crypto" && (
-        <div className="grid gap-4 xl:grid-cols-2">
-          <CryptoPanel onPick={setSymbol} />
-          <MarketChart symbol={symbol} />
-        </div>
+        <>
+          <div className="grid gap-4 xl:grid-cols-2">
+            <CryptoPanel onPick={setSymbol} />
+            <MarketChart symbol={symbol} />
+          </div>
+          <OrderBookPanel symbol={symbol} />
+        </>
       )}
 
       {section === "macro" && (

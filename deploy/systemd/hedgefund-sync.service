@@ -1,0 +1,25 @@
+# hedgefund-sync.service — the live Supabase sync daemon (design
+# docs/design/supabase-sync.md). Push + pull every 5 minutes; a failed
+# cycle is logged and retried on the next tick, and Restart=always covers
+# crashes the same way hedgefund-engine.service does.
+#
+# Needs SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and (the trading db
+# default aside) DATABASE_URL / TRADING_DATABASE_URL / HFSYNC_DATASET in
+# the EnvironmentFile. The service key never leaves the file — 0600, the
+# service user's.
+[Unit]
+Description=HedgeFund Supabase sync daemon (push + pull every 5 minutes)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund/backend
+EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
+ExecStart=/home/dawe/.local/bin/uv run python -m app.hfsync daemon --interval 300
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

@@ -27,9 +27,11 @@ out on purpose, as are `settings` (may hold secrets) and chat history.
 
 Usage:
 
-    python -m app.hfsync push    # local -> Supabase
-    python -m app.hfsync pull    # Supabase -> local
-    python -m app.hfsync status  # what would move, without moving it
+    python -m app.hfsync push               # local -> Supabase
+    python -m app.hfsync push --push-demo   # ... plus the €25k demo records
+    python -m app.hfsync pull               # Supabase -> local
+    python -m app.hfsync status             # what would move, without moving it
+    python -m app.hfsync daemon             # push+pull every --interval seconds
 
 Environment: SUPABASE_URL (or HFSYNC_URL), SUPABASE_SERVICE_ROLE_KEY (or
 HFSYNC_SERVICE_KEY — the service key, never the publishable one; the store
@@ -46,6 +48,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -274,6 +277,37 @@ def client_from_env() -> SyncClient:
 
 
 # ---------------------------------------------------------------------------
+# Demo records: the €25,000 demo dataset's pseudo-kinds (no local table)
+# ---------------------------------------------------------------------------
+
+DEMO_PAPER_EQUITY_EUR = 12_000
+
+
+def demo_records() -> list[dict[str, Any]]:
+    """The demo account/engine records that have no local table: the account
+    the engine's config stands behind, and the engine state a cold Pi reads
+    first. scripts/seed_demo.py writes the rows these stand behind."""
+    now = dt.datetime.now(dt.UTC).isoformat()
+    return [
+        {"kind": "paper_account", "id": "main",
+         "data": {"currency": "EUR", "start_equity": float(DEMO_PAPER_EQUITY_EUR),
+                  "equity": float(DEMO_PAPER_EQUITY_EUR),
+                  "mode": "paper", "seeded_at": now}},
+        {"kind": "engine_state", "id": "config",
+         "data": {"paper_equity_start_eur": float(DEMO_PAPER_EQUITY_EUR),
+                  "env": {"TRADING_PAPER_EQUITY_START": str(DEMO_PAPER_EQUITY_EUR)},
+                  "note": "the desk reads its start equity from TRADING_PAPER_EQUITY_START"}},
+    ]
+
+
+def push_demo_records(client: SyncClient) -> int:
+    """Publish the demo pseudo-records. Returns how many ops applied."""
+    ops = [{"op": str(uuid.uuid4()), "kind": r["kind"], "id": r["id"],
+            "base": None, "data": r["data"]} for r in demo_records()]
+    return sum(1 for r in client.push(ops) if r["status"] == "applied")
+
+
+# ---------------------------------------------------------------------------
 # Push / pull
 # ---------------------------------------------------------------------------
 
@@ -417,20 +451,89 @@ def engine_for(source: str):
     return eng
 
 
+def ensure_source_schema(engine, source: str) -> None:
+    """Create the source's tables only when the database is completely
+    empty — the empty file a cold Pi pulls into needs them before the first
+    remote row lands. A database that holds anything is left alone: its
+    schema belongs to Alembic (wealth) or init_schema's owner (trading), and
+    create_all on it would fork the migration lineage."""
+    from sqlalchemy import inspect
+    if inspect(engine).get_table_names():
+        return
+    if source == "wealth":
+        import app.models  # noqa: F401  registers every wealth table on Base
+        from app.database import Base
+        Base.metadata.create_all(engine)
+    else:
+        from trading.models import init_schema
+        init_schema(engine)
+
+
+def sync_once(client: SyncClient, source: str = "all") -> SyncReport:
+    """One sync round over the chosen databases: push first (so a conflict is
+    reported against what we wrote rather than silently adopted), then pull."""
+    report = SyncReport()
+    for src in SOURCES:
+        if source not in ("all", src):
+            continue
+        registry = registry_for(src)
+        engine = engine_for(src)
+        ensure_source_schema(engine, src)
+        ensure_sync_schema(engine)
+        with Session(engine) as session:
+            push(session, registry, client, report)
+            pull(session, registry, client, report)
+    return report
+
+
+def run_daemon(client: SyncClient, interval: float, source: str = "all",
+               cycles: int | None = None, sleep=time.sleep) -> None:
+    """Sync on a fixed cadence, forever. A failed cycle is logged and the next
+    tick retries — a daemon that dies on the first flaky response is no
+    daemon. `cycles` and `sleep` exist for tests."""
+    n = 0
+    while cycles is None or n < cycles:
+        n += 1
+        try:
+            report = sync_once(client, source)
+            log.info("cycle %d: %s", n, report.line())
+        except Exception:
+            log.exception("cycle %d failed; retrying on the next tick", n)
+        if cycles is not None and n >= cycles:
+            break
+        sleep(interval)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["push", "pull", "status"])
+    parser.add_argument("command", choices=["push", "pull", "status", "daemon"])
     parser.add_argument("--source", choices=SOURCES + ("all",), default="all")
+    parser.add_argument("--push-demo", action="store_true",
+                        help="with push/daemon: also publish the €25k demo "
+                             "paper_account/engine_state records")
+    parser.add_argument("--interval", type=float, default=300.0,
+                        help="daemon: seconds between sync cycles (default 300)")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     client = None if args.command == "status" else client_from_env()
+
+    if args.command == "daemon":
+        try:
+            if args.push_demo:
+                log.info("demo: %d account/engine records pushed",
+                         push_demo_records(client))
+            run_daemon(client, args.interval, args.source)
+        finally:
+            client.close()
+        return
 
     for source in SOURCES:
         if args.source not in ("all", source):
             continue
         registry = registry_for(source)
         engine = engine_for(source)
+        ensure_source_schema(engine, source)
         ensure_sync_schema(engine)
         with Session(engine) as session:
             if args.command == "status":
@@ -447,6 +550,8 @@ def main() -> None:
             else:
                 print(f"{source}: {pull(session, registry, client).line()}")
     if client:
+        if args.command == "push" and args.push_demo:
+            print(f"demo: {push_demo_records(client)} account/engine records pushed")
         client.close()
 
 

@@ -87,3 +87,40 @@ test('only the authenticated same-origin dashboard can relay API requests', asyn
   delete process.env.CF_ACCESS_CLIENT_SECRET
   assert.equal((await browser('/api/health')).status, 503)
 })
+
+test('snapshot mode serves GET views from the published bundle and rejects writes', async (t) => {
+  const { snapshot, snapshotKey } = await import('./vercel-relay.mjs')
+  const bundle = {
+    published_at: '2026-12-02T00:00:00Z',
+    responses: {
+      '/api/health': { status: 'ok' },
+      '/api/trading/status': { venue: 'default' },
+      '/api/trading/status?venue=hyperliquid': { venue: 'hyperliquid' },
+    },
+  }
+  let fetches = 0
+  t.mock.method(globalThis, 'fetch', async (target) => {
+    fetches++
+    assert.equal(String(target), 'https://store.example/prefix/snapshot.json')
+    return Response.json(bundle)
+  })
+  const url = 'https://store.example/prefix/snapshot.json'
+  const get = (path) => snapshot(new Request(`https://dash.example${path}`), url)
+
+  assert.equal(snapshotKey('/api/x', new URLSearchParams('b=2&a=1&__hedgefund_path=x')), '/api/x?a=1&b=2')
+  let response = await get('/api/relay?__hedgefund_path=trading/status&venue=hyperliquid')
+  assert.deepEqual(await response.json(), { venue: 'hyperliquid' })
+  assert.equal(response.headers.get('x-hedgefund-snapshot-at'), '2026-12-02T00:00:00Z')
+  assert.equal(response.headers.get('cache-control'), 'private, no-store')
+  response = await get('/api/trading/status?venue=hyperliquid&limit=5')
+  assert.deepEqual(await response.json(), { venue: 'hyperliquid' })
+  response = await get('/api/health?refresh=true')
+  assert.deepEqual(await response.json(), { status: 'ok' })
+  assert.equal((await get('/api/missing')).status, 404)
+  assert.equal((await get('/api/%2e%2e/secret')).status, 404)
+  assert.equal(fetches, 1)
+
+  response = await snapshot(new Request('https://dash.example/api/trading/kill-switch', { method: 'POST' }), url)
+  assert.equal(response.status, 405)
+  assert.equal((await snapshot(new Request('https://dash.example/api/health'), 'http://store.example/x')).status, 503)
+})

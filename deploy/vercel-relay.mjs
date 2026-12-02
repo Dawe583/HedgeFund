@@ -7,17 +7,79 @@ export function problem(status, detail) {
   return Response.json({ detail }, { status, headers: { 'Cache-Control': NO_STORE } })
 }
 
-export async function relay(request, origin, credentials, { browser = false } = {}) {
-  const url = new URL(request.url)
+function apiPath(url) {
   const paths = url.searchParams.getAll(ROUTE)
   const pathname = url.pathname === '/api/relay' && paths.length === 1
     ? `/api/${paths[0]}`
     : url.pathname
   const path = pathname.replace(/\/$/, '')
   // Only canonical API paths can reach the Pi; in particular no encoded separators.
-  if (path === '/api/relay' || !/^\/api(?:\/[\w-]+)+$/.test(path)) {
-    return problem(404, 'API route not found.')
+  return path === '/api/relay' || !/^\/api(?:\/[\w-]+)+$/.test(path) ? null : path
+}
+
+// Snapshot keys are the API path plus its sorted query, so the publisher and
+// the relay agree on one name per GET request.
+export function snapshotKey(path, params = new URLSearchParams()) {
+  const query = [...params].filter(([name]) => name !== ROUTE)
+    .sort(([a, x], [b, y]) => (a === b ? (x < y ? -1 : 1) : (a < b ? -1 : 1)))
+  return query.length ? `${path}?${new URLSearchParams(query)}` : path
+}
+
+let cachedSnapshot = { at: 0, url: '', body: null }
+
+async function loadSnapshot(url) {
+  if (cachedSnapshot.url === url && Date.now() - cachedSnapshot.at < 15_000) return cachedSnapshot.body
+  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10_000) })
+  if (!response.ok) throw new Error(`snapshot ${response.status}`)
+  const body = await response.json()
+  cachedSnapshot = { at: Date.now(), url, body }
+  return body
+}
+
+// Serves GET requests from the read-only snapshot the paper host publishes to
+// Vercel Blob, so the hosted dashboard never needs a route into that host.
+export async function snapshot(request, snapshotUrl) {
+  const url = new URL(request.url)
+  const path = apiPath(url)
+  if (!path) return problem(404, 'API route not found.')
+  if (!SAFE_METHODS.has(request.method)) {
+    return problem(405, 'This Vercel dashboard is a read-only live snapshot. Use the private dashboard to make changes.')
   }
+  let source
+  try {
+    source = new URL(snapshotUrl)
+  } catch {
+    return problem(503, 'The HedgeFund snapshot is not connected.')
+  }
+  if (source.protocol !== 'https:' || source.username || source.password) {
+    return problem(503, 'The HedgeFund snapshot is not connected.')
+  }
+  let body
+  try {
+    body = await loadSnapshot(source.href)
+  } catch {
+    return problem(502, 'The HedgeFund snapshot is unavailable.')
+  }
+  const responses = body?.responses ?? {}
+  const venue = url.searchParams.get('venue')
+  const candidates = [snapshotKey(path, url.searchParams)]
+  if (venue) candidates.push(snapshotKey(path, new URLSearchParams({ venue })))
+  candidates.push(path)
+  const key = candidates.find((candidate) => Object.hasOwn(responses, candidate))
+  if (!key) return problem(404, 'This view is not in the latest live snapshot.')
+  return Response.json(responses[key], {
+    headers: {
+      'Cache-Control': NO_STORE,
+      'X-Content-Type-Options': 'nosniff',
+      'X-HedgeFund-Snapshot-At': String(body.published_at ?? ''),
+    },
+  })
+}
+
+export async function relay(request, origin, credentials, { browser = false } = {}) {
+  const url = new URL(request.url)
+  const path = apiPath(url)
+  if (!path) return problem(404, 'API route not found.')
   const method = request.method
   if (!SAFE_METHODS.has(method)) {
     if (!WRITE_METHODS.has(method) || /^\/api\/trading(?:\/|$)/.test(path)) {

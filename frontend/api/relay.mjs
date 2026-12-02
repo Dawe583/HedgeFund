@@ -1,8 +1,11 @@
-import { problem, relay } from '../../deploy/vercel-relay.mjs'
+import { problem, relay, snapshot } from '../../deploy/vercel-relay.mjs'
 
 export default {
   fetch(request) {
-    const { HEDGEFUND_API_ORIGIN, HEDGEFUND_RELAY_TOKEN, HEDGEFUND_API_VERCEL_BYPASS } = process.env
+    const {
+      HEDGEFUND_API_ORIGIN, HEDGEFUND_RELAY_TOKEN, HEDGEFUND_API_VERCEL_BYPASS, HEDGEFUND_SNAPSHOT_URL,
+    } = process.env
+    if (HEDGEFUND_SNAPSHOT_URL) return snapshot(request, HEDGEFUND_SNAPSHOT_URL)
     if (!HEDGEFUND_RELAY_TOKEN || !HEDGEFUND_API_VERCEL_BYPASS) {
       return problem(503, 'The HedgeFund API is not connected.')
     }

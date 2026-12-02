@@ -108,8 +108,8 @@ sudo mkdir -p /var/log/journal
 sudo systemd-tmpfiles --create --prefix /var/log/journal 2>/dev/null || true
 sudo systemctl restart systemd-journald
 ok "journald capped at 100M, persistent"
-sudo systemctl enable hedgefund-web.service hedgefund-engine.service hedgefund-backup.timer hedgefund-ops-check.timer
-sudo systemctl restart hedgefund-web.service hedgefund-engine.service
+sudo systemctl enable hedgefund-web.service hedgefund-engine.service hedgefund-snapshots.service hedgefund-backup.timer hedgefund-ops-check.timer
+sudo systemctl restart hedgefund-web.service hedgefund-engine.service hedgefund-snapshots.service
 sudo systemctl start hedgefund-backup.timer hedgefund-ops-check.timer
 ok "units enabled: web + engine restart on boot, backup every 15 min, ops check hourly"
 echo "   (the ops-check timer is installed NOW — §5's ScalpFX lesson: 'deferred to a maintenance window' means never)"

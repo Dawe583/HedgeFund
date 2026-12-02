@@ -827,3 +827,40 @@ def stat_arb_candidates() -> list[Candidate]:
 
 GRIDS["N"] = stat_arb_candidates
 FAMILY_BUDGETS["N-stat-arb-pairs"] = 32  # amendment 2026-12-02 (second): 27 cells + 5 reserve
+
+
+# O — dated-futures cash-and-carry basis on Deribit quarterlies,
+# amendment 2026-12-02 (third). leg x hl x horizon x leverage = 16 cells
+# per asset, plus one always-on control per leg x leverage: 20 candidates
+# x 2 assets = 40 cells against a budget of 48.
+O_SYMBOLS = ("BTCUSDT", "ETHUSDT")  # Deribit quarterlies exist only for BTC/ETH
+O_LEGS = ("spot", "perp")
+O_HALF_LIVES = (63, 126)  # EWMA of the basis APR: ~10.5 / 21 days of 4h bars
+O_HORIZONS = (90, 180)  # expected holding, amortizes round trip + rolls
+O_LEVERAGES = (1, 2)  # 2 is the crypto_high_risk ceiling
+O_ROLL_DTE = 21  # days to expiry: roll into the next quarterly below this
+
+
+def basis_candidates() -> list[Candidate]:
+    def _noop_make(p):  # measured by trading.basis, never the kernel
+        return None
+
+    def cell(name, params):
+        return Candidate(family="O-dated-basis", name=name, bot_key="basisbook",
+                         params=params, make=_noop_make, symbols=list(O_SYMBOLS),
+                         timeframe="4h", venue="deribit+binance")
+
+    out = [
+        cell(f"o-basis-{leg}-hl{hl}-h{h}-x{lev}",
+             {"leg": leg, "hl": hl, "horizon": h, "leverage": lev, "roll_dte": O_ROLL_DTE})
+        for leg in O_LEGS for hl in O_HALF_LIVES for h in O_HORIZONS for lev in O_LEVERAGES
+    ]
+    out += [cell(f"o-basis-{leg}-alwayson-x{lev}",
+                 {"leg": leg, "hl": None, "horizon": None, "leverage": lev,
+                  "roll_dte": O_ROLL_DTE})
+            for leg in O_LEGS for lev in O_LEVERAGES]
+    return out
+
+
+GRIDS["O"] = basis_candidates
+FAMILY_BUDGETS["O-dated-basis"] = 48  # amendment 2026-12-02 (third): 40 cells + 8 reserve

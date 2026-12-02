@@ -57,6 +57,8 @@ import LedgerBrowser from "./LedgerBrowser";
 import PortfolioReplay from "./PortfolioReplay";
 import { choiceClass } from "./choice";
 import { WorkspaceHeading, WorkspaceIndex } from "./Workspace";
+import { TerminalTape } from "./TerminalTape";
+import { MarketWatch } from "./MarketWatch";
 import { btnClass, cardClass, inputClass, Section, statLabelClass } from "./ui";
 import { apiError } from "./apiError";
 import { fmtAge } from "./tradingAge";
@@ -2637,6 +2639,10 @@ export default function Trading() {
     <div className="space-y-8">
       <WorkspaceHeading eyebrow="Trading operations" title="Trading desk" description="Paper books, risk and research evidence in one place." />
       <WorkspaceIndex label="Trading sections" items={DESK_INDEX} />
+      <div className="space-y-3">
+        <TerminalTape status={status} positions={positions} rails={rails} signals={signalsToday} queue={queue} />
+        <MarketWatch />
+      </div>
       <EngineHeader
         status={status}
         error={statusError}

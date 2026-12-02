@@ -1445,6 +1445,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/prices/watch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Market Watch
+         * @description Latest closes for the desk's reference markets, in one batch call.
+         *
+         *     No parameters on purpose: the read-only Vercel snapshot publishes every
+         *     parameterless GET, so this is what lets the hosted desk show prices too.
+         *     A symbol the market did not price comes back with a null price; a market
+         *     that did not answer at all is a 503, like the single quote.
+         */
+        get: operations["get_market_watch_api_prices_watch_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/real-asset-valuations/{valuation_id}": {
         parameters: {
             query?: never;
@@ -8614,6 +8639,21 @@ export interface components {
              */
             unknowns: string;
         };
+        /**
+         * WatchQuote
+         * @description One reference market on the trading desk's market watch. `price` and
+         *     `as_of` are null when the market gave nothing for that symbol this time.
+         */
+        WatchQuote: {
+            /** As Of */
+            as_of: string | null;
+            /** Label */
+            label: string;
+            /** Price */
+            price: number | null;
+            /** Symbol */
+            symbol: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -11166,6 +11206,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_market_watch_api_prices_watch_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchQuote"][];
                 };
             };
         };

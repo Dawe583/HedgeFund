@@ -32,3 +32,10 @@ export async function resolveIsin(isin: string): Promise<IsinSuggestion[]> {
 export async function refreshHoldingPrice(id: number): Promise<Holding> {
   return (await api.post<Holding>(`/api/holdings/${id}/refresh-price`)).data;
 }
+
+export type WatchQuote = Schemas["WatchQuote"];
+
+// GET /api/prices/watch — the trading desk's reference markets in one call
+export async function getMarketWatch(): Promise<WatchQuote[]> {
+  return (await api.get<WatchQuote[]>("/api/prices/watch", { timeout: 60_000 })).data;
+}

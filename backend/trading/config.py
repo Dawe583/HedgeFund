@@ -87,7 +87,11 @@ class Settings(BaseSettings):
 
     # Root .env first (repo checkout), optional cwd .env as override —
     # makes TRADING_* vars work regardless of where the engine is launched.
-    model_config = {"env_file": [_REPO_ROOT / ".env", ".env"], "env_prefix": "TRADING_"}
+    model_config = {
+        "env_file": [_REPO_ROOT / ".env", ".env"],
+        "env_prefix": "TRADING_",
+        "extra": "ignore",  # backend/.env also carries app-only keys (ScaleDown)
+    }
 
 
 @lru_cache

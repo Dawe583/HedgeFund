@@ -66,6 +66,7 @@ def evaluate_cell(payload: dict) -> dict:
         "carrybook": lambda p: None,
         "selectivecarry": lambda p: None,
         "statarb": lambda p: None,
+        "basisbook": lambda p: None,
     }
     if payload["bot_key"] == "mlrolling":
 
@@ -166,6 +167,20 @@ def evaluate_cell(payload: dict) -> dict:
                 from trading.stat_arb import evaluate_pairs_candidate
 
                 row = evaluate_pairs_candidate(
+                    conn,
+                    candidate,
+                    phase=payload["phase"],
+                    research_db=payload["research_db"],
+                    seed=payload["seed"],
+                    symbol=payload["symbol"],
+                )
+                return {k: row.get(k) for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
+            if payload["bot_key"] == "basisbook":
+                # O-family (amendment 2026-12-02, third): dated-futures
+                # cash-and-carry basis, excess over cash on committed capital.
+                from trading.basis import evaluate_basis_candidate
+
+                row = evaluate_basis_candidate(
                     conn,
                     candidate,
                     phase=payload["phase"],
@@ -294,8 +309,8 @@ def main(argv=None) -> int:
         raise SystemExit(f"unknown family {args.family!r}; declared families: {sorted(GRIDS)}")
 
     candidates = grid_fn()
-    if args.spa_out and any(c.bot_key in {"alphabasket", "carrybook", "selectivecarry", "statarb", "xsbasket"} for c in candidates):
-        p.error("SPA currently supports only single-instrument kernel strategies")
+    if args.spa_out and any(c.bot_key in {"alphabasket", "basisbook", "carrybook", "selectivecarry", "statarb", "xsbasket"} for c in candidates):
+        p.error("SPA currently supports only single-instrument kernel strategies")  # noqa: E501
     if args.candidates:
         wanted = set(args.candidates.split(","))
         candidates = [c for c in candidates if c.name in wanted]

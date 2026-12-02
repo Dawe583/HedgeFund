@@ -789,3 +789,41 @@ def selective_carry_candidates() -> list[Candidate]:
 
 GRIDS["M"] = selective_carry_candidates
 FAMILY_BUDGETS["M-selective-carry"] = 36  # amendment 2026-12-02: 30 cells + 6 reserve
+
+
+# N — cointegration stat-arb pairs on USD-M perps, amendment 2026-12-02 (second).
+# 2 lookbacks x 2 entry z x 2 leverages = 8 cells x 3 pairs = 24, plus one
+# ungated control per pair: 27 cells against a budget of 32.
+N_PAIRS = ("ETHUSDT-BTCUSDT", "SOLUSDT-ETHUSDT", "SOLUSDT-BTCUSDT")
+N_LOOKBACKS = (252, 504)  # 6 / 12 weeks of 4h bars
+N_ENTRY_Z = (2.0, 2.5)
+N_LEVERAGES = (1, 2)  # 2 is the crypto_high_risk ceiling
+N_EXIT_Z = 0.5
+N_STOP_Z = 4.0
+N_HL_BOUNDS = (24, 720)  # OU half-life in bars: 4 days - 120 days
+
+
+def stat_arb_candidates() -> list[Candidate]:
+    def _noop_make(p):  # measured by trading.stat_arb, never the kernel
+        return None
+
+    def cell(name, params):
+        return Candidate(family="N-stat-arb-pairs", name=name, bot_key="statarb",
+                         params=params, make=_noop_make, symbols=list(N_PAIRS),
+                         timeframe="4h", venue="binance-usdm")
+
+    def params(lb, ez, lev, gated):
+        return {"lookback": lb, "entry_z": ez, "exit_z": N_EXIT_Z, "stop_z": N_STOP_Z,
+                "hl_min": N_HL_BOUNDS[0], "hl_max": N_HL_BOUNDS[1],
+                "leverage": lev, "gated": gated}
+
+    out = [
+        cell(f"n-pair-W{lb}-e{ez}-x{lev}", params(lb, ez, lev, True))
+        for lb in N_LOOKBACKS for ez in N_ENTRY_Z for lev in N_LEVERAGES
+    ]
+    out += [cell("n-pair-ungated-control", params(504, 2.0, 1, False))]
+    return out
+
+
+GRIDS["N"] = stat_arb_candidates
+FAMILY_BUDGETS["N-stat-arb-pairs"] = 32  # amendment 2026-12-02 (second): 27 cells + 5 reserve

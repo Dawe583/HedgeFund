@@ -91,38 +91,50 @@ def open_ledger(db_path: str) -> sqlite3.Connection:
     # additive migration for ledgers written before legs existed — sqlite
     # errors on duplicate-column ALTER, so the check is the catalog read
     cols = {r[1] for r in conn.execute("PRAGMA table_info(search_ledger)")}
+    def _add_column(name: str, ddl: str) -> None:
+        # parallel sweeps open the same ledger at once: another worker can
+        # win the migration between the catalog read and the ALTER, so a
+        # duplicate-column race is retried once rather than failing the cell
+        if name in cols:
+            return
+        try:
+            conn.execute(ddl)
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc):
+                raise
+
     if "legs_json" not in cols:
-        conn.execute("ALTER TABLE search_ledger ADD COLUMN legs_json TEXT")
+        _add_column("legs_json", "ALTER TABLE search_ledger ADD COLUMN legs_json TEXT")
     if "wf_windows_json" not in cols:
         # the walk-forward window series — edge decay is the program's
         # regime question (regime-architecture-2026-11-26) and a series
         # that is computed but never persisted cannot be mined afterwards
-        conn.execute("ALTER TABLE search_ledger ADD COLUMN wf_windows_json TEXT")
+        _add_column("wf_windows_json", "ALTER TABLE search_ledger ADD COLUMN wf_windows_json TEXT")
     if "venue" not in cols:
         # which tape the cell measured (analysis F-3): rows written before
         # venue existed carry NULL — honestly unknown, never backfilled by
         # guess. New rows always name their tape.
-        conn.execute("ALTER TABLE search_ledger ADD COLUMN venue TEXT")
+        _add_column("venue", "ALTER TABLE search_ledger ADD COLUMN venue TEXT")
     if "power_label" not in cols:
         # the resolution label the verdict was entitled to claim (W1-2
         # repair): rows before it say nothing about power, which is honest —
         # nobody measured their blindness
-        conn.execute("ALTER TABLE search_ledger ADD COLUMN power_label TEXT")
+        _add_column("power_label", "ALTER TABLE search_ledger ADD COLUMN power_label TEXT")
     if "min_detectable_sharpe" not in cols:
-        conn.execute("ALTER TABLE search_ledger ADD COLUMN min_detectable_sharpe REAL")
+        _add_column("min_detectable_sharpe", "ALTER TABLE search_ledger ADD COLUMN min_detectable_sharpe REAL")
     if "min_trades" not in cols:
         # the trade-count gate threshold the verdict was measured under —
         # rows before this column carry NULL because the threshold is
         # provenance, never something to backfill by assuming a default
-        conn.execute("ALTER TABLE search_ledger ADD COLUMN min_trades INTEGER")
+        _add_column("min_trades", "ALTER TABLE search_ledger ADD COLUMN min_trades INTEGER")
     if "sharpe_ci_hi" not in cols:
         # the upper bootstrap bound was measured but never persisted; rows
         # before this column cannot recover it and honestly carry NULL
-        conn.execute("ALTER TABLE search_ledger ADD COLUMN sharpe_ci_hi REAL")
+        _add_column("sharpe_ci_hi", "ALTER TABLE search_ledger ADD COLUMN sharpe_ci_hi REAL")
     if "run_id" not in cols:
         # optional verified FK to backtest_runs.id — NULL when no BacktestRun
         # was persisted for this sweep cell (never guessed or backfilled)
-        conn.execute("ALTER TABLE search_ledger ADD COLUMN run_id INTEGER")
+        _add_column("run_id", "ALTER TABLE search_ledger ADD COLUMN run_id INTEGER")
     conn.commit()
     return conn
 

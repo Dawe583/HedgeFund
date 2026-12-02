@@ -1290,6 +1290,312 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Calendar */
+        get: operations["get_calendar_api_market_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/crypto": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Crypto */
+        get: operations["get_crypto_api_market_crypto_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/crypto/global": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Crypto Global */
+        get: operations["get_crypto_global_api_market_crypto_global_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/crypto/orderbook/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Order Book */
+        get: operations["get_order_book_api_market_crypto_orderbook__symbol__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/earnings-history/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Earnings History */
+        get: operations["get_earnings_history_api_market_earnings_history__symbol__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/econ-calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Econ Calendar */
+        get: operations["get_econ_calendar_api_market_econ_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/heatmap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Heatmap */
+        get: operations["get_heatmap_api_market_heatmap_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/history/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get History */
+        get: operations["get_history_api_market_history__symbol__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/insider/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Insider */
+        get: operations["get_insider_api_market_insider__symbol__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/macro": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Macro */
+        get: operations["get_macro_api_market_macro_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get News */
+        get: operations["get_news_api_market_news_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/options/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Options */
+        get: operations["get_options_api_market_options__symbol__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Quotes */
+        get: operations["get_quotes_api_market_quotes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/recap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Recap */
+        get: operations["get_recap_api_market_recap_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/screener": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Screener */
+        get: operations["get_screener_api_market_screener_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search */
+        get: operations["search_api_market_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/sectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Sectors */
+        get: operations["get_sectors_api_market_sectors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/short-volume/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Short Volume */
+        get: operations["get_short_volume_api_market_short_volume__symbol__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/overview/fund": {
         parameters: {
             query?: never;
@@ -4081,6 +4387,48 @@ export interface components {
             /** Weight Pct */
             weight_pct: number;
         };
+        /** CryptoGlobal */
+        CryptoGlobal: {
+            /**
+             * Btcdominance
+             * @default 0
+             */
+            btcDominance?: number;
+            /**
+             * Ethdominance
+             * @default 0
+             */
+            ethDominance?: number;
+            /**
+             * Totalmarketcap
+             * @default 0
+             */
+            totalMarketCap?: number;
+        };
+        /** CryptoRow */
+        CryptoRow: {
+            /** Changepercent24H */
+            changePercent24H?: number | null;
+            /** Id */
+            id?: string | null;
+            /** Marketcap */
+            marketCap?: number | null;
+            /** Name */
+            name: string;
+            /** Price */
+            price?: number | null;
+            /** Rank */
+            rank?: number | null;
+            /**
+             * Sparkline
+             * @default []
+             */
+            sparkline?: number[];
+            /** Symbol */
+            symbol: string;
+            /** Volume24H */
+            volume24h?: number | null;
+        };
         /**
          * DashboardAllocation
          * @description Top-level financial-vs-real split, with per-class / per-category detail.
@@ -4311,6 +4659,57 @@ export interface components {
             paid_on: string;
             /** Symbol */
             symbol: string;
+        };
+        /** EarningsInfo */
+        EarningsInfo: {
+            /** Epsactual */
+            epsActual?: number | null;
+            /** Epsforecast */
+            epsForecast?: number | null;
+            /** Lastearningsdate */
+            lastEarningsDate?: number | null;
+            /** Nextearningsdate */
+            nextEarningsDate?: number | null;
+            /** Symbol */
+            symbol: string;
+        };
+        /** EarningsSurprise */
+        EarningsSurprise: {
+            /** Consensusforecast */
+            consensusForecast?: number | null;
+            /** Datereported */
+            dateReported: number;
+            /** Dayafterchangepercent */
+            dayAfterChangePercent?: number | null;
+            /** Eps */
+            eps?: number | null;
+            /**
+             * Fiscalqtrend
+             * @default
+             */
+            fiscalQtrEnd?: string;
+            /** Surprisepercent */
+            surprisePercent?: number | null;
+        };
+        /** EconEvent */
+        EconEvent: {
+            /** Actual */
+            actual?: string | null;
+            /** Country */
+            country: string;
+            /** Date */
+            date: string;
+            /** Forecast */
+            forecast?: string | null;
+            /**
+             * Impact
+             * @default Low
+             */
+            impact?: string;
+            /** Previous */
+            previous?: string | null;
+            /** Title */
+            title: string;
         };
         /**
          * ExpenseCreate
@@ -4791,6 +5190,44 @@ export interface components {
              */
             start_date: string | null;
         };
+        /** InsiderTransaction */
+        InsiderTransaction: {
+            /** Acquireddisposed */
+            acquiredDisposed?: string | null;
+            /** Filingdate */
+            filingDate: string;
+            /**
+             * Isdirector
+             * @default false
+             */
+            isDirector?: boolean;
+            /**
+             * Isofficer
+             * @default false
+             */
+            isOfficer?: boolean;
+            /**
+             * Istenpercentowner
+             * @default false
+             */
+            isTenPercentOwner?: boolean;
+            /** Ownername */
+            ownerName?: string | null;
+            /** Ownertitle */
+            ownerTitle?: string | null;
+            /** Pricepershare */
+            pricePerShare?: number | null;
+            /** Shares */
+            shares?: number | null;
+            /** Sharesownedafter */
+            sharesOwnedAfter?: number | null;
+            /** Transactioncode */
+            transactionCode?: string | null;
+            /** Transactiondate */
+            transactionDate: string;
+            /** Value */
+            value?: number | null;
+        };
         /**
          * InstitutionCreate
          * @description Payload to create an institution (POST).
@@ -5213,6 +5650,36 @@ export interface components {
             /** Units */
             units: number | null;
         };
+        /** MacroBoard */
+        MacroBoard: {
+            /**
+             * Indexes
+             * @default []
+             */
+            indexes?: components["schemas"]["MacroIndex"][];
+            /** Inflation */
+            inflation?: number | null;
+            /** Policyrate */
+            policyRate?: number | null;
+            /** Vix */
+            vix?: number | null;
+            /**
+             * Yields
+             * @default []
+             */
+            yields?: components["schemas"]["YieldPoint"][];
+        };
+        /** MacroIndex */
+        MacroIndex: {
+            /** Changepercent */
+            changePercent?: number | null;
+            /** Label */
+            label: string;
+            /** Price */
+            price?: number | null;
+            /** Symbol */
+            symbol: string;
+        };
         /**
          * MandateCreateRequest
          * @description POST /api/trading/mandates body. The full cap set is echoed by the
@@ -5250,6 +5717,111 @@ export interface components {
             note?: string;
             /** Version Id */
             version_id: number;
+        };
+        /** MarketCandle */
+        MarketCandle: {
+            /** Close */
+            close: number;
+            /** High */
+            high: number;
+            /** Low */
+            low: number;
+            /** Open */
+            open: number;
+            /** Time */
+            time: number;
+            /**
+             * Volume
+             * @default 0
+             */
+            volume?: number;
+        };
+        /** MarketQuote */
+        MarketQuote: {
+            /** Ask */
+            ask?: number | null;
+            /** Avgvolume */
+            avgVolume?: number | null;
+            /** Beta */
+            beta?: number | null;
+            /** Bid */
+            bid?: number | null;
+            /** Change */
+            change?: number | null;
+            /** Changepercent */
+            changePercent?: number | null;
+            /** Currency */
+            currency?: string | null;
+            /** Dividendyield */
+            dividendYield?: number | null;
+            /** Eps */
+            eps?: number | null;
+            /** Exchange */
+            exchange?: string | null;
+            /** High */
+            high?: number | null;
+            /** Low */
+            low?: number | null;
+            /** Marketcap */
+            marketCap?: number | null;
+            /** Marketstate */
+            marketState?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Open */
+            open?: number | null;
+            /** Pe */
+            pe?: number | null;
+            /** Previousclose */
+            previousClose?: number | null;
+            /** Price */
+            price?: number | null;
+            /** Sharesoutstanding */
+            sharesOutstanding?: number | null;
+            /**
+             * Source
+             * @default
+             */
+            source?: string;
+            /** Symbol */
+            symbol: string;
+            /** Time */
+            time?: number | null;
+            /** Volume */
+            volume?: number | null;
+            /** Week52High */
+            week52High?: number | null;
+            /** Week52Low */
+            week52Low?: number | null;
+        };
+        /** MarketRow */
+        MarketRow: {
+            /** Changepercent */
+            changePercent?: number | null;
+            /** Country */
+            country?: string | null;
+            /** Currency */
+            currency?: string | null;
+            /**
+             * Exchange
+             * @default
+             */
+            exchange?: string;
+            /** Marketcap */
+            marketCap?: number | null;
+            /** Name */
+            name: string;
+            /** Price */
+            price?: number | null;
+            /**
+             * Sector
+             * @default Other
+             */
+            sector?: string;
+            /** Symbol */
+            symbol: string;
+            /** Volume */
+            volume?: number | null;
         };
         /**
          * MatrixCell
@@ -5478,6 +6050,19 @@ export interface components {
              */
             unconverted: string[];
         };
+        /** NewsItem */
+        NewsItem: {
+            /** Link */
+            link: string;
+            /** Publishedat */
+            publishedAt?: string | null;
+            /** Publisher */
+            publisher?: string | null;
+            /** Symbol */
+            symbol?: string | null;
+            /** Title */
+            title: string;
+        };
         /**
          * NotACode
          * @description A row a new situation copied with a currency that is not a currency
@@ -5518,6 +6103,69 @@ export interface components {
              * @description Units the situation stopped claiming while still naming the row. Null when the whole position went unnamed, which is the difference between 'this is gone' and 'there is less of this than you had'.
              */
             units_missing: number | null;
+        };
+        /** OptionChain */
+        OptionChain: {
+            /**
+             * Calls
+             * @default []
+             */
+            calls?: components["schemas"]["OptionRow"][];
+            /**
+             * Expirationdates
+             * @default []
+             */
+            expirationDates?: unknown[];
+            /**
+             * Puts
+             * @default []
+             */
+            puts?: components["schemas"]["OptionRow"][];
+            /** Selecteddate */
+            selectedDate?: number | string | null;
+            /** Symbol */
+            symbol: string;
+            /** Underlyingprice */
+            underlyingPrice?: number | null;
+        };
+        /** OptionRow */
+        OptionRow: {
+            /** Ask */
+            ask?: number | null;
+            /** Bid */
+            bid?: number | null;
+            /** Change */
+            change?: number | null;
+            /** Impliedvolatility */
+            impliedVolatility?: number | null;
+            /**
+             * Inthemoney
+             * @default false
+             */
+            inTheMoney?: boolean;
+            /** Lastprice */
+            lastPrice?: number | null;
+            /** Openinterest */
+            openInterest?: number | null;
+            /** Percentchange */
+            percentChange?: number | null;
+            /** Strike */
+            strike?: number | null;
+            /** Volume */
+            volume?: number | null;
+        };
+        /** OrderBook */
+        OrderBook: {
+            /**
+             * Asks
+             * @default []
+             */
+            asks?: unknown[][];
+            /**
+             * Bids
+             * @default []
+             */
+            bids?: unknown[][];
         };
         /**
          * OrderCardConfirmRequest
@@ -6463,6 +7111,40 @@ export interface components {
             /** Value */
             value: number;
         };
+        /** Recap */
+        Recap: {
+            /**
+             * Gainers
+             * @default []
+             */
+            gainers?: components["schemas"]["MarketRow"][];
+            /**
+             * Indexes
+             * @default []
+             */
+            indexes?: components["schemas"]["MacroIndex"][];
+            /**
+             * Losers
+             * @default []
+             */
+            losers?: components["schemas"]["MarketRow"][];
+            /**
+             * News
+             * @default []
+             */
+            news?: components["schemas"]["NewsItem"][];
+            /**
+             * Sectors
+             * @default []
+             */
+            sectors?: components["schemas"]["SectorAverage"][];
+            /** Summary */
+            summary: string;
+            /** Updatedat */
+            updatedAt: string;
+            /** Vix */
+            vix?: number | null;
+        };
         /**
          * RequiredReturnRequest
          * @description Inputs to compute the annual return needed to reach a target.
@@ -6497,6 +7179,43 @@ export interface components {
             required_annual_return: number | null;
             /** Years */
             years: number;
+        };
+        /** SearchResult */
+        SearchResult: {
+            /**
+             * Exchange
+             * @default
+             */
+            exchange?: string;
+            /** Name */
+            name?: string | null;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Type
+             * @default
+             */
+            type?: string;
+        };
+        /** SectorAverage */
+        SectorAverage: {
+            /** Avgchangepercent */
+            avgChangePercent: number;
+            /** Sector */
+            sector: string;
+        };
+        /** ShortVolume */
+        ShortVolume: {
+            /** Date */
+            date: string;
+            /** Shortexemptvolume */
+            shortExemptVolume: number;
+            /** Shortvolume */
+            shortVolume: number;
+            /** Shortvolumepercent */
+            shortVolumePercent?: number | null;
+            /** Totalvolume */
+            totalVolume: number;
         };
         /**
          * SnapshotCreate
@@ -8671,6 +9390,13 @@ export interface components {
             symbol: string;
             /** Vol 30D Pct */
             vol_30d_pct: number | null;
+        };
+        /** YieldPoint */
+        YieldPoint: {
+            /** Tenor */
+            tenor: string;
+            /** Value */
+            value?: number | null;
         };
     };
     responses: never;
@@ -11011,6 +11737,533 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_calendar_api_market_calendar_get: {
+        parameters: {
+            query: {
+                symbols: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarningsInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_crypto_api_market_crypto_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoRow"][];
+                };
+            };
+        };
+    };
+    get_crypto_global_api_market_crypto_global_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CryptoGlobal"];
+                };
+            };
+        };
+    };
+    get_order_book_api_market_crypto_orderbook__symbol__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderBook"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_earnings_history_api_market_earnings_history__symbol__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarningsSurprise"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_econ_calendar_api_market_econ_calendar_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EconEvent"][];
+                };
+            };
+        };
+    };
+    get_heatmap_api_market_heatmap_get: {
+        parameters: {
+            query?: {
+                market?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_api_market_history__symbol__get: {
+        parameters: {
+            query?: {
+                range?: string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketCandle"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_insider_api_market_insider__symbol__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsiderTransaction"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_macro_api_market_macro_get: {
+        parameters: {
+            query?: {
+                region?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MacroBoard"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_news_api_market_news_get: {
+        parameters: {
+            query?: {
+                symbol?: string | null;
+                topic?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_options_api_market_options__symbol__get: {
+        parameters: {
+            query?: {
+                date?: number | null;
+                expiry?: string | null;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionChain"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_quotes_api_market_quotes_get: {
+        parameters: {
+            query: {
+                symbols: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketQuote"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_recap_api_market_recap_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recap"];
+                };
+            };
+        };
+    };
+    get_screener_api_market_screener_get: {
+        parameters: {
+            query?: {
+                changeMax?: number | null;
+                changeMin?: number | null;
+                dir?: string;
+                market?: string;
+                marketCapMin?: number | null;
+                sector?: string | null;
+                sort?: string;
+                volumeMin?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_api_market_search_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResult"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sectors_api_market_sectors_get: {
+        parameters: {
+            query?: {
+                market?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_short_volume_api_market_short_volume__symbol__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShortVolume"] | null;
+                };
             };
             /** @description Validation Error */
             422: {

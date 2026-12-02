@@ -30,6 +30,7 @@ import type { Focus } from "./nav";
 // wasm engine behind it), and none of that weight belongs in the chunk every
 // wealth page pays for. The dynamic import is the code-splitting boundary.
 const Trading = lazy(() => import("./components/Trading"));
+const Desk = lazy(() => import("./components/Desk"));
 
 // Four voices, grouped by what you are DOING rather than by database table:
 // read the overview, read the investments, enter records, describe yourself.
@@ -45,6 +46,7 @@ const TABS = [
   { key: "dashboard", label: "Dashboard", wide: true },
   { key: "portfolio", label: "Portfolio", wide: true },
   { key: "trading", label: "Trading", wide: true },
+  { key: "desk", label: "Desk", wide: true },
   { key: "intel", label: "Intel", wide: true },
   { key: "records", label: "Records", wide: true },
   { key: "profile", label: "Profile", wide: false },
@@ -308,7 +310,7 @@ export default function App() {
   else if (tab === "records") page = { kind: "records", section: recordsPage };
   // Trading and Intel have no wealth object to be about, so a question asked
   // from them carries no page rather than a wrong one.
-  else if (tab === "trading" || tab === "intel") page = null;
+  else if (tab === "trading" || tab === "intel" || tab === "desk") page = null;
   else page = { kind: tab };
 
   // A term in that sentence, pressed. The tab moves, the sub-page moves with
@@ -499,6 +501,18 @@ export default function App() {
               {tab === "trading" && (
                 <Suspense fallback={<p className="text-ink-soft">Loading the trading page…</p>}>
                   <Trading />
+                </Suspense>
+              )}
+              {tab === "desk" && (
+                <Suspense fallback={<p className="text-ink-soft">Loading the desk…</p>}>
+                  <div className="space-y-8">
+                    <WorkspaceHeading
+                      eyebrow="Markets"
+                      title="Desk"
+                      description="The whole market on one page: quotes, charts and indicators, the traded positions with their stops and targets, screener, heatmap, crypto, macro, calendars and news."
+                    />
+                    <Desk />
+                  </div>
                 </Suspense>
               )}
               {tab === "intel" && (

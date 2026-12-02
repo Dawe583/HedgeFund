@@ -26,7 +26,7 @@ export function RecordsTape() {
   const dash = (v: string | null | undefined): Cell["value"] => v || "—";
   const cells: Cell[] = [
     { label: "Net worth", value: dash(s && money.format(s.net_worth)), tone: s ? (s.net_worth < 0 ? "down" : undefined) : "muted" },
-    { label: "Gross assets", value: dash(s && money.format(gross)), tone: s ? undefined : "muted" },
+    { label: "Assets · accts", value: dash(s && `${money.format(gross)} · ${s.institutions}`), tone: s ? undefined : "muted" },
     { label: "Cash · share", value: dash(s && `${money.format(s.cash_total)} · ${ratio(s.cash_total)}`), tone: s ? undefined : "muted" },
     { label: "Investments", value: dash(s && money.format(s.investments_total)), tone: s ? undefined : "muted" },
     { label: "Real assets", value: dash(s && `${money.format(s.real_total)} · ${s.real_assets}`), tone: s ? undefined : "muted" },
@@ -38,7 +38,7 @@ export function RecordsTape() {
     },
     {
       label: "Last situation",
-      value: dash(s && `${s.as_of ? new Date(s.as_of).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" }) : "none"} · ${s.institutions} ${s.institutions === 1 ? "account" : "accounts"}`),
+      value: dash(s && `${s.as_of ? new Date(s.as_of).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" }) : "none"}`),
       tone: s ? undefined : "muted",
     },
   ];

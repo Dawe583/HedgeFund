@@ -9,6 +9,7 @@ import {
 import { getPortfolio, type Portfolio as PortfolioData } from "../api/portfolio";
 import type { TaxEstimate } from "../api/tax";
 import { prettyLabel } from "./labels";
+import { PortfolioTape } from "./PortfolioTape";
 import {
   createTransaction,
   deleteTransaction,
@@ -403,6 +404,7 @@ export default function Portfolio({
 
   return (
     <div className="space-y-10">
+    <PortfolioTape data={data} />
     <Section
       title="Positions"
       hint="Your investment positions (latest situation of each institution). Refresh to pull live market prices and see profit/loss vs the recorded value."

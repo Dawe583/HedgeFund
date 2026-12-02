@@ -758,3 +758,34 @@ def carry_candidates() -> list[Candidate]:
 
 GRIDS["L"] = carry_candidates
 FAMILY_BUDGETS["L-carry"] = 20  # amendment 2026-11-28 (third): 15 grid + 5 reserve
+
+
+# M — selective carry against the cash hurdle, amendment 2026-12-02.
+# 2 half-lives x 2 holding horizons x 2 leverages, plus an always-on control
+# per leverage: 10 candidates x 3 symbols = 30 cells against a budget of 36.
+M_SYMBOLS = L_SYMBOLS
+M_HALF_LIVES = (21, 63)  # settlement events: 1 and 3 weeks
+M_HORIZONS = (21, 90)  # expected holding, amortizes the 4-leg round trip
+M_LEVERAGES = (1, 2)  # perp leverage; 2 is the crypto_high_risk ceiling
+
+
+def selective_carry_candidates() -> list[Candidate]:
+    def _noop_make(p):  # measured by trading.selective_carry, never the kernel
+        return None
+
+    def cell(name, params):
+        return Candidate(family="M-selective-carry", name=name, bot_key="selectivecarry",
+                         params=params, make=_noop_make, symbols=list(M_SYMBOLS),
+                         timeframe="4h", venue="binance-usdm")
+
+    out = [
+        cell(f"m-carry-hl{hl}-h{h}-x{lev}", {"hl": hl, "horizon": h, "leverage": lev})
+        for lev in M_LEVERAGES for hl in M_HALF_LIVES for h in M_HORIZONS
+    ]
+    out += [cell(f"m-carry-alwayson-x{lev}", {"hl": None, "horizon": None, "leverage": lev})
+            for lev in M_LEVERAGES]
+    return out
+
+
+GRIDS["M"] = selective_carry_candidates
+FAMILY_BUDGETS["M-selective-carry"] = 36  # amendment 2026-12-02: 30 cells + 6 reserve

@@ -64,6 +64,7 @@ def evaluate_cell(payload: dict) -> dict:
         # trading.carry's pair runner before any kernel path is touched;
         # the entry exists so maker resolution does not abort the cell.
         "carrybook": lambda p: None,
+        "selectivecarry": lambda p: None,
     }
     if payload["bot_key"] == "mlrolling":
 
@@ -137,6 +138,19 @@ def evaluate_cell(payload: dict) -> dict:
                 from trading.carry import evaluate_carry_candidate
 
                 row = evaluate_carry_candidate(
+                    conn,
+                    candidate,
+                    phase=payload["phase"],
+                    research_db=payload["research_db"],
+                    seed=payload["seed"],
+                    symbol=payload["symbol"],
+                )
+                return {k: row.get(k) for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
+            if payload["bot_key"] == "selectivecarry":
+                # M-family (amendment 2026-12-02): excess over cash on committed capital.
+                from trading.selective_carry import evaluate_selective_candidate
+
+                row = evaluate_selective_candidate(
                     conn,
                     candidate,
                     phase=payload["phase"],
@@ -265,7 +279,7 @@ def main(argv=None) -> int:
         raise SystemExit(f"unknown family {args.family!r}; declared families: {sorted(GRIDS)}")
 
     candidates = grid_fn()
-    if args.spa_out and any(c.bot_key in {"alphabasket", "carrybook", "xsbasket"} for c in candidates):
+    if args.spa_out and any(c.bot_key in {"alphabasket", "carrybook", "selectivecarry", "xsbasket"} for c in candidates):
         p.error("SPA currently supports only single-instrument kernel strategies")
     if args.candidates:
         wanted = set(args.candidates.split(","))

@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Any
 
 from trading.agents.openrouter import OpenRouterClient
 from trading.models import AgentPrediction
+import scaledown_client
 
 log = logging.getLogger(__name__)
 
@@ -81,10 +83,30 @@ class Forecaster:
             f"strategy_signal_confidence: "
             f"{'none' if signal_confidence is None else round(signal_confidence, 3)}\n"
         )
+        if lessons and scaledown_client.enabled():
+            summarized = await scaledown_client.asummarize(
+                "Summarize these trading lessons for the next forecast. Keep only "
+                "rules that change a trade decision.\n\n" + lessons
+            )
+            if summarized:
+                lessons = summarized
         if lessons:
             user += f"\nMemory lessons:\n{lessons}\n"
 
-        raw = await self.client.chat(
+        scaledown_direction: str | None = None
+        if scaledown_client.enabled() and os.environ.get("SCALEDOWN_FORECAST") == "1":
+            classified = await scaledown_client.aclassify(
+                user,
+                [
+                    {"name": "up", "rubric": "Does the evidence point to the next bars closing higher?"},
+                    {"name": "down", "rubric": "Does the evidence point to the next bars closing lower?"},
+                    {"name": "flat", "rubric": "Do the signals conflict or point to no directional move?"},
+                ],
+            )
+            label = str((classified or {}).get("top_label", "")).lower()
+            if label in VALID_DIRECTIONS:
+                scaledown_direction = label
+        raw = None if scaledown_direction else await self.client.chat(
             system=SYSTEM.replace("{horizon_hint}", horizon_hint),
             user=user,
             json_mode=True,
@@ -101,6 +123,20 @@ class Forecaster:
 
         direction = str(parsed.get("direction", "")).lower()
         source = "llm"
+        if scaledown_direction:
+            direction, source = scaledown_direction, "scaledown"
+        elif direction not in VALID_DIRECTIONS and scaledown_client.enabled():
+            classified = await scaledown_client.aclassify(
+                user,
+                [
+                    {"name": "up", "rubric": "Does the evidence point to the next bars closing higher?"},
+                    {"name": "down", "rubric": "Does the evidence point to the next bars closing lower?"},
+                    {"name": "flat", "rubric": "Do the signals conflict or point to no directional move?"},
+                ],
+            )
+            label = str((classified or {}).get("top_label", "")).lower()
+            if label in VALID_DIRECTIONS:
+                direction, source = label, "scaledown"
         if direction not in VALID_DIRECTIONS:
             direction, source = self._heuristic(ctx), "heuristic"
 
@@ -112,7 +148,11 @@ class Forecaster:
             horizon = max(1, min(24, int(parsed.get("horizon_bars") or (2 if bot == "hft" else 8))))
         except (TypeError, ValueError):
             horizon = 2 if bot == "hft" else 8
-        reasoning = str(parsed.get("reasoning", "")).strip() or "[heuristic] trend/vol read"
+        reasoning = str(parsed.get("reasoning", "")).strip() or (
+            "[scaledown] direction from classify; confidence/move heuristic"
+            if scaledown_direction
+            else "[heuristic] trend/vol read"
+        )
         if len(reasoning) > 500:
             reasoning = reasoning[:497] + "..."
 

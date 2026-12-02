@@ -41,6 +41,7 @@ import urllib.parse
 from dataclasses import dataclass
 
 from app import advisor
+import scaledown_client
 
 SEARCH_MODEL = "anthropic/claude-haiku-5.5"
 
@@ -236,13 +237,34 @@ def outcome(found: Search) -> dict:
                 "search, so this says nothing about what the web holds."
             ),
         }
-    return {
-        "ok": True,
-        "result": {
-            "query": found.query,
-            "pages": [
-                {"title": page.title, "url": page.url, "excerpt": page.excerpt}
-                for page in found.pages
-            ],
-        },
-    }
+    pages = [
+        {"title": page.title, "url": page.url, "excerpt": page.excerpt}
+        for page in found.pages
+    ]
+    result = {"query": found.query, "pages": pages}
+    if pages and scaledown_client.enabled():
+        text = "\n\n".join(
+            f"{page['title']}\n{page['url']}\n{page['excerpt']}" for page in pages
+        )
+        summary = scaledown_client.summarize(
+            "Summarize these web results for a financial assistant. Keep figures, "
+            "dates, names and caveats; do not add claims the excerpts do not support.\n\n"
+            + text
+        )
+        if summary:
+            result["summary"] = summary
+        facts = scaledown_client.extract(
+            text,
+            {
+                "type": "object",
+                "properties": {
+                    "tickers": {"type": "array", "items": {"type": "string"}},
+                    "figures": {"type": "array", "items": {"type": "string"}},
+                    "dates": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+            system="Extract only values present in the excerpts. Do not infer or compute.",
+        )
+        if facts:
+            result["facts"] = facts
+    return {"ok": True, "result": result}

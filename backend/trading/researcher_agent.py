@@ -24,6 +24,8 @@ import os
 import sqlite3
 from pathlib import Path
 
+from scaledown_client import compress
+
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 RESEARCH_NOTES = REPO_ROOT / "docs" / "research"
 
@@ -153,6 +155,9 @@ def propose(db_path: str, *, model: str | None = None, bench_path: Path | None =
             bench_results(bench_path),
         ]
     )
+    compressed = compress(PROMPT, evidence)
+    if compressed:
+        evidence = compressed
     resp = client.chat.completions.create(
         model=slug,
         messages=[

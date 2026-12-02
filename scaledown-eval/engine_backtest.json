@@ -1,0 +1,44 @@
+{
+  "hft": {
+    "timeframe": "1h",
+    "samples": 20,
+    "actual": {
+      "up": 4,
+      "down": 6,
+      "flat": 10
+    },
+    "heuristic_accuracy": 0.4,
+    "scaledown_accuracy": 0.35,
+    "heuristic_calls": {
+      "up": 2,
+      "down": 6,
+      "flat": 12
+    },
+    "scaledown_calls": {
+      "up": 3,
+      "down": 3,
+      "flat": 14
+    }
+  },
+  "scalp": {
+    "timeframe": "4h",
+    "samples": 20,
+    "actual": {
+      "up": 3,
+      "down": 6,
+      "flat": 11
+    },
+    "heuristic_accuracy": 0.4,
+    "scaledown_accuracy": 0.35,
+    "heuristic_calls": {
+      "up": 3,
+      "down": 5,
+      "flat": 12
+    },
+    "scaledown_calls": {
+      "up": 5,
+      "down": 2,
+      "flat": 13
+    }
+  }
+}

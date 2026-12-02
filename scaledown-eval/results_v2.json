@@ -1,0 +1,43 @@
+{
+  "samples": 40,
+  "accuracy": 0.3,
+  "macro_f1": 0.263,
+  "per_class": {
+    "up": {
+      "precision": 0.25,
+      "recall": 0.3,
+      "f1": 0.273,
+      "support": 10
+    },
+    "down": {
+      "precision": 0.296,
+      "recall": 0.667,
+      "f1": 0.41,
+      "support": 12
+    },
+    "flat": {
+      "precision": 1.0,
+      "recall": 0.056,
+      "f1": 0.105,
+      "support": 18
+    }
+  },
+  "failures": [],
+  "confusion": {
+    "up": {
+      "up": 3,
+      "down": 7,
+      "flat": 0
+    },
+    "down": {
+      "up": 4,
+      "down": 8,
+      "flat": 0
+    },
+    "flat": {
+      "up": 5,
+      "down": 12,
+      "flat": 1
+    }
+  }
+}

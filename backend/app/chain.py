@@ -64,10 +64,12 @@ import os
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
 from app import advisor, crud, models
+import scaledown_client
 
 # How the confidant reports whether it is actually arguing. A marker and not a
 # judgement made by reading the prose: "does this text disagree" is a question
@@ -423,6 +425,33 @@ def _looked_up(db: Session, system: str, user: str, model: str | None) -> dict:
     asked_again: list[str] = []
     lookups = searches = 0
     sent = 0  # how many messages the round before sent
+    if scaledown_client.enabled() and os.environ.get("SCALEDOWN_TOOLCALL") == "1":
+        routed = scaledown_client.toolcall(
+            [{"role": "user", "content": user}],
+            declared,
+            system=system,
+        )
+        if routed:
+            function = routed.get("function") or {}
+            name = str(function.get("name") or "")
+            arguments = str(function.get("arguments") or "{}")
+            if name in offered:
+                call = advisor.ToolCall(
+                    id=f"scaledown-{uuid4().hex[:12]}",
+                    name=name,
+                    arguments=arguments,
+                )
+                outcomes, ran = _answered(db, (call,), SEARCHES_PER_STEP, offered)
+                lookups += 1
+                searches += len(ran)
+                costs.append(None)
+                costs.extend(s.usage.cost if s.usage is not None else None for s in ran)
+                messages = [
+                    *messages,
+                    tools.request_message("", [call]),
+                    *(tools.result_message(call, outcome) for call, outcome in zip([call], outcomes)),
+                ]
+                sent = len(messages)
     for n in range(1, ROUNDS_PER_STEP + 1):
         last = n == ROUNDS_PER_STEP
         round_system, asked, kept_to = system, messages, None

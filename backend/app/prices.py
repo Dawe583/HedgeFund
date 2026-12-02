@@ -455,6 +455,40 @@ def get_quotes(symbols: list[str]) -> dict[str, dict]:
     }
 
 
+def get_close_histories(symbols: list[str], period: str = "3mo") -> dict[str, list[tuple[str, float]]]:
+    """{symbol: [(day_iso, close), ...]} oldest first, for many Yahoo symbols in
+    one batch. Symbols with no data are absent. Network call; a failed batch
+    raises PriceError."""
+    import yfinance as yf
+
+    wanted = sorted({s.strip() for s in symbols if s and s.strip()})
+    if not wanted:
+        return {}
+    try:
+        data = yf.download(
+            tickers=" ".join(wanted),
+            period=period,
+            group_by="ticker",
+            progress=False,
+            auto_adjust=False,
+        )
+    except Exception as exc:
+        raise MarketUnreachable(f"Batch history fetch failed: {exc}") from exc
+    out: dict[str, list[tuple[str, float]]] = {}
+    if data is None or len(data) == 0:
+        return out
+    for sym in wanted:
+        try:
+            frame = data[sym] if sym in getattr(data.columns, "levels", [[]])[0] else data
+            closes = frame["Close"].dropna()
+            rows = [(ix.date().isoformat(), round(float(v), 6)) for ix, v in closes.items()]
+            if rows:
+                out[sym] = rows
+        except Exception:
+            continue  # one bad symbol must not break the batch
+    return out
+
+
 def _fetch_currency(symbol: str) -> str | None:
     """The listing's trading currency as Yahoo spells it, or None when Yahoo
     names no three-letter code. Network call.

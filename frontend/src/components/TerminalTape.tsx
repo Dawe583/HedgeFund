@@ -5,7 +5,7 @@ import { locale } from "./ui";
 
 const usd = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 
-type Cell = { label: string; value: string; tone?: "up" | "down" | "warn" | "muted" };
+export type Cell = { label: string; value: string; tone?: "up" | "down" | "warn" | "muted" };
 
 const TONE: Record<NonNullable<Cell["tone"]>, string> = {
   up: "text-up",
@@ -70,9 +70,14 @@ export function TerminalTape({
       tone: status?.strategies_registered ? undefined : "muted",
     },
   ];
+  return <Tape label="Desk summary" cells={cells} />;
+}
+
+/** One dense, ruled row of labelled figures: the terminal strip every page opens with. */
+export function Tape({ label, cells }: { label: string; cells: Cell[] }) {
   return (
     <dl
-      aria-label="Desk summary"
+      aria-label={label}
       className="grid grid-cols-2 overflow-hidden rounded-sm border border-rule bg-surface sm:grid-cols-4 xl:grid-cols-8"
     >
       {cells.map((c) => (

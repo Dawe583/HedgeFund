@@ -61,7 +61,7 @@ import { btnClass, cardClass, inputClass, Section, statLabelClass } from "./ui";
 import { apiError } from "./apiError";
 import { fmtAge } from "./tradingAge";
 import { predictionFreshnessBadge } from "./predictionFreshness";
-import { carryBookBadge, cashTone, fmtCash } from "./carryBook";
+import { capitalBasis, carryBookBadge, cashTone, fmtCash, fmtRatioPct } from "./carryBook";
 import {
   divergenceBudgetsOf,
   engineReading,
@@ -2367,6 +2367,31 @@ export function MandateSection({
 
 export const MandateSectionForTest = MandateSection;
 
+function CarryCapitalStrip({ capital }: { capital: NonNullable<TradingCarryBook["capital"]> }) {
+  const stats: { label: string; value: string | null; exact: string | null; tone?: string }[] = [
+    { label: "Committed capital", value: capital.committed, exact: capital.committed },
+    { label: "Gross / capital", value: capital.gross_to_capital && `${capital.gross_to_capital}x`, exact: capital.gross_to_capital },
+    { label: "Marked net", value: capital.marked_net && fmtCash(capital.marked_net), exact: capital.marked_net, tone: capital.marked_net ? cashTone(capital.marked_net) : undefined },
+    { label: "Return on capital", value: capital.return_on_capital && fmtRatioPct(capital.return_on_capital), exact: capital.return_on_capital, tone: capital.return_on_capital ? cashTone(capital.return_on_capital) : undefined },
+    { label: `vs ${fmtRatioPct(capital.cash_hurdle_apr, 2).replace(/^\+/, "")} cash`, value: capital.excess_vs_hurdle && fmtCash(capital.excess_vs_hurdle), exact: capital.hurdle && `hurdle ${capital.hurdle} · excess ${capital.excess_vs_hurdle}`, tone: capital.excess_vs_hurdle ? cashTone(capital.excess_vs_hurdle) : undefined },
+    { label: "Margin headroom", value: capital.margin_headroom && fmtCash(capital.margin_headroom), exact: capital.margin_headroom && `equity ${capital.perp_margin_equity} − maintenance ${capital.maintenance_margin} at ${capital.maintenance_margin_rate}`, tone: capital.margin_headroom ? cashTone(capital.margin_headroom) : undefined },
+    { label: "Perp liquidation ≈", value: capital.liquidation_price, exact: capital.liquidation_price && "Isolated-margin estimate; ignores tiered margin and fees" },
+  ];
+  return (
+    <div className="border-t border-hair pt-3" data-testid="carry-capital">
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+        {stats.map((s) => (
+          <div key={s.label}>
+            <dt className={statLabelClass}>{s.label}</dt>
+            <dd className={"font-display text-xl tnum " + (s.value ? s.tone ?? "text-ink" : "text-ink-soft")} title={s.exact ?? "Not available yet"}>{s.value ?? "—"}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2 text-xs text-ink-soft">{capitalBasis(capital)}</p>
+    </div>
+  );
+}
+
 function CarryBookStrip({ book }: { book: TradingCarryBook }) {
   const badge = carryBookBadge(book);
   const header = (
@@ -2409,6 +2434,7 @@ function CarryBookStrip({ book }: { book: TradingCarryBook }) {
           })}
         </dl>
       )}
+      {book.capital && <CarryCapitalStrip capital={book.capital} />}
       <p className="mt-2 text-xs text-ink-soft">
         {book.entry ? `Entered ${book.entry.at} · spot ${book.entry.spot_price} / perp ${book.entry.perp_price}` : "No entry yet"}
         {book.exit ? ` · exited ${book.exit.at} · spot ${book.exit.spot_price} / perp ${book.exit.perp_price}` : ""}
@@ -2437,7 +2463,7 @@ function CarryBookStrip({ book }: { book: TradingCarryBook }) {
           </table>
         </div>
       )}
-      <p className="text-xs text-ink-soft">Realized cash only — no mark-to-market, no return on capital, and this book is not part of the desk roster.</p>
+      <p className="text-xs text-ink-soft">Cash columns are realized only; marks never book cash. Paper only on public data — this book is not part of the desk roster and is not validation evidence.</p>
     </div>
   );
 }

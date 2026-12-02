@@ -2,6 +2,13 @@
 
 Both legs commit locally or neither does. This has no order-routing or desk
 roster integration, and the simulated fills do not model legging or latency.
+
+Capital accounting: the spot leg is fully paid; the short perp posts
+`perp notional / perp_leverage` as isolated margin. Committed capital is the
+sum of both plus entry fees, so return on capital is measured on everything
+the pair reserves. Perp leverage is bounded by a declared crypto risk profile
+from `trading.risk_policy` (1x without one). Marks price the exit side of the
+book (spot bid, perp ask) and never book cash.
 """
 
 from __future__ import annotations
@@ -74,6 +81,60 @@ def _floor_settlement(at: datetime) -> datetime:
 
 
 @dataclass(frozen=True)
+class CarryCapitalConfig:
+    """How much capital the pair reserves and the hurdle it must beat."""
+
+    risk_profile: str | None = None
+    perp_leverage: Decimal = Decimal(1)
+    maintenance_margin_rate: Decimal = Decimal("0.004")
+    cash_hurdle_apr: Decimal = _ZERO
+
+    def validate(self, symbol: str) -> None:
+        from trading.risk_policy import ASSET_CLASS_CRYPTO, classify_asset_class, get_risk_profile
+
+        lev, mmr, apr = self.perp_leverage, self.maintenance_margin_rate, self.cash_hurdle_apr
+        if not lev.is_finite() or lev < 1:
+            raise ValueError("perp leverage must be finite and at least 1x")
+        if not mmr.is_finite() or not _ZERO <= mmr < 1 / lev:
+            raise ValueError("maintenance margin rate must be in [0, 1/perp leverage)")
+        if not apr.is_finite() or apr < 0:
+            raise ValueError("cash hurdle must be finite and nonnegative")
+        if self.risk_profile is None:
+            if lev != 1:
+                raise ValueError("perp leverage above 1x requires a declared risk profile")
+            return
+        profile = get_risk_profile(self.risk_profile)
+        asset_class = classify_asset_class(symbol)
+        if asset_class != ASSET_CLASS_CRYPTO or asset_class not in profile.allowed_asset_classes:
+            raise ValueError(f"risk profile {profile.key!r} does not allow {symbol} ({asset_class})")
+        if lev > Decimal(str(profile.max_leverage)):
+            raise ValueError(f"perp leverage {lev}x exceeds {profile.key!r} cap {profile.max_leverage}x")
+
+
+_LEGACY_CAPITAL = CarryCapitalConfig()
+
+
+def _read_capital(db: sqlite3.Connection) -> tuple[CarryCapitalConfig, bool]:
+    """The book's capital config; books created before it existed are 1x, undeclared."""
+    try:
+        row = db.execute("SELECT * FROM paper_carry_capital").fetchone()
+    except sqlite3.OperationalError:
+        return _LEGACY_CAPITAL, False
+    if row is None:
+        return _LEGACY_CAPITAL, False
+    profile, lev, mmr, apr = tuple(row)
+    return CarryCapitalConfig(profile, Decimal(lev), Decimal(mmr), Decimal(apr)), True
+
+
+_MARKS_DDL = """
+    CREATE TABLE IF NOT EXISTS paper_carry_marks (
+        id INTEGER PRIMARY KEY, at TEXT NOT NULL, spot_bid TEXT NOT NULL, perp_ask TEXT NOT NULL,
+        spot_quote_at TEXT NOT NULL, perp_quote_at TEXT NOT NULL
+    )
+"""
+
+
+@dataclass(frozen=True)
 class PaperCarryBook:
     path: Path
     symbol: str
@@ -81,10 +142,12 @@ class PaperCarryBook:
     spot_fee_bps: Decimal
     perp_fee_bps: Decimal
     max_quote_age: timedelta
+    capital: CarryCapitalConfig = _LEGACY_CAPITAL
 
     @classmethod
     def create(cls, path: Path, *, symbol: str, quantity: Decimal, spot_fee_bps: Decimal,
-               perp_fee_bps: Decimal, max_quote_age: timedelta) -> PaperCarryBook:
+               perp_fee_bps: Decimal, max_quote_age: timedelta,
+               capital: CarryCapitalConfig = _LEGACY_CAPITAL) -> PaperCarryBook:
         if not symbol.isascii() or not symbol.isalnum() or symbol != symbol.upper():
             raise ValueError("expected an uppercase Binance symbol")
         if not quantity.is_finite() or quantity <= 0:
@@ -93,9 +156,10 @@ class PaperCarryBook:
             raise ValueError("paper fees must be finite and nonnegative")
         if max_quote_age < timedelta(0):
             raise ValueError("max quote age must be nonnegative")
+        capital.validate(symbol)
         path = path.absolute()
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        book = cls(path, symbol, quantity, spot_fee_bps, perp_fee_bps, max_quote_age)
+        book = cls(path, symbol, quantity, spot_fee_bps, perp_fee_bps, max_quote_age, capital)
         with closing(book._connect()) as db, db:
             db.executescript("""
                 BEGIN;
@@ -111,9 +175,17 @@ class PaperCarryBook:
                     spot_pnl TEXT NOT NULL DEFAULT '0', perp_pnl TEXT NOT NULL DEFAULT '0',
                     funding TEXT NOT NULL DEFAULT '0', fees TEXT NOT NULL DEFAULT '0'
                 );
-            """)
+                CREATE TABLE paper_carry_capital (
+                    risk_profile TEXT, perp_leverage TEXT NOT NULL,
+                    maintenance_margin_rate TEXT NOT NULL, cash_hurdle_apr TEXT NOT NULL
+                );
+            """ + _MARKS_DDL + ";")
             db.execute("INSERT INTO paper_carry_config VALUES (?, ?, ?, ?, ?)", (
                 symbol, str(quantity), str(spot_fee_bps), str(perp_fee_bps), max_quote_age // _US,
+            ))
+            db.execute("INSERT INTO paper_carry_capital VALUES (?, ?, ?, ?)", (
+                capital.risk_profile, str(capital.perp_leverage),
+                str(capital.maintenance_margin_rate), str(capital.cash_hurdle_apr),
             ))
         return book
 
@@ -125,10 +197,11 @@ class PaperCarryBook:
                 config = db.execute("SELECT * FROM paper_carry_config").fetchone()
             except sqlite3.OperationalError as exc:
                 raise ValueError("not a paper carry database") from exc
+            capital, _ = _read_capital(db)
         if config is None:
             raise ValueError("not an initialized paper carry database")
         symbol, quantity, spot_fee, perp_fee, age = config
-        return cls(path, symbol, Decimal(quantity), Decimal(spot_fee), Decimal(perp_fee), age * _US)
+        return cls(path, symbol, Decimal(quantity), Decimal(spot_fee), Decimal(perp_fee), age * _US, capital)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)
@@ -240,6 +313,31 @@ class PaperCarryBook:
             )
             return True
 
+    def mark(self, at: datetime, spot: PaperQuote | None, perp: PaperQuote | None) -> None:
+        """Record exit-side marks for an open pair; marks never book cash."""
+        at = _utc(at)
+        spot_bid, spot_at = self._price(at, spot, venue="binance", buy=False)
+        perp_ask, perp_at = self._price(at, perp, venue="binance-usdm", buy=True)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(_MARKS_DDL)
+            self._check_clock(db, at)
+            if self._state(db)[0] != "open":
+                raise ValueError("only an open pair can be marked")
+            prior = db.execute("SELECT MAX(at) FROM paper_carry_marks").fetchone()[0]
+            if prior is not None and _stamp(at) < prior:
+                raise ValueError("paper carry mark precedes the ledger clock")
+            db.execute(
+                "INSERT INTO paper_carry_marks (at, spot_bid, perp_ask, spot_quote_at, perp_quote_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (_stamp(at), str(spot_bid), str(perp_ask), spot_at, perp_at),
+            )
+
+    def next_settlement_due(self) -> datetime | None:
+        with closing(self._connect()) as db:
+            state, last = self._state(db)
+            return self._next_settlement(db, last["at"]) if state == "open" else None
+
     def totals(self) -> CarryCash:
         """Realized cash and fees only; no mark-to-market or capital-return claim."""
         with closing(self._connect()) as db:
@@ -281,6 +379,14 @@ def read_snapshot(path: Path, *, event_limit: int = 50) -> dict:
             events = db.execute(
                 "SELECT * FROM paper_carry_events ORDER BY id DESC LIMIT ?", (event_limit,)
             ).fetchall()
+            capital, declared = _read_capital(db)
+            try:
+                latest_mark = db.execute(
+                    "SELECT * FROM paper_carry_marks ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+            except sqlite3.OperationalError:
+                latest_mark = None
+            entry_fees = opened["fees"] if opened is not None else None
         except sqlite3.OperationalError as exc:
             raise ValueError("not a paper carry database") from exc
     if config is None:
@@ -308,6 +414,10 @@ def read_snapshot(path: Path, *, event_limit: int = 50) -> dict:
             "spot_pnl": str(totals.spot_pnl), "perp_pnl": str(totals.perp_pnl),
             "funding": str(totals.funding), "fees": str(totals.fees), "net": str(totals.net),
         },
+        "capital": capital_snapshot(
+            Decimal(config["quantity"]), capital, declared, state, opened, last, totals,
+            latest_mark, Decimal(entry_fees) if entry_fees is not None else _ZERO,
+        ),
         "events": [
             {key: row[key] for key in ("id", "kind", "at", "spot_price", "perp_price", "settlement_at",
                                        "source_at", "rate", "mark", "spot_pnl", "perp_pnl", "funding", "fees")}
@@ -315,3 +425,68 @@ def read_snapshot(path: Path, *, event_limit: int = 50) -> dict:
             for row in events
         ],
     }
+
+
+def _dec(value: Decimal, places: int = 8) -> str:
+    text = f"{value.quantize(Decimal(1).scaleb(-places)):f}"
+    text = text.rstrip("0").rstrip(".") if "." in text else text
+    return "0" if text in ("-0", "") else text
+
+
+def capital_snapshot(quantity: Decimal, capital: CarryCapitalConfig, declared: bool, state: str,
+                     opened, last, totals: CarryCash, latest_mark, entry_fees: Decimal) -> dict:
+    """Committed capital, marked return on it, the cash hurdle and perp margin headroom.
+
+    Open pairs are valued at the newest exit-side mark (spot bid, perp ask);
+    closed ones at their exit legs. Without a mark an open pair reports
+    realized cash only and no headroom. Funding settles into the perp margin
+    account. Liquidation is the isolated-margin estimate at the declared
+    maintenance rate; it ignores the venue's tiered margin and fees.
+    """
+    lev, mmr = capital.perp_leverage, capital.maintenance_margin_rate
+    out: dict = {
+        "declared": declared,
+        "risk_profile": capital.risk_profile,
+        "perp_leverage": str(lev),
+        "maintenance_margin_rate": str(mmr),
+        "cash_hurdle_apr": str(capital.cash_hurdle_apr),
+        "committed": None, "gross_to_capital": None, "valued_at": None, "valuation": None,
+        "marked_net": None, "return_on_capital": None, "hurdle": None, "excess_vs_hurdle": None,
+        "perp_margin": None, "perp_margin_equity": None, "maintenance_margin": None,
+        "margin_headroom": None, "liquidation_price": None,
+    }
+    if opened is None:
+        return out
+    spot_entry, perp_entry = Decimal(opened["spot_price"]), Decimal(opened["perp_price"])
+    spot_notional, perp_notional = quantity * spot_entry, quantity * perp_entry
+    margin = perp_notional / lev
+    committed = spot_notional + margin + entry_fees
+    out |= {
+        "committed": _dec(committed), "perp_margin": _dec(margin),
+        "gross_to_capital": _dec((spot_notional + perp_notional) / committed, 4),
+    }
+    if state == "closed":
+        spot_px, perp_px, valued_at, valuation = None, None, last["at"], "exit"
+        marked_net = totals.net
+    elif latest_mark is not None:
+        spot_px, perp_px = Decimal(latest_mark["spot_bid"]), Decimal(latest_mark["perp_ask"])
+        valued_at, valuation = latest_mark["at"], "mark"
+        marked_net = (totals.net + quantity * (spot_px - spot_entry) + quantity * (perp_entry - perp_px))
+    else:
+        return out | {"valuation": "realized_only"}
+    elapsed = datetime.fromisoformat(valued_at) - datetime.fromisoformat(opened["at"])
+    hurdle = committed * capital.cash_hurdle_apr * Decimal(elapsed.total_seconds()) / Decimal(365 * 86_400)
+    out |= {
+        "valued_at": valued_at, "valuation": valuation, "marked_net": _dec(marked_net),
+        "return_on_capital": _dec(marked_net / committed), "hurdle": _dec(hurdle),
+        "excess_vs_hurdle": _dec(marked_net - hurdle),
+    }
+    if perp_px is not None:
+        equity = margin + quantity * (perp_entry - perp_px) + totals.funding
+        maintenance = mmr * quantity * perp_px
+        liquidation = (margin + quantity * perp_entry + totals.funding) / (quantity * (1 + mmr))
+        out |= {
+            "perp_margin_equity": _dec(equity), "maintenance_margin": _dec(maintenance),
+            "margin_headroom": _dec(equity - maintenance), "liquidation_price": _dec(liquidation, 2),
+        }
+    return out

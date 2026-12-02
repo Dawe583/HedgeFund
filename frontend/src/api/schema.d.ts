@@ -6897,6 +6897,7 @@ export interface components {
          *     an initialized carry book. Neither is backfilled with defaults.
          */
         TradingCarryBook: {
+            capital?: components["schemas"]["TradingCarryCapital"] | null;
             entry?: components["schemas"]["TradingCarryLeg"] | null;
             /** Events */
             events?: components["schemas"]["TradingCarryEvent"][];
@@ -6928,6 +6929,53 @@ export interface components {
             /** Symbol */
             symbol?: string | null;
             totals?: components["schemas"]["TradingCarryTotals"] | null;
+        };
+        /**
+         * TradingCarryCapital
+         * @description Committed capital and marked return for the carry pair, exact decimal strings.
+         *
+         *     `declared` is false for books created before capital accounting existed
+         *     (read as 1x, no risk profile, no hurdle). `valuation` is `mark` (newest
+         *     exit-side quotes), `exit` (closed legs) or `realized_only` (open, never
+         *     marked); valuation fields are null until the pair has opened.
+         */
+        TradingCarryCapital: {
+            /** Cash Hurdle Apr */
+            cash_hurdle_apr: string;
+            /** Committed */
+            committed: string | null;
+            /** Declared */
+            declared: boolean;
+            /** Excess Vs Hurdle */
+            excess_vs_hurdle: string | null;
+            /** Gross To Capital */
+            gross_to_capital: string | null;
+            /** Hurdle */
+            hurdle: string | null;
+            /** Liquidation Price */
+            liquidation_price: string | null;
+            /** Maintenance Margin */
+            maintenance_margin: string | null;
+            /** Maintenance Margin Rate */
+            maintenance_margin_rate: string;
+            /** Margin Headroom */
+            margin_headroom: string | null;
+            /** Marked Net */
+            marked_net: string | null;
+            /** Perp Leverage */
+            perp_leverage: string;
+            /** Perp Margin */
+            perp_margin: string | null;
+            /** Perp Margin Equity */
+            perp_margin_equity: string | null;
+            /** Return On Capital */
+            return_on_capital: string | null;
+            /** Risk Profile */
+            risk_profile: string | null;
+            /** Valuation */
+            valuation: ("mark" | "exit" | "realized_only") | null;
+            /** Valued At */
+            valued_at: string | null;
         };
         /** TradingCarryEvent */
         TradingCarryEvent: {

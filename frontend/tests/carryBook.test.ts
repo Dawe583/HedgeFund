@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TradingCarryBook } from "../src/api/trading";
-import { carryBookBadge, cashTone, fmtCash } from "../src/components/carryBook";
+import { capitalBasis, carryBookBadge, cashTone, fmtCash, fmtRatioPct } from "../src/components/carryBook";
 
 const base: TradingCarryBook = {
   state: "absent",
@@ -31,4 +31,21 @@ test("cash strings keep their sign and digits without float rounding", () => {
   assert.equal(cashTone("-0.5"), "text-down");
   assert.equal(cashTone("0.000"), "text-ink-soft");
   assert.equal(cashTone("3"), "text-up");
+});
+
+test("capital ratios render as signed percentages and the basis says what was measured", () => {
+  assert.equal(fmtRatioPct("-0.00790440"), "−0.790%");
+  assert.equal(fmtRatioPct("0.0123"), "+1.230%");
+  assert.equal(fmtRatioPct("0"), "0.000%");
+  assert.equal(fmtRatioPct("nope"), "—");
+  const capital = {
+    declared: true, risk_profile: "crypto_high_risk", perp_leverage: "2", maintenance_margin_rate: "0.004",
+    cash_hurdle_apr: "0.04", committed: "301.604", gross_to_capital: "1.3402", valued_at: "2026-01-02T00:00:00.000000+00:00",
+    valuation: "mark" as const, marked_net: "-2.384", return_on_capital: "-0.0079", hurdle: "0.03", excess_vs_hurdle: "-2.414",
+    perp_margin: "101", perp_margin_equity: "91.22", maintenance_margin: "0.848", margin_headroom: "90.372", liquidation_price: "150.11",
+  };
+  assert.match(capitalBasis(capital), /2x perp under crypto_high_risk · marked at exit-side quotes/);
+  assert.match(capitalBasis({ ...capital, valuation: "realized_only" }), /not marked yet/);
+  assert.match(capitalBasis({ ...capital, declared: false }), /^Legacy book/);
+  assert.match(capitalBasis({ ...capital, valuation: null }), /no capital committed yet/);
 });

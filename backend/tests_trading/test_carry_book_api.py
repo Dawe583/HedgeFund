@@ -97,3 +97,19 @@ def test_closed_round_trip_reconciles_with_the_book(api):
     assert [e["kind"] for e in body["events"]] == ["close", "funding", "open"]
     funding = body["events"][1]
     assert (funding["rate"], funding["mark"], D(funding["funding"]), D(funding["net"])) == ("0.001", "110", D("0.22"), D("0.22"))
+
+
+def test_open_book_serves_capital_accounting_without_mutation(api):
+    client, path = api
+    path.parent.mkdir(parents=True, exist_ok=True)
+    book = carry_paper.PaperCarryBook.create(
+        path, symbol="BTCUSDT", quantity=D("2"), spot_fee_bps=D("10"), perp_fee_bps=D("20"),
+        max_quote_age=timedelta(seconds=2),
+        capital=carry_paper.CarryCapitalConfig("crypto_high_risk", D(2), D("0.01"), D("0.04")),
+    )
+    _open(book)
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    capital = client.get("/api/trading/carry-book").json()["capital"]
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+    assert capital["declared"] is True and capital["risk_profile"] == "crypto_high_risk"
+    assert capital["committed"] == "301.604" and capital["valuation"] == "realized_only"

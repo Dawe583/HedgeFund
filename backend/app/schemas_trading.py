@@ -966,6 +966,35 @@ class TradingCarryEvent(BaseModel):
     net: str
 
 
+class TradingCarryCapital(BaseModel):
+    """Committed capital and marked return for the carry pair, exact decimal strings.
+
+    `declared` is false for books created before capital accounting existed
+    (read as 1x, no risk profile, no hurdle). `valuation` is `mark` (newest
+    exit-side quotes), `exit` (closed legs) or `realized_only` (open, never
+    marked); valuation fields are null until the pair has opened.
+    """
+
+    declared: bool
+    risk_profile: str | None
+    perp_leverage: str
+    maintenance_margin_rate: str
+    cash_hurdle_apr: str
+    committed: str | None
+    gross_to_capital: str | None
+    valued_at: str | None
+    valuation: Literal["mark", "exit", "realized_only"] | None
+    marked_net: str | None
+    return_on_capital: str | None
+    hurdle: str | None
+    excess_vs_hurdle: str | None
+    perp_margin: str | None
+    perp_margin_equity: str | None
+    maintenance_margin: str | None
+    margin_headroom: str | None
+    liquidation_price: str | None
+
+
 class TradingCarryBook(BaseModel):
     """The offline long-spot / short-perp scratch book, read-only.
 
@@ -983,6 +1012,7 @@ class TradingCarryBook(BaseModel):
     max_quote_age_s: float | None = None
     entry: TradingCarryLeg | None = None
     exit: TradingCarryLeg | None = None
+    capital: TradingCarryCapital | None = None
     settlements_booked: int = 0
     next_settlement_due: str | None = None
     totals: TradingCarryTotals | None = None

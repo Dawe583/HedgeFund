@@ -1,3 +1,5 @@
+import { handleMarketRequest } from './vercel-market.mjs'
+
 const NO_STORE = 'private, no-store'
 const ROUTE = '__hedgefund_path'
 const SAFE_METHODS = new Set(['GET', 'HEAD'])
@@ -44,6 +46,12 @@ export async function snapshot(request, snapshotUrl) {
   if (!path) return problem(404, 'API route not found.')
   if (!SAFE_METHODS.has(request.method)) {
     return problem(405, 'This Vercel dashboard is a read-only live snapshot. Use the private dashboard to make changes.')
+  }
+  // The desk's parameterized market routes are never in the static bundle:
+  // they answer live from public providers instead of the snapshot.
+  if (request.method === 'GET' && path.startsWith('/api/market/')) {
+    const live = await handleMarketRequest(request, path)
+    if (live) return live
   }
   let source
   try {

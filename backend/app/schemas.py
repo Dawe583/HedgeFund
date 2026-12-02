@@ -1883,6 +1883,18 @@ class CashPosition(BaseModel):
 # --- Market prices --------------------------------------------------------
 
 
+class WatchQuote(BaseModel):
+    """One reference market on the trading desk's market watch. `price` and
+    `as_of` are null when the market gave nothing for that symbol this time."""
+
+    model_config = API_OUT
+
+    symbol: str
+    label: str
+    price: float | None = None
+    as_of: datetime.date | None = None
+
+
 class PriceQuote(BaseModel):
     """A market price for a symbol (the latest available close).
 

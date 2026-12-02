@@ -314,3 +314,23 @@ def test_the_known_listing_currencies_come_from_the_cache_alone(client):
 
     assert r.status_code == 200, r.text
     assert r.json() == {"VTI": "USD", "VWCE.MI": "EUR"}
+
+
+def test_market_watch_lists_every_reference_market(client, monkeypatch):
+    monkeypatch.setattr(
+        prices,
+        "get_quotes",
+        lambda syms: {"BTC-USD": {"symbol": "BTC-USD", "price": 60000.0, "as_of": "2026-12-01"}},
+    )
+    rows = client.get("/api/prices/watch").json()
+    assert [r["symbol"] for r in rows][:2] == ["BTC-USD", "ETH-USD"]
+    assert rows[0]["price"] == 60000.0 and rows[0]["label"] == "Bitcoin"
+    assert rows[1]["price"] is None and rows[1]["as_of"] is None
+
+
+def test_market_watch_unreachable_market_is_503(client, monkeypatch):
+    def boom(_syms):
+        raise prices.MarketUnreachable("down")
+
+    monkeypatch.setattr(prices, "get_quotes", boom)
+    assert client.get("/api/prices/watch").status_code == 503

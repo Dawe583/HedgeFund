@@ -33,6 +33,45 @@ def get_fx_rates(
     return crud.get_fx_rate_rows(db, base, day) if day else []
 
 
+# The reference markets the trading desk reads against: crypto, metals, the
+# dollar and US equity.
+MARKET_WATCH: tuple[tuple[str, str], ...] = (
+    ("BTC-USD", "Bitcoin"),
+    ("ETH-USD", "Ether"),
+    ("GC=F", "Gold"),
+    ("SI=F", "Silver"),
+    ("DX-Y.NYB", "Dollar index"),
+    ("^GSPC", "S&P 500"),
+    ("^NDX", "Nasdaq 100"),
+    ("EURUSD=X", "EUR/USD"),
+)
+
+
+@router.get("/prices/watch", response_model=list[schemas.WatchQuote])
+def get_market_watch() -> list[schemas.WatchQuote]:
+    """Latest closes for the desk's reference markets, in one batch call.
+
+    No parameters on purpose: the read-only Vercel snapshot publishes every
+    parameterless GET, so this is what lets the hosted desk show prices too.
+    A symbol the market did not price comes back with a null price; a market
+    that did not answer at all is a 503, like the single quote."""
+    try:
+        quotes = prices.get_quotes([symbol for symbol, _ in MARKET_WATCH])
+    except prices.PriceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        )
+    return [
+        schemas.WatchQuote(
+            symbol=symbol,
+            label=label,
+            price=quotes.get(symbol, {}).get("price"),
+            as_of=quotes.get(symbol, {}).get("as_of"),
+        )
+        for symbol, label in MARKET_WATCH
+    ]
+
+
 @router.get("/prices/quote", response_model=schemas.PriceQuote)
 def get_quote(
     symbol: str = Query(..., min_length=1),

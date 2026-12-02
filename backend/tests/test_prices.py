@@ -4,6 +4,7 @@ Yahoo or OpenFIGI (so they're fast and CI-safe)."""
 from __future__ import annotations
 
 import datetime
+import math
 
 import pytest
 
@@ -316,21 +317,40 @@ def test_the_known_listing_currencies_come_from_the_cache_alone(client):
     assert r.json() == {"VTI": "USD", "VWCE.MI": "EUR"}
 
 
-def test_market_watch_lists_every_reference_market(client, monkeypatch):
-    monkeypatch.setattr(
-        prices,
-        "get_quotes",
-        lambda syms: {"BTC-USD": {"symbol": "BTC-USD", "price": 60000.0, "as_of": "2026-12-01"}},
-    )
-    rows = client.get("/api/prices/watch").json()
-    assert [r["symbol"] for r in rows][:2] == ["BTC-USD", "ETH-USD"]
-    assert rows[0]["price"] == 60000.0 and rows[0]["label"] == "Bitcoin"
-    assert rows[1]["price"] is None and rows[1]["as_of"] is None
+def _days(n: int, weekends: bool) -> list[str]:
+    day, out = datetime.date(2026, 9, 1), []
+    while len(out) < n:
+        if weekends or day.weekday() < 5:
+            out.append(day.isoformat())
+        day += datetime.timedelta(days=1)
+    return out
+
+
+def test_market_watch_computes_change_return_and_volatility(client, monkeypatch):
+    # BTC alternates +1% / -1% every day, weekends included; gold is flat.
+    btc, c = [], 100.0
+    for i, d in enumerate(_days(40, weekends=True)):
+        btc.append((d, c))
+        c *= 1.01 if i % 2 == 0 else 1 / 1.01
+    gold = [(d, 2000.0) for d in _days(40, weekends=False)]
+    monkeypatch.setattr(prices, "get_close_histories", lambda syms: {"BTC-USD": btc, "GC=F": gold})
+    rows = {r["symbol"]: r for r in client.get("/api/prices/watch").json()}
+    assert list(rows)[:2] == ["BTC-USD", "ETH-USD"]
+    b = rows["BTC-USD"]
+    assert b["label"] == "Bitcoin" and b["price"] == round(btc[-1][1], 4)
+    assert b["change_pct"] == pytest.approx((btc[-1][1] / btc[-2][1] - 1) * 100, abs=1e-3)
+    # |log r| = ln(1.01) every day with alternating sign: sample sd ~ ln(1.01), x sqrt(365)
+    assert b["vol_30d_pct"] == pytest.approx(math.log(1.01) * math.sqrt(365) * 100, rel=0.03)
+    assert len(b["history"]) == 40
+    g = rows["GC=F"]
+    assert g["change_pct"] == 0 and g["return_1m_pct"] == 0 and g["vol_30d_pct"] == 0
+    e = rows["ETH-USD"]
+    assert e["price"] is None and e["history"] == [] and e["vol_30d_pct"] is None
 
 
 def test_market_watch_unreachable_market_is_503(client, monkeypatch):
     def boom(_syms):
         raise prices.MarketUnreachable("down")
 
-    monkeypatch.setattr(prices, "get_quotes", boom)
+    monkeypatch.setattr(prices, "get_close_histories", boom)
     assert client.get("/api/prices/watch").status_code == 503

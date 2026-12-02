@@ -8,6 +8,7 @@ a failure returns 502 with a clear message rather than crashing.
 from __future__ import annotations
 
 import datetime
+import math
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -47,29 +48,47 @@ MARKET_WATCH: tuple[tuple[str, str], ...] = (
 )
 
 
+def _watch_row(symbol: str, label: str, rows: list[tuple[str, float]]) -> schemas.WatchQuote:
+    closes = [c for _, c in rows if c > 0]
+    if not closes:
+        return schemas.WatchQuote(symbol=symbol, label=label)
+    days = [datetime.date.fromisoformat(d) for d, _ in rows]
+    weekends = any(d.weekday() >= 5 for d in days)
+    log_r = [math.log(b / a) for a, b in zip(closes, closes[1:])][-30:]
+    vol = None
+    if len(log_r) >= 10:
+        mean = sum(log_r) / len(log_r)
+        var = sum((r - mean) ** 2 for r in log_r) / (len(log_r) - 1)
+        vol = math.sqrt(var) * math.sqrt(365 if weekends else 252) * 100
+    pct = lambda a, b: (b / a - 1) * 100  # noqa: E731
+    return schemas.WatchQuote(
+        symbol=symbol,
+        label=label,
+        price=round(closes[-1], 4),
+        as_of=days[-1],
+        change_pct=round(pct(closes[-2], closes[-1]), 3) if len(closes) >= 2 else None,
+        return_1m_pct=round(pct(closes[-22], closes[-1]), 3) if len(closes) >= 22 else None,
+        vol_30d_pct=round(vol, 2) if vol is not None else None,
+        history=[round(c, 4) for c in closes[-60:]],
+    )
+
+
 @router.get("/prices/watch", response_model=list[schemas.WatchQuote])
 def get_market_watch() -> list[schemas.WatchQuote]:
-    """Latest closes for the desk's reference markets, in one batch call.
+    """The desk's reference markets: last close, day change, one-month return,
+    30-day realized volatility and a 60-close sparkline, from one batch call.
 
     No parameters on purpose: the read-only Vercel snapshot publishes every
     parameterless GET, so this is what lets the hosted desk show prices too.
-    A symbol the market did not price comes back with a null price; a market
-    that did not answer at all is a 503, like the single quote."""
+    A symbol the market did not price comes back with nulls; a market that did
+    not answer at all is a 503, like the single quote."""
     try:
-        quotes = prices.get_quotes([symbol for symbol, _ in MARKET_WATCH])
+        histories = prices.get_close_histories([symbol for symbol, _ in MARKET_WATCH])
     except prices.PriceError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         )
-    return [
-        schemas.WatchQuote(
-            symbol=symbol,
-            label=label,
-            price=quotes.get(symbol, {}).get("price"),
-            as_of=quotes.get(symbol, {}).get("as_of"),
-        )
-        for symbol, label in MARKET_WATCH
-    ]
+    return [_watch_row(symbol, label, histories.get(symbol, [])) for symbol, label in MARKET_WATCH]
 
 
 @router.get("/prices/quote", response_model=schemas.PriceQuote)

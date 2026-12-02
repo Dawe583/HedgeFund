@@ -1454,12 +1454,13 @@ export interface paths {
         };
         /**
          * Get Market Watch
-         * @description Latest closes for the desk's reference markets, in one batch call.
+         * @description The desk's reference markets: last close, day change, one-month return,
+         *     30-day realized volatility and a 60-close sparkline, from one batch call.
          *
          *     No parameters on purpose: the read-only Vercel snapshot publishes every
          *     parameterless GET, so this is what lets the hosted desk show prices too.
-         *     A symbol the market did not price comes back with a null price; a market
-         *     that did not answer at all is a 503, like the single quote.
+         *     A symbol the market did not price comes back with nulls; a market that did
+         *     not answer at all is a 503, like the single quote.
          */
         get: operations["get_market_watch_api_prices_watch_get"];
         put?: never;
@@ -8643,16 +8644,33 @@ export interface components {
          * WatchQuote
          * @description One reference market on the trading desk's market watch. `price` and
          *     `as_of` are null when the market gave nothing for that symbol this time.
+         *
+         *     `change_pct` is the last close against the one before it. `return_1m_pct`
+         *     is the simple return over the last 21 sessions. `vol_30d_pct` is the
+         *     annualized standard deviation of the last 30 daily log returns, scaled by
+         *     sqrt(365) for markets that trade every day and sqrt(252) otherwise.
+         *     `history` is up to the last 60 closes, oldest first, for the sparkline.
          */
         WatchQuote: {
             /** As Of */
             as_of: string | null;
+            /** Change Pct */
+            change_pct: number | null;
+            /**
+             * History
+             * @default []
+             */
+            history: number[];
             /** Label */
             label: string;
             /** Price */
             price: number | null;
+            /** Return 1M Pct */
+            return_1m_pct: number | null;
             /** Symbol */
             symbol: string;
+            /** Vol 30D Pct */
+            vol_30d_pct: number | null;
         };
     };
     responses: never;

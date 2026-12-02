@@ -1885,7 +1885,13 @@ class CashPosition(BaseModel):
 
 class WatchQuote(BaseModel):
     """One reference market on the trading desk's market watch. `price` and
-    `as_of` are null when the market gave nothing for that symbol this time."""
+    `as_of` are null when the market gave nothing for that symbol this time.
+
+    `change_pct` is the last close against the one before it. `return_1m_pct`
+    is the simple return over the last 21 sessions. `vol_30d_pct` is the
+    annualized standard deviation of the last 30 daily log returns, scaled by
+    sqrt(365) for markets that trade every day and sqrt(252) otherwise.
+    `history` is up to the last 60 closes, oldest first, for the sparkline."""
 
     model_config = API_OUT
 
@@ -1893,6 +1899,10 @@ class WatchQuote(BaseModel):
     label: str
     price: float | None = None
     as_of: datetime.date | None = None
+    change_pct: float | None = None
+    return_1m_pct: float | None = None
+    vol_30d_pct: float | None = None
+    history: list[float] = []
 
 
 class PriceQuote(BaseModel):

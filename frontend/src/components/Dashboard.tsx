@@ -25,6 +25,7 @@ import { UnconvertedNotice } from "./UnconvertedNotice";
 import { Explainer, SAVINGS_RATE, StatCard, apiError, cardClass, locale, money, statLabelClass } from "./ui";
 import type { Money } from "./money";
 import { WorkspaceHeading, WorkspaceIndex } from "./Workspace";
+import { MarketWatch } from "./MarketWatch";
 import { prettyLabel } from "./labels";
 
 /* Chart decisions (see the project's dataviz rules):
@@ -297,7 +298,10 @@ export default function Dashboard() {
   }
 
   const heading = (
-    <WorkspaceHeading eyebrow="Wealth overview" title="Dashboard" description="Net worth, allocation and cash flow from your recorded financial history." />
+    <>
+      <WorkspaceHeading eyebrow="Wealth overview" title="Dashboard" description="Net worth, allocation and cash flow from your recorded financial history." />
+      <MarketWatch />
+    </>
   );
   if (loading || error) {
     return <div className="space-y-8">{heading}<p className={error ? "text-down" : "text-ink-soft"}>{error || "Loading…"}</p></div>;

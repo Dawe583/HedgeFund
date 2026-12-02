@@ -97,8 +97,8 @@ def run_selective_book(
     leverage: float,
 ) -> SelectiveCarryResult:
     """`hl` None is the always-on control (weight 1 from the first settlement)."""
-    if not 1 <= leverage <= 2:
-        raise ValueError("leverage must lie in [1, 2] — the crypto_high_risk ceiling")
+    if not 1 <= leverage <= 8:
+        raise ValueError("leverage must lie in [1, 8] — the crypto_high_risk ceiling")
     times, opens, closes, settlement_bars, rates = _aligned_tapes(funding, perp, spot)
     perp = perp.set_axis(_utc_index(perp.index)).sort_index()
     if "high" not in perp:

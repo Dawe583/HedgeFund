@@ -1039,7 +1039,7 @@ export function RiskPolicyStrip({ policy }: { policy: TradingRiskPolicy }) {
             Asset-class risk policy
           </span>
           <span className="tnum text-[0.68rem] text-ink-faint">
-            Higher crypto budget · modest leverage ceiling · validation-gated
+            Higher crypto budget · leverage up to 8x on crypto · validation-gated
           </span>
         </div>
         <table className="w-full border-collapse tnum text-xs">

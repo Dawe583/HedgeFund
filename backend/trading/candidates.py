@@ -766,7 +766,7 @@ FAMILY_BUDGETS["L-carry"] = 20  # amendment 2026-11-28 (third): 15 grid + 5 rese
 M_SYMBOLS = L_SYMBOLS
 M_HALF_LIVES = (21, 63)  # settlement events: 1 and 3 weeks
 M_HORIZONS = (21, 90)  # expected holding, amortizes the 4-leg round trip
-M_LEVERAGES = (1, 2)  # perp leverage; 2 is the crypto_high_risk ceiling
+M_LEVERAGES = (1, 2)  # grid sweeps modest perp leverage; the crypto_high_risk ceiling is now 8x
 
 
 def selective_carry_candidates() -> list[Candidate]:
@@ -797,7 +797,7 @@ FAMILY_BUDGETS["M-selective-carry"] = 36  # amendment 2026-12-02: 30 cells + 6 r
 N_PAIRS = ("ETHUSDT-BTCUSDT", "SOLUSDT-ETHUSDT", "SOLUSDT-BTCUSDT")
 N_LOOKBACKS = (252, 504)  # 6 / 12 weeks of 4h bars
 N_ENTRY_Z = (2.0, 2.5)
-N_LEVERAGES = (1, 2)  # 2 is the crypto_high_risk ceiling
+N_LEVERAGES = (1, 2)  # grid sweeps modest perp leverage; the crypto_high_risk ceiling is now 8x
 N_EXIT_Z = 0.5
 N_STOP_Z = 4.0
 N_HL_BOUNDS = (24, 720)  # OU half-life in bars: 4 days - 120 days
@@ -837,7 +837,7 @@ O_SYMBOLS = ("BTCUSDT", "ETHUSDT")  # Deribit quarterlies exist only for BTC/ETH
 O_LEGS = ("spot", "perp")
 O_HALF_LIVES = (63, 126)  # EWMA of the basis APR: ~10.5 / 21 days of 4h bars
 O_HORIZONS = (90, 180)  # expected holding, amortizes round trip + rolls
-O_LEVERAGES = (1, 2)  # 2 is the crypto_high_risk ceiling
+O_LEVERAGES = (1, 2)  # grid sweeps modest perp leverage; the crypto_high_risk ceiling is now 8x
 O_ROLL_DTE = 21  # days to expiry: roll into the next quarterly below this
 
 
@@ -864,3 +864,40 @@ def basis_candidates() -> list[Candidate]:
 
 GRIDS["O"] = basis_candidates
 FAMILY_BUDGETS["O-dated-basis"] = 48  # amendment 2026-12-02 (third): 40 cells + 8 reserve
+
+
+# P — model-decided crypto, amendment 2026-12-02 (fourth), alongside the 8x
+# crypto mandate: crypto entries must be decided by a model, not by a
+# standalone engine alone. ModelDecision wraps a base crypto engine and
+# trades an entry only when the causal rolling ML forecaster confirms it.
+# inner x model gate = 2 x 3 = 6 candidates x 2 symbols = 12 cells against
+# a budget of 16; the model_z=None cells are the engine-only controls the
+# family's question is measured against (what the model layer adds).
+P_INNERS = ("trendmom", "scalp")
+P_MODEL_GATES = (None, 1.0, 1.75)  # None = engine-only control
+
+
+def model_decision_candidates(symbols=("BTCUSDT", "ETHUSDT")) -> list[Candidate]:
+    from trading.bots.model_decision_bot import INNER_STRATEGIES, ModelDecision
+
+    out = []
+    for inner in P_INNERS:
+        for gate in P_MODEL_GATES:
+            label = "off" if gate is None else f"z{gate}"
+            params = {"inner": inner, "model_z": gate}
+            out.append(
+                Candidate(
+                    family="P-model-decision",
+                    name=f"p-model-{inner}-{label}",
+                    bot_key="modeldecision",
+                    params=params,
+                    make=lambda p: ModelDecision(**p),
+                    symbols=list(symbols),
+                    timeframe=INNER_STRATEGIES[inner].timeframe,
+                )
+            )
+    return out
+
+
+GRIDS["P"] = model_decision_candidates
+FAMILY_BUDGETS["P-model-decision"] = 16  # amendment 2026-12-02 (fourth): 12 cells + 4 reserve

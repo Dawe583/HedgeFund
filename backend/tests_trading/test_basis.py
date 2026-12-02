@@ -103,7 +103,7 @@ def test_short_future_liquidation_is_recorded():
 def test_validation_bounds_and_tape_errors():
     args = _tapes()
     with pytest.raises(ValueError):
-        basis.run_basis_book(*args, _cash(), **{**_KW, "leverage": 3})
+        basis.run_basis_book(*args, _cash(), **{**_KW, "leverage": 9})
     with pytest.raises(ValueError):
         basis.run_basis_book(*args, _cash(), **{**_KW, "roll_dte": 3})
     with pytest.raises(ValueError):

@@ -5,6 +5,9 @@ Design contract:
   `approved_leverage` bounded by that profile's modest ceiling.
 - Crypto strategies may opt into a higher risk budget (`crypto_high_risk` or
   `crypto_standard`) with explicit hard exposure caps and marked Layer-0 rails.
+  Crypto leverage is permitted up to 8.0x under `crypto_high_risk` — a mandate
+  the owner declared acceptable for crypto only (2026-12-02) — and 4.0x under
+  `crypto_standard`.
 - Non-crypto strategies (equities, ETFs, commodities) are structurally refused
   from crypto-only profiles and capped at modest leverage (`multi_asset_modest`
   <= 1.5x, `unlevered_conservative` == 1.0x).
@@ -113,13 +116,13 @@ RISK_PROFILES: dict[str, RiskProfile] = {
     "crypto_high_risk": RiskProfile(
         key="crypto_high_risk",
         label="Crypto high risk",
-        description="Higher risk budget for crypto perpetuals/spot with a 2.0x modest leverage cap and 25% marked kill-switch.",
+        description="Higher risk budget for crypto perpetuals/spot with an 8.0x leverage cap and 25% marked kill-switch.",
         allowed_asset_classes=(ASSET_CLASS_CRYPTO,),
         default_leverage=1.5,
-        max_leverage=2.0,
-        risk_per_trade=0.03,
-        max_symbol_exposure=2.5,
-        max_gross_exposure=3.5,
+        max_leverage=8.0,
+        risk_per_trade=0.015,
+        max_symbol_exposure=8.0,
+        max_gross_exposure=8.0,
         killswitch_dd_pct=0.25,
         daily_loss_pct=0.08,
         flatten_on_kill=True,
@@ -127,13 +130,13 @@ RISK_PROFILES: dict[str, RiskProfile] = {
     "crypto_standard": RiskProfile(
         key="crypto_standard",
         label="Crypto standard",
-        description="Standard crypto risk budget with a 1.5x modest leverage cap and 18% marked kill-switch.",
+        description="Standard crypto risk budget with a 4.0x leverage cap and 18% marked kill-switch.",
         allowed_asset_classes=(ASSET_CLASS_CRYPTO,),
         default_leverage=1.25,
-        max_leverage=1.5,
-        risk_per_trade=0.02,
-        max_symbol_exposure=2.0,
-        max_gross_exposure=3.0,
+        max_leverage=4.0,
+        risk_per_trade=0.01,
+        max_symbol_exposure=4.0,
+        max_gross_exposure=5.0,
         killswitch_dd_pct=0.18,
         daily_loss_pct=0.06,
         flatten_on_kill=True,
@@ -392,7 +395,7 @@ def risk_policy_summary() -> dict:
     """Read-only summary of all declared asset-class risk profiles."""
     default_cfg = BTConfig()
     return {
-        "policy_version": "risk-policy-v2",
+        "policy_version": "risk-policy-v3",
         "profiles": [RISK_PROFILES[k].to_spec_dict() for k in PROFILE_ORDER],
         "desk_budget": DESK_RISK_BUDGET.to_spec_dict(),
         "default_unregistered": {

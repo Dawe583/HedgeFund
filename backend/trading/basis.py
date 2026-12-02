@@ -192,8 +192,8 @@ def run_basis_book(
     always-on control."""
     if leg not in ("spot", "perp"):
         raise ValueError(f"leg must be 'spot' or 'perp', got {leg!r}")
-    if not 1 <= leverage <= 2:
-        raise ValueError("leverage must lie in [1, 2] — the crypto_high_risk ceiling")
+    if not 1 <= leverage <= 8:
+        raise ValueError("leverage must lie in [1, 8] — the crypto_high_risk ceiling")
     if roll_dte < 7:
         raise ValueError("roll_dte under a week is too close to settlement risk")
     grid = spot.index

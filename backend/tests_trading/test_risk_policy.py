@@ -120,8 +120,8 @@ def test_resolve_risk_config_crypto_and_multi_asset_profiles():
     assert profile is not None
     assert profile.key == "crypto_high_risk"
     assert cfg.leverage == pytest.approx(1.5)
-    assert cfg.risk_per_trade == pytest.approx(0.03)
-    assert cfg.max_gross_exposure == pytest.approx(3.5)
+    assert cfg.risk_per_trade == pytest.approx(0.015)
+    assert cfg.max_gross_exposure == pytest.approx(8.0)
     assert cfg.killswitch_dd_pct == pytest.approx(0.25)
 
     _, cfg_max = resolve_risk_config("crypto_high_risk", leverage=2.0, symbols=["BTCUSDT"])
@@ -144,7 +144,7 @@ def test_resolve_risk_config_enforces_bounds_and_asset_class_guards():
 
     # Leverage above profile ceiling or below 1.0 is refused.
     with pytest.raises(ValueError, match="exceeds"):
-        resolve_risk_config("crypto_high_risk", leverage=2.5, symbols=["BTCUSDT"])
+        resolve_risk_config("crypto_high_risk", leverage=8.5, symbols=["BTCUSDT"])
     with pytest.raises(ValueError, match="exceeds"):
         resolve_risk_config("unlevered_conservative", leverage=1.25, symbols=["SPY"])
     with pytest.raises(ValueError, match="finite and positive"):
@@ -239,12 +239,12 @@ def test_registry_enforces_validation_risk_parity_and_threads_bt_config_to_desk(
     assert entries[0]["risk_profile"] == "crypto_high_risk"
     assert entries[0]["approved_leverage"] == pytest.approx(1.75)
     assert entries[0]["bt_config"].leverage == pytest.approx(1.75)
-    assert entries[0]["bt_config"].risk_per_trade == pytest.approx(0.03)
+    assert entries[0]["bt_config"].risk_per_trade == pytest.approx(0.015)
 
     specs = resolve_roster_specs(sessionmaker(bind=session.get_bind(), expire_on_commit=False))
     assert len(specs) == 1
     assert specs[0].bt_config.leverage == pytest.approx(1.75)
-    assert specs[0].bt_config.max_gross_exposure == pytest.approx(3.5)
+    assert specs[0].bt_config.max_gross_exposure == pytest.approx(8.0)
     assert specs[0].bt_config.killswitch_dd_pct == pytest.approx(0.25)
     assert specs[0].risk_profile == "crypto_high_risk"
 
@@ -301,11 +301,11 @@ def test_trading_api_exposes_risk_policy_and_version_risk_summary():
                 "multi_asset_modest",
                 "unlevered_conservative",
             ]
-            assert policy["profiles"][0]["max_leverage"] == pytest.approx(2.0)
+            assert policy["profiles"][0]["max_leverage"] == pytest.approx(8.0)
             assert policy["default_unregistered"]["leverage"] == pytest.approx(1.0)
-            assert policy["desk_budget"]["max_gross_exposure"] == pytest.approx(3.5)
+            assert policy["desk_budget"]["max_gross_exposure"] == pytest.approx(8.0)
             assert {c["asset_class"]: c["max_gross_exposure"] for c in policy["desk_budget"]["asset_class_caps"]} == {
-                "crypto": pytest.approx(3.5),
+                "crypto": pytest.approx(8.0),
                 "equity": pytest.approx(2.0),
                 "commodity": pytest.approx(2.0),
             }
@@ -319,7 +319,7 @@ def test_trading_api_exposes_risk_policy_and_version_risk_summary():
             assert declared["declared"] is True
             assert declared["risk_profile"] == "crypto_high_risk"
             assert declared["approved_leverage"] == pytest.approx(1.5)
-            assert declared["max_leverage"] == pytest.approx(2.0)
+            assert declared["max_leverage"] == pytest.approx(8.0)
 
             legacy = versions[1]["risk"]
             assert legacy["declared"] is False
@@ -344,11 +344,11 @@ def test_desk_budget_derives_from_the_most_aggressive_declared_profiles():
     assert DESK_RISK_BUDGET.max_gross_exposure == pytest.approx(
         max(p.max_gross_exposure for p in RISK_PROFILES.values())
     )
-    assert DESK_RISK_BUDGET.cap_for("crypto") == pytest.approx(3.5)
+    assert DESK_RISK_BUDGET.cap_for("crypto") == pytest.approx(8.0)
     assert DESK_RISK_BUDGET.cap_for("equity") == pytest.approx(2.0)
     assert DESK_RISK_BUDGET.cap_for("commodity") == pytest.approx(2.0)
     crypto_only = derive_desk_budget([RISK_PROFILES["crypto_standard"]])
-    assert dict(crypto_only.asset_class_caps) == {"crypto": pytest.approx(3.0)}
+    assert dict(crypto_only.asset_class_caps) == {"crypto": pytest.approx(5.0)}
 
 
 def test_desk_budget_rejects_impossible_configs():

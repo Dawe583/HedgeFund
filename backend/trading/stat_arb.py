@@ -228,8 +228,8 @@ def run_pairs_book(
     gated: bool = True,
 ) -> PairsBookResult:
     """The causal pairs book. p=+1 is long the spread: long Y, short h·X."""
-    if not 1 <= leverage <= 2:
-        raise ValueError("leverage must lie in [1, 2] — the crypto_high_risk ceiling")
+    if not 1 <= leverage <= 8:
+        raise ValueError("leverage must lie in [1, 8] — the crypto_high_risk ceiling")
     if not (0 < exit_z < entry_z < stop_z):
         raise ValueError("need 0 < exit_z < entry_z < stop_z")
     if not 0 < hl_min < hl_max:

@@ -292,13 +292,13 @@ def test_desk_gross_cap_vetoes_second_symbol(session_factory):
 
 
 def test_declared_profiles_bind_the_desk_wide_budget(session_factory):
-    """Per-strategy caps wide enough for both ~2.3x entries (4.6x < 8x gross),
-    but declared risk profiles also bind the desk budget (3.5x of desk
-    equity): exactly one entry opens and the other is vetoed with
-    desk_gross_budget and the desk's numbers."""
+    """Per-strategy caps wide enough for both ~5x entries (10.1x > 8x gross),
+    but declared risk profiles also bind the desk budget (8.0x of desk
+    equity — the crypto_high_risk ceiling): exactly one entry opens and the
+    other is vetoed with desk_gross_budget and the desk's numbers."""
     from trading.risk_policy import DESK_RISK_BUDGET
 
-    cfg = BTConfig(fee_pct=0.0, slippage_bps=0.0, max_symbol_exposure=4.0, max_gross_exposure=8.0)
+    cfg = BTConfig(fee_pct=0.0, slippage_bps=0.0, leverage=2.0, max_symbol_exposure=8.0, max_gross_exposure=25.0)
     desk = _two_bot_desk(session_factory, cfg, cfg, risk_profile="crypto_high_risk")
     entries = {
         bot: [f for f in desk.states[bot].fills if f["role"] == "entry"]

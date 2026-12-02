@@ -106,7 +106,7 @@ def test_short_leg_liquidation_is_recorded():
 def test_leverage_cap_and_band_validation():
     tapes = _tapes()
     with pytest.raises(ValueError):
-        sa.run_pairs_book(*tapes, _cash(), **{**_KW, "leverage": 3})
+        sa.run_pairs_book(*tapes, _cash(), **{**_KW, "leverage": 9})
     with pytest.raises(ValueError):
         sa.run_pairs_book(*tapes, _cash(), **{**_KW, "exit_z": 3.0})
     with pytest.raises(CarryTapeError):

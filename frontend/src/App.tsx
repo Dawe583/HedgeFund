@@ -24,6 +24,7 @@ import { recognisedLine, waitingLine } from "./components/dividendQuestion";
 import Intel from "./components/Intel";
 import { WorkspaceHeading } from "./components/Workspace";
 import type { Focus } from "./nav";
+import PwaStatus from "./components/PwaStatus";
 
 // Trading is lazy on purpose: it is the first tab that draws charts and grids
 // with the heavy visualization stack (lightweight-charts, and Perspective's
@@ -31,6 +32,7 @@ import type { Focus } from "./nav";
 // wealth page pays for. The dynamic import is the code-splitting boundary.
 const Trading = lazy(() => import("./components/Trading"));
 const Desk = lazy(() => import("./components/Desk"));
+const FundWorkspace = lazy(() => import("./components/FundWorkspace"));
 
 // Four voices, grouped by what you are DOING rather than by database table:
 // read the overview, read the investments, enter records, describe yourself.
@@ -43,6 +45,7 @@ const Desk = lazy(() => import("./components/Desk"));
 // one still happens here in the main column, opened from the card that
 // produced it. See `reading` below.
 const TABS = [
+  { key: "fund", label: "Fund", wide: true },
   { key: "dashboard", label: "Dashboard", wide: true },
   { key: "portfolio", label: "Portfolio", wide: true },
   { key: "trading", label: "Trading", wide: true },
@@ -239,7 +242,7 @@ function PacBanner({
 export default function App() {
   // The dashboard is the landing view: you read it far more often than you
   // fill in your profile.
-  const [tab, setTab] = useState<Tab>("dashboard");
+  const [tab, setTab] = useState<Tab>("fund");
   const [pacResult, setPacResult] = useState<CatchUpResult | null>(null);
   // Bumped when an answer in the banner writes to the ledger, so the page in
   // view is mounted again and reads what was written.
@@ -310,7 +313,7 @@ export default function App() {
   else if (tab === "records") page = { kind: "records", section: recordsPage };
   // Trading and Intel have no wealth object to be about, so a question asked
   // from them carries no page rather than a wrong one.
-  else if (tab === "trading" || tab === "intel" || tab === "desk") page = null;
+  else if (tab === "trading" || tab === "intel" || tab === "desk" || tab === "fund") page = null;
   else page = { kind: tab };
 
   // A term in that sentence, pressed. The tab moves, the sub-page moves with
@@ -416,6 +419,7 @@ export default function App() {
         onOpenAnalyses={() => fromChat(() => setReading("list"))}
       />
       <div className="min-w-0 flex-1">
+        <PwaStatus />
         {pacResult && (
           <PacBanner
             result={pacResult}
@@ -475,7 +479,7 @@ export default function App() {
           </div>
         </header>
 
-        <main key={ledgerVersion} className={"px-6 py-8 " + measure}>
+        <main key={ledgerVersion} className={"px-3 sm:px-6 py-6 sm:py-8 " + measure + (tab === "fund" && reading === null ? " fund-wide" : "")}>
           {reading !== null ? (
             <Analysis
               runId={reading === "list" ? null : reading}
@@ -484,6 +488,7 @@ export default function App() {
             />
           ) : (
             <>
+              {tab === "fund" && <Suspense fallback={<p role="status" className="text-sm text-ink-soft">Opening fund workspace…</p>}><FundWorkspace navigate={destination => { setReading(null); setTab(destination); }} /></Suspense>}
               {tab === "dashboard" && <Dashboard />}
               {tab === "portfolio" && (
                 <div className="space-y-8">

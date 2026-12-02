@@ -7,13 +7,13 @@ The default **Fund** page adds six connected views without replacing the existin
 | Overview | Ledger net worth and history, separately reported engine equity, allocation, open positions, reconciliation, and entry controls |
 | Capital & accounts | Recorded assets, debts, cash flow, account directory, and links to the editable records |
 | Risk monitor | Selected venue's entry notionals, per-strategy rails, recent interventions, and server-enforced policy defaults |
-| Strategy lab | Registered lifecycle versions and filterable all-venue backtests; approvals remain in Trading |
+| Strategy lab | Selected venue's lifecycle versions and the latest 50 default-database backtests; approvals remain in Trading |
 | Operations | Computed attention queue, operating review links, and an explicitly browser-local operator notebook |
 | Reports & exports | JSON briefing and CSV position, capital, research, and risk-event exports |
 
 ## Data contract
 
-- Hyperliquid is selected initially. Switching to Default desk changes venue-scoped engine reads, not the wealth ledger or all-venue research history.
+- Hyperliquid is selected initially. Switching to Default desk changes venue-scoped status, positions, rails, and registry reads, not the wealth ledger, shared-ledger engine equity, or default-database research archive. The existing backtest endpoint returns the latest 50 runs from the default trading database; it does not aggregate venue databases.
 - Reads settle independently; failed or timed-out sources show unknown values, never fabricated zeroes. Refresh clears previous readings. Visible, connected workspaces refresh every minute and after reconnection.
 - The page is an oversight surface. Existing server-validated trading writes, approval fingerprints, tokens, and kill-switch rules are unchanged.
 - Net worth is not a time-weighted return. Entry notional is not current marked-to-market exposure, margin, or P&L. Engine equity is not added to ledger wealth.

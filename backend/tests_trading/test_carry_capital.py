@@ -204,3 +204,73 @@ def test_cli_init_rejects_unprofiled_leverage_and_reports_capital(tmp_path, caps
     out = carry_paper_tick.main(["--path", str(path), "init", "--quantity", "0.01",
                                  "--risk-profile", "crypto_high_risk", "--perp-leverage", "2"])
     assert out["action"] == "created" and out["capital"]["perp_leverage"] == "2"
+
+
+class FakeHyperliquid(FakeBinance):
+    """Binance spot book, Hyperliquid perp book, hourly funding and 1h candle opens."""
+
+    def __init__(self, now, rates, opens):
+        super().__init__(now)
+        self.rates, self.opens = rates, opens
+
+    def post(self, url, body):
+        coin = body["coin"] if "coin" in body else body["req"]["coin"]
+        assert url == carry_runner.HL_INFO and coin == "BTC"
+        if body["type"] == "l2Book":
+            return {"coin": "BTC", "levels": [[{"px": "101", "sz": "5", "n": 1}], [{"px": "102", "sz": "5", "n": 1}]]}
+        if body["type"] == "fundingHistory":
+            return [{"coin": "BTC", "fundingRate": rate, "premium": "0", "time": _ms(at) + 40}
+                    for at, rate in self.rates.items() if body["startTime"] <= _ms(at) <= body["endTime"]]
+        if body["type"] == "candleSnapshot":
+            return [{"t": _ms(at), "o": px, "s": "BTC", "i": "1h"} for at, px in self.opens.items()]
+        raise AssertionError(body)
+
+    def venue(self):
+        return carry_runner.HyperliquidCarry(get=self.get, post=self.post, clock=lambda: self.now)
+
+
+def _hl_book(tmp_path):
+    return carry_paper.PaperCarryBook.create(
+        tmp_path / "hl.db", symbol="BTCUSDT", quantity=D("2"), spot_fee_bps=D("10"), perp_fee_bps=D("5"),
+        max_quote_age=timedelta(seconds=2), perp_venue="hyperliquid",
+        capital=carry_paper.CarryCapitalConfig("crypto_high_risk", D(2)),
+    )
+
+
+def test_hyperliquid_perp_settles_only_the_hours_the_pair_held(tmp_path):
+    settlement = datetime(2026, 1, 1, 8, tzinfo=timezone.utc)
+    hours = [settlement - timedelta(hours=h) for h in range(8)]
+    rates = {at: "0.0001" for at in hours}
+    opens = {at: str(100 + at.hour) for at in hours}
+    book = _hl_book(tmp_path)
+    assert carry_paper.PaperCarryBook.resume(book.path).perp_venue == "hyperliquid"
+    fake = FakeHyperliquid(datetime(2026, 1, 1, 5, 30, tzinfo=timezone.utc), rates, opens)
+    assert carry_runner.tick(book, fake.venue(), enter=True)["action"] == "entered"
+
+    fake.now = settlement + carry_runner._JITTER + timedelta(seconds=1)
+    result = carry_runner.tick(book, fake.venue())
+    assert result["settled"] == [settlement.isoformat()] and result["action"] == "marked"
+    with closing(sqlite3.connect(book.path)) as db:
+        rate, mark, funding = db.execute(
+            "SELECT rate, mark, funding FROM paper_carry_events WHERE kind = 'funding'").fetchone()
+    # held 06:00, 07:00 and 08:00 only: 0.0001 * (106 + 107 + 108) / 108 per unit of mark
+    assert D(mark) == 108 and D(rate) == D("0.0001") * 321 / 108
+    assert D(funding) == D("2") * D("0.0001") * 321
+
+
+def test_hyperliquid_funding_waits_for_every_hour_in_the_window(tmp_path):
+    settlement = datetime(2026, 1, 1, 8, tzinfo=timezone.utc)
+    hours = [settlement - timedelta(hours=h) for h in range(8)]
+    book = _hl_book(tmp_path)
+    fake = FakeHyperliquid(datetime(2026, 1, 1, 5, 30, tzinfo=timezone.utc),
+                           {at: "0.0001" for at in hours if at.hour != 7}, {at: "100" for at in hours})
+    carry_runner.tick(book, fake.venue(), enter=True)
+    fake.now = settlement + carry_runner._JITTER + timedelta(seconds=1)
+    assert carry_runner.tick(book, fake.venue())["funding_pending"] == settlement.isoformat()
+
+
+def test_unknown_perp_venue_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="perp venue"):
+        carry_paper.PaperCarryBook.create(
+            tmp_path / "x.db", symbol="BTCUSDT", quantity=D("1"), spot_fee_bps=D("0"), perp_fee_bps=D("0"),
+            max_quote_age=timedelta(seconds=2), perp_venue="okx")

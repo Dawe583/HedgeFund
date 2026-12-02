@@ -1,4 +1,7 @@
-"""Operate the carry paper book on public Binance data; paper only, no keys.
+"""Operate the carry paper book on public market data; paper only, no keys.
+
+The perp leg is Binance USD-M by default; `init --perp-venue hyperliquid` puts
+it on Hyperliquid for hosts where USD-M returns HTTP 451.
 
     uv run python -m scripts.carry_paper_tick init --symbol BTCUSDT --quantity 0.01 \
         --risk-profile crypto_high_risk --perp-leverage 2 --cash-hurdle-apr 0.04
@@ -33,6 +36,7 @@ def main(argv: list[str] | None = None) -> dict:
     init.add_argument("--perp-leverage", type=Decimal, default=Decimal(1))
     init.add_argument("--maintenance-margin-rate", type=Decimal, default=Decimal("0.004"))
     init.add_argument("--cash-hurdle-apr", type=Decimal, default=Decimal(0))
+    init.add_argument("--perp-venue", choices=tuple(carry_runner.VENUES), default="binance-usdm")
     tick = sub.add_parser("tick")
     tick.add_argument("--enter", action="store_true", help="open the pair if the book is flat")
     sub.add_parser("close")
@@ -46,11 +50,12 @@ def main(argv: list[str] | None = None) -> dict:
             perp_fee_bps=args.perp_fee_bps, max_quote_age=timedelta(seconds=args.max_quote_age_s),
             capital=CarryCapitalConfig(args.risk_profile, args.perp_leverage,
                                        args.maintenance_margin_rate, args.cash_hurdle_apr),
+            perp_venue=args.perp_venue,
         )
         result = {"action": "created"}
     else:
         book = PaperCarryBook.resume(path)
-        venue = carry_runner.BinancePublic()
+        venue = carry_runner.VENUES[book.perp_venue]()
         result = (carry_runner.tick(book, venue, enter=args.enter) if args.command == "tick"
                   else carry_runner.close(book, venue))
     out = result | {"path": str(path), "capital": read_snapshot(path)["capital"]}

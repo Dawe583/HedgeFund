@@ -29,6 +29,10 @@ _PERIOD = pd.Timedelta(SETTLEMENT_INTERVAL).to_pytimedelta()
 _JITTER = SETTLEMENT_JITTER.to_pytimedelta()
 _ZERO = Decimal(0)
 _US = timedelta(microseconds=1)
+# The spot leg always prices on Binance spot; the short perp leg on Binance
+# USD-M (books created before venues were recorded) or on Hyperliquid.
+SPOT_VENUE = "binance"
+PERP_VENUES = ("binance-usdm", "hyperliquid")
 
 
 @dataclass(frozen=True)
@@ -143,11 +147,14 @@ class PaperCarryBook:
     perp_fee_bps: Decimal
     max_quote_age: timedelta
     capital: CarryCapitalConfig = _LEGACY_CAPITAL
+    spot_venue: str = SPOT_VENUE
+    perp_venue: str = PERP_VENUES[0]
 
     @classmethod
     def create(cls, path: Path, *, symbol: str, quantity: Decimal, spot_fee_bps: Decimal,
                perp_fee_bps: Decimal, max_quote_age: timedelta,
-               capital: CarryCapitalConfig = _LEGACY_CAPITAL) -> PaperCarryBook:
+               capital: CarryCapitalConfig = _LEGACY_CAPITAL,
+               perp_venue: str = PERP_VENUES[0]) -> PaperCarryBook:
         if not symbol.isascii() or not symbol.isalnum() or symbol != symbol.upper():
             raise ValueError("expected an uppercase Binance symbol")
         if not quantity.is_finite() or quantity <= 0:
@@ -156,10 +163,13 @@ class PaperCarryBook:
             raise ValueError("paper fees must be finite and nonnegative")
         if max_quote_age < timedelta(0):
             raise ValueError("max quote age must be nonnegative")
+        if perp_venue not in PERP_VENUES:
+            raise ValueError(f"perp venue must be one of {', '.join(PERP_VENUES)}")
         capital.validate(symbol)
         path = path.absolute()
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        book = cls(path, symbol, quantity, spot_fee_bps, perp_fee_bps, max_quote_age, capital)
+        book = cls(path, symbol, quantity, spot_fee_bps, perp_fee_bps, max_quote_age, capital,
+                   perp_venue=perp_venue)
         with closing(book._connect()) as db, db:
             db.executescript("""
                 BEGIN;
@@ -179,7 +189,9 @@ class PaperCarryBook:
                     risk_profile TEXT, perp_leverage TEXT NOT NULL,
                     maintenance_margin_rate TEXT NOT NULL, cash_hurdle_apr TEXT NOT NULL
                 );
+                CREATE TABLE paper_carry_venues (spot TEXT NOT NULL, perp TEXT NOT NULL);
             """ + _MARKS_DDL + ";")
+            db.execute("INSERT INTO paper_carry_venues VALUES (?, ?)", (book.spot_venue, perp_venue))
             db.execute("INSERT INTO paper_carry_config VALUES (?, ?, ?, ?, ?)", (
                 symbol, str(quantity), str(spot_fee_bps), str(perp_fee_bps), max_quote_age // _US,
             ))
@@ -198,10 +210,16 @@ class PaperCarryBook:
             except sqlite3.OperationalError as exc:
                 raise ValueError("not a paper carry database") from exc
             capital, _ = _read_capital(db)
+            try:
+                venues = db.execute("SELECT spot, perp FROM paper_carry_venues").fetchone()
+            except sqlite3.OperationalError:
+                venues = None
         if config is None:
             raise ValueError("not an initialized paper carry database")
         symbol, quantity, spot_fee, perp_fee, age = config
-        return cls(path, symbol, Decimal(quantity), Decimal(spot_fee), Decimal(perp_fee), age * _US, capital)
+        spot_venue, perp_venue = tuple(venues) if venues else (SPOT_VENUE, PERP_VENUES[0])
+        return cls(path, symbol, Decimal(quantity), Decimal(spot_fee), Decimal(perp_fee), age * _US, capital,
+                   spot_venue, perp_venue)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)
@@ -252,8 +270,8 @@ class PaperCarryBook:
     def _transition(self, at: datetime, spot: PaperQuote | None, perp: PaperQuote | None,
                     *, opening: bool) -> None:
         at = _utc(at)
-        spot_price, spot_at = self._price(at, spot, venue="binance", buy=opening)
-        perp_price, perp_at = self._price(at, perp, venue="binance-usdm", buy=not opening)
+        spot_price, spot_at = self._price(at, spot, venue=self.spot_venue, buy=opening)
+        perp_price, perp_at = self._price(at, perp, venue=self.perp_venue, buy=not opening)
         fees = self.quantity * (spot_price * self.spot_fee_bps + perp_price * self.perp_fee_bps) / 10_000
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -316,8 +334,8 @@ class PaperCarryBook:
     def mark(self, at: datetime, spot: PaperQuote | None, perp: PaperQuote | None) -> None:
         """Record exit-side marks for an open pair; marks never book cash."""
         at = _utc(at)
-        spot_bid, spot_at = self._price(at, spot, venue="binance", buy=False)
-        perp_ask, perp_at = self._price(at, perp, venue="binance-usdm", buy=True)
+        spot_bid, spot_at = self._price(at, spot, venue=self.spot_venue, buy=False)
+        perp_ask, perp_at = self._price(at, perp, venue=self.perp_venue, buy=True)
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(_MARKS_DDL)
@@ -332,6 +350,12 @@ class PaperCarryBook:
                 " VALUES (?, ?, ?, ?, ?)",
                 (_stamp(at), str(spot_bid), str(perp_ask), spot_at, perp_at),
             )
+
+    def opened_at(self) -> datetime | None:
+        """When the open pair was entered; None unless the book is open."""
+        with closing(self._connect()) as db:
+            state, last = self._state(db)
+        return datetime.fromisoformat(last["at"]) if state == "open" else None
 
     def next_settlement_due(self) -> datetime | None:
         with closing(self._connect()) as db:

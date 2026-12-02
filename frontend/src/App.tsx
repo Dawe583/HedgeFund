@@ -22,6 +22,7 @@ import DividendQuestions from "./components/DividendQuestions";
 import { BANNER_FORMATS } from "./components/bannerFormats";
 import { recognisedLine, waitingLine } from "./components/dividendQuestion";
 import Intel from "./components/Intel";
+import { WorkspaceHeading } from "./components/Workspace";
 import type { Focus } from "./nav";
 
 // Trading is lazy on purpose: it is the first tab that draws charts and grids
@@ -79,7 +80,7 @@ function TabButton({
       onClick={onClick}
       aria-current={active ? "page" : undefined}
       className={
-        "border-b-2 px-1.5 py-1 text-sm transition " +
+        "shrink-0 whitespace-nowrap border-b-2 px-1.5 py-1 text-sm transition " +
         (active
           ? "border-olive font-semibold text-ink"
           : "border-transparent text-ink-soft hover:text-ink")
@@ -108,7 +109,7 @@ function ChatRail({ open, onToggle }: { open: boolean; onToggle: () => void }) {
       aria-label={open ? "Close the chat" : "Open the chat"}
       aria-pressed={open}
       className={
-        "relative sticky top-0 z-10 flex h-screen w-14 shrink-0 items-center justify-center border-r transition " +
+        "relative sticky top-0 z-30 flex h-screen w-11 shrink-0 sm:w-14 items-center justify-center border-r transition " +
         (open
           ? "border-rail-deep bg-rail text-rail-ink hover:bg-rail-deep"
           : "border-rule bg-olive-tint text-olive-deep hover:bg-rail hover:text-rail-ink")
@@ -440,7 +441,7 @@ export default function App() {
             measure={measure}
           />
         )}
-        <header className="border-b border-rule bg-surface">
+        <header className="z-20 border-b border-rule bg-surface sm:sticky sm:top-0 sm:bg-surface/90 sm:backdrop-blur">
           <div
             className={"flex flex-wrap items-baseline gap-x-8 gap-y-2 px-6 py-4 " + measure}
           >
@@ -452,7 +453,7 @@ export default function App() {
                 Aurelio
               </span>
             </span>
-            <nav className="flex flex-wrap gap-x-4 gap-y-1">
+            <nav aria-label="Pages" className="-mx-1.5 flex w-full max-w-full gap-x-4 overflow-x-auto px-1.5 sm:mx-0 sm:w-auto sm:flex-wrap sm:gap-y-1 sm:overflow-visible sm:px-0">
               {TABS.map((t) => (
                 <TabButton
                   key={t.key}
@@ -483,18 +484,40 @@ export default function App() {
             <>
               {tab === "dashboard" && <Dashboard />}
               {tab === "portfolio" && (
+                <div className="space-y-8">
+                  <WorkspaceHeading
+                    eyebrow="Investments"
+                    title="Portfolio"
+                    description="Positions priced against the market, what sits inside your funds, and the ledger of what you paid."
+                  />
                 <Portfolio
                   focus={focus === "ledger" ? "ledger" : null}
                   onFocused={() => setFocus(null)}
                 />
+                </div>
               )}
               {tab === "trading" && (
                 <Suspense fallback={<p className="text-ink-soft">Loading the trading page…</p>}>
                   <Trading />
                 </Suspense>
               )}
-              {tab === "intel" && <Intel />}
+              {tab === "intel" && (
+                <div className="space-y-8">
+                  <WorkspaceHeading
+                    eyebrow="Signals"
+                    title="Intel"
+                    description="Alerts from both planes and the stream of what the agents said, newest first."
+                  />
+                  <Intel />
+                </div>
+              )}
               {tab === "records" && (
+                <div className="space-y-8">
+                  <WorkspaceHeading
+                    eyebrow="Data entry"
+                    title="Records"
+                    description="Institutions and their dated situations, real assets, debts and cash flow: everything the other pages read."
+                  />
                 <Records
                   page={recordsPage}
                   onPage={setRecordsPage}
@@ -510,6 +533,7 @@ export default function App() {
                   debt={debt}
                   onDebt={setDebt}
                 />
+                </div>
               )}
               {/* Profile and Goals are two halves of one answer — who you are,
                   and what you want measurably — so they share a page. */}
@@ -518,6 +542,11 @@ export default function App() {
                   save. */}
               {tab === "profile" && (
                 <div className="space-y-12">
+                  <WorkspaceHeading
+                    eyebrow="About you"
+                    title="Profile & goals"
+                    description="A short questionnaire that gives Aurelio your context. Saved on your machine; sent to the AI model through OpenRouter when you run an analysis or ask the chat."
+                  />
                   <Profile />
                   <ThemeSection />
                   <Goals />

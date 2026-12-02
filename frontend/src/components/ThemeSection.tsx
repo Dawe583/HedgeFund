@@ -27,7 +27,7 @@ export function ThemePicker() {
 export default function ThemeSection() {
   return (
     <section className={cardClass + " space-y-3 p-5"}>
-      <h3 className="text-sm font-semibold text-ink">Theme</h3>
+      <h3 className="font-display text-xl leading-tight text-ink">Theme</h3>
       <p className="text-sm text-ink-soft">
         How Aurelio looks in this browser. System follows your computer's light or dark
         setting.

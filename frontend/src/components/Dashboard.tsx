@@ -25,6 +25,7 @@ import { UnconvertedNotice } from "./UnconvertedNotice";
 import { Explainer, SAVINGS_RATE, StatCard, apiError, cardClass, locale, money, statLabelClass } from "./ui";
 import type { Money } from "./money";
 import { WorkspaceHeading, WorkspaceIndex } from "./Workspace";
+import { prettyLabel } from "./labels";
 
 /* Chart decisions (see the project's dataviz rules):
    - Net worth over time is ONE series: the headline metric. The components
@@ -48,10 +49,6 @@ const pctFmt = new Intl.NumberFormat(locale, {
 });
 const compact = new Intl.NumberFormat(locale, { notation: "compact" });
 
-// "fund_etf" -> "Fund Etf", "real_estate" -> "Real Estate"
-function prettyLabel(s: string): string {
-  return s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-}
 
 /* The names the notice gives each figure the backend measured a code's share
    of (brief BA): the page's own words for them. */
@@ -80,11 +77,12 @@ function allocationFigures(allocation: DashboardAllocation): Record<string, stri
   return named;
 }
 
-function fmtDay(iso: string): string {
-  return new Date(iso + "T00:00:00").toLocaleDateString(locale, {
-    day: "numeric",
-    month: "short",
-  });
+function fmtTick(ms: number): string {
+  return new Date(ms).toLocaleDateString(locale, { day: "numeric", month: "short" });
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
 
 function fmtFull(iso: string): string {
@@ -148,7 +146,7 @@ type TipProps = {
 
 /** Hover detail for the net-worth series: the breakdown the chart deliberately
     does not draw as extra lines. */
-function SeriesTooltip({ active, payload, label }: TipProps) {
+function SeriesTooltip({ active, payload }: TipProps) {
   if (!active || !payload?.length) return null;
   const p = payload[0].payload;
   const rows: [string, number][] = [
@@ -159,7 +157,7 @@ function SeriesTooltip({ active, payload, label }: TipProps) {
   ];
   return (
     <div className="rounded-sm border border-rule bg-surface px-3 py-2 text-xs">
-      <div className="mb-1.5 font-medium text-ink">{fmtFull(String(label))}</div>
+      <div className="mb-1.5 font-medium text-ink">{fmtFull(p.date)}</div>
       <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5">
         {rows.map(([k, v], i) => (
           <Fragment key={k}>
@@ -196,20 +194,20 @@ function RankedBars({
       {items.map((it) => (
         <div
           key={it.name}
-          className="grid grid-cols-[7.5rem_1fr_auto] items-center gap-3 text-sm sm:grid-cols-[10rem_1fr_auto]"
+          className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 text-sm sm:grid-cols-[9rem_1fr_6.5rem_3.25rem] sm:gap-y-0"
         >
           <span className="min-w-0 break-words text-ink">
             {it.name}
           </span>
-          <div className="h-3 bg-tint">
+          <div className="col-span-2 row-start-2 h-3 bg-tint sm:col-span-1 sm:row-start-auto">
             <div
               className="h-3 rounded-r-[4px] bg-olive"
               style={{ width: `${Math.max((it.value / max) * 100, 1)}%` }}
             />
           </div>
-          <span className="whitespace-nowrap text-right tabular-nums text-ink-soft">
-            {unit.format(it.value)}
-            <span className="ml-1.5 text-ink-faint">
+          <span className="col-start-2 row-start-1 whitespace-nowrap text-right tabular-nums text-ink-soft sm:contents">
+            <span>{unit.format(it.value)}</span>
+            <span className="ml-1.5 text-ink-faint sm:ml-0 sm:text-right">
               {total ? pctFmt.format(it.value / total) : "n/a"}
             </span>
           </span>
@@ -325,6 +323,8 @@ export default function Dashboard() {
 
   const first = series[0];
   const last = series[series.length - 1];
+  // Plotted on a true time axis: recorded situations are irregularly spaced.
+  const timed = series.map((p) => ({ ...p, t: new Date(p.date + "T00:00:00").getTime() }));
   const delta = series.length > 1 ? last.net_worth - first.net_worth : null;
   const hasData = summary.net_worth !== 0 || series.length > 0;
   const index: [string, string][] = [["wealth-net-worth", "Net worth"]];
@@ -353,8 +353,9 @@ export default function Dashboard() {
           </div>
           <p className="mt-2 text-xs text-ink-faint">
             {summary.as_of ? `Latest data ${fmtFull(summary.as_of)} · ` : ""}
-            {summary.institutions} institutions · {summary.real_assets} real assets ·{" "}
-            {summary.liabilities} debts
+            {plural(summary.institutions, "institution", "institutions")} ·{" "}
+            {plural(summary.real_assets, "real asset", "real assets")} ·{" "}
+            {plural(summary.liabilities, "debt", "debts")}
           </p>
         </div>
 
@@ -447,13 +448,16 @@ export default function Dashboard() {
           <ResponsiveContainer width="100%" height={300}>
             <AreaChart
               aria-label={NET_WORTH_OVER_TIME}
-              data={series}
+              data={timed}
               margin={{ top: 8, right: 12, bottom: 4, left: 4 }}
             >
               <CartesianGrid stroke="var(--color-hair)" vertical={false} />
               <XAxis
-                dataKey="date"
-                tickFormatter={fmtDay}
+                dataKey="t"
+                type="number"
+                scale="time"
+                domain={["dataMin", "dataMax"]}
+                tickFormatter={(t) => fmtTick(Number(t))}
                 minTickGap={28}
                 tickMargin={8}
                 tickLine={false}
@@ -490,7 +494,7 @@ export default function Dashboard() {
               />
               {/* The endpoint is the value that matters: mark it. */}
               <ReferenceDot
-                x={last.date}
+                x={timed[timed.length - 1].t}
                 y={last.net_worth}
                 r={5}
                 fill="var(--color-olive)"

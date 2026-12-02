@@ -141,6 +141,18 @@ def health() -> dict:
     }
 
 
+@app.get("/api/scaledown/status")
+def scaledown_status() -> dict:
+    """Whether the ScaleDown task models are configured in this process."""
+    import os
+
+    return {
+        "enabled": bool(os.getenv("SCALEDOWN_API_KEY", "").strip()),
+        "toolcall": os.getenv("SCALEDOWN_TOOLCALL") == "1",
+        "forecast": os.getenv("SCALEDOWN_FORECAST") == "1",
+    }
+
+
 # --- Serving the built frontend -------------------------------------------
 # When `frontend/dist` exists (after `npm run build`), the API also serves the
 # app itself: one process, one URL, no Node running and no CORS in the picture.

@@ -2374,7 +2374,7 @@ function CarryCapitalStrip({ capital }: { capital: NonNullable<TradingCarryBook[
     { label: "Marked net", value: capital.marked_net && fmtCash(capital.marked_net), exact: capital.marked_net, tone: capital.marked_net ? cashTone(capital.marked_net) : undefined },
     { label: "Return on capital", value: capital.return_on_capital && fmtRatioPct(capital.return_on_capital), exact: capital.return_on_capital, tone: capital.return_on_capital ? cashTone(capital.return_on_capital) : undefined },
     { label: `vs ${fmtRatioPct(capital.cash_hurdle_apr, 2).replace(/^\+/, "")} cash`, value: capital.excess_vs_hurdle && fmtCash(capital.excess_vs_hurdle), exact: capital.hurdle && `hurdle ${capital.hurdle} · excess ${capital.excess_vs_hurdle}`, tone: capital.excess_vs_hurdle ? cashTone(capital.excess_vs_hurdle) : undefined },
-    { label: "Margin headroom", value: capital.margin_headroom && fmtCash(capital.margin_headroom), exact: capital.margin_headroom && `equity ${capital.perp_margin_equity} − maintenance ${capital.maintenance_margin} at ${capital.maintenance_margin_rate}`, tone: capital.margin_headroom ? cashTone(capital.margin_headroom) : undefined },
+    { label: "Margin headroom", value: capital.margin_headroom && fmtCash(capital.margin_headroom), exact: capital.margin_headroom && `${capital.margin_headroom} = equity ${capital.perp_margin_equity} − maintenance ${capital.maintenance_margin} at ${capital.maintenance_margin_rate}`, tone: capital.margin_headroom ? cashTone(capital.margin_headroom) : undefined },
     { label: "Perp liquidation ≈", value: capital.liquidation_price, exact: capital.liquidation_price && "Isolated-margin estimate; ignores tiered margin and fees" },
   ];
   return (

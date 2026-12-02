@@ -1,4 +1,6 @@
 import type { TradingCarryBook } from "../api/trading";
+
+type CarryCapital = NonNullable<TradingCarryBook["capital"]>;
 import type { BadgeTone } from "./tradingStatus";
 
 export function carryBookBadge(book: TradingCarryBook): { label: string; tone: BadgeTone; title: string } {
@@ -37,4 +39,34 @@ export function fmtCash(value: string, digits = 4): string {
 export function cashTone(value: string): "text-up" | "text-down" | "text-ink-soft" {
   if (!/[1-9]/.test(value)) return "text-ink-soft";
   return value.trim().startsWith("-") ? "text-down" : "text-up";
+}
+
+/** A decimal ratio string as a signed percentage for display; the exact
+    string belongs in the element's title. */
+export function fmtRatioPct(value: string, digits = 3): string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  const pct = (n * 100).toFixed(digits);
+  if (!/[1-9]/.test(pct)) return `0.${"0".repeat(digits)}%`;
+  return `${n > 0 ? "+" : "−"}${pct.replace(/^-/, "")}%`;
+}
+
+/** What the capital numbers are measured against, stated plainly. */
+export function capitalBasis(capital: CarryCapital): string {
+  const profile = capital.declared
+    ? capital.risk_profile
+      ? `${capital.perp_leverage}x perp under ${capital.risk_profile}`
+      : `${capital.perp_leverage}x perp, no risk profile`
+    : "Legacy book: read as 1x perp, no risk profile, no hurdle";
+  switch (capital.valuation) {
+    case null:
+    case undefined:
+      return `${profile} · no capital committed yet`;
+    case "realized_only":
+      return `${profile} · not marked yet — realized cash only`;
+    case "mark":
+      return `${profile} · marked at exit-side quotes (spot bid, perp ask) ${capital.valued_at}`;
+    case "exit":
+      return `${profile} · valued at the exit legs ${capital.valued_at}`;
+  }
 }

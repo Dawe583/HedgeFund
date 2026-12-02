@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { aurelioPwa } from './scripts/pwa.mjs'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), aurelioPwa()],
   define: { __HEDGEFUND_TRADING_READ_ONLY__: process.env.HEDGEFUND_TRADING_READ_ONLY === '1' },
   server: {
     // Launching the frontend should land you on the page, not on a URL to

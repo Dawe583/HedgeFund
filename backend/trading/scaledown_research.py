@@ -107,6 +107,26 @@ def engine_health() -> str:
     )
 
 
+def news_snapshot(query: str = "bitcoin ethereum crypto market news") -> str:
+    from app import websearch
+
+    found = websearch.search(query)
+    if found.failure:
+        return f"news search failed: {found.failure}"
+    pages = getattr(found, "pages", [])
+    if not pages:
+        return f"no news pages for {query}"
+    return "\n\n".join(
+        f"{p.title} | {p.url}\n{p.excerpt}" for p in pages[:8]
+    )
+
+
+def researcher_proposal() -> str:
+    from trading.researcher_agent import propose
+
+    return propose(str(CANDLES))
+
+
 DISPATCH = {
     "market_snapshot": market_snapshot,
     "family_verdicts": family_verdicts,
@@ -115,6 +135,8 @@ DISPATCH = {
     "watchlist_snapshot": watchlist_snapshot,
     "backtest_summary": backtest_summary,
     "engine_health": engine_health,
+    "news_snapshot": news_snapshot,
+    "researcher_proposal": researcher_proposal,
 }
 
 TOOLS = [
@@ -180,6 +202,25 @@ TOOLS = [
         "function": {
             "name": "engine_health",
             "description": "Both paper engines, open positions and realized PnL.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "news_snapshot",
+            "description": "Recent web news for a market query. Slow; use sparingly.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "researcher_proposal",
+            "description": "The frontier researcher's next proposal. Slow and expensive.",
             "parameters": {"type": "object", "properties": {}},
         },
     },

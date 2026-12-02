@@ -2,6 +2,7 @@ import Wealth from "./Wealth";
 import RealAssets from "./RealAssets";
 import Debts from "./Debts";
 import CashFlow from "./CashFlow";
+import { RecordsTape } from "./RecordsTape";
 import type { Institution } from "../api/institutions";
 import type { Liability } from "../api/liabilities";
 import type { RealAsset } from "../api/realAssets";
@@ -83,6 +84,7 @@ export default function Records({
 
   return (
     <div className="space-y-6">
+      <RecordsTape />
       <nav className="flex flex-wrap gap-x-5 gap-y-1 border-b border-rule pb-2">
         {PAGES.map((p) => (
           <button

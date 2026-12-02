@@ -31,6 +31,7 @@ from app.routers import (
     institutions,
     intelligence,
     liabilities,
+    market,
     overview,
     prices,
     real_assets,
@@ -126,6 +127,7 @@ app.include_router(watchlist.router)
 app.include_router(trading.router)
 app.include_router(overview.router)
 app.include_router(intelligence.router)
+app.include_router(market.router)
 app.include_router(ledger_router)
 
 

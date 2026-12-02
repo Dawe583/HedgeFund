@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getMarketWatch, type WatchQuote } from "../api/prices";
+import { Area, AreaChart, ResponsiveContainer, Tooltip, YAxis } from "recharts";
 import { locale } from "./ui";
 
 const REFRESH_MS = 60_000;
@@ -38,6 +39,7 @@ export function MarketWatch() {
   const [rows, setRows] = useState<WatchQuote[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [at, setAt] = useState<Date | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -73,7 +75,13 @@ export function MarketWatch() {
       ) : (
         <ul className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8">
           {rows.map((q) => (
-            <li key={q.symbol} className="-mb-px -mr-px border-b border-r border-hair px-3 py-2.5">
+            <li key={q.symbol} className="-mb-px -mr-px border-b border-r border-hair">
+              <button
+                type="button"
+                aria-pressed={open === q.symbol}
+                onClick={() => setOpen(open === q.symbol ? null : q.symbol)}
+                className={"block w-full px-3 py-2.5 text-left transition " + (open === q.symbol ? "bg-olive-tint" : "hover:bg-tint")}
+              >
               <div className="flex items-baseline justify-between gap-2">
                 <span className="truncate text-xs text-ink-soft">{q.label}</span>
                 <span className={"text-xs tabular-nums " + tone(q.change_pct)}>
@@ -97,10 +105,80 @@ export function MarketWatch() {
                       .filter(Boolean)
                       .join(" · ")}
               </div>
+              </button>
             </li>
           ))}
         </ul>
       )}
+      {rows?.find((q) => q.symbol === open && (q.history?.length ?? 0) > 1) && (
+        <WatchDetail q={rows.find((q) => q.symbol === open)!} />
+      )}
     </section>
+  );
+}
+
+/** One market opened up: its last 60 closes and the statistics read off them. */
+function WatchDetail({ q }: { q: WatchQuote }) {
+  const h = q.history ?? [];
+  const hi = Math.max(...h);
+  const lo = Math.min(...h);
+  const last = h[h.length - 1];
+  const drawdown = (last / hi - 1) * 100;
+  const range = (lo > 0 ? hi / lo - 1 : 0) * 100;
+  const data = h.map((c, i) => ({ i, c }));
+  const stats: [string, string][] = [
+    ["Last", fmtPrice(last)],
+    ["Day", q.change_pct == null ? "—" : `${pctFmt.format(q.change_pct)}%`],
+    ["1M", q.return_1m_pct == null ? "—" : `${pctFmt.format(q.return_1m_pct)}%`],
+    ["σ 30d ann.", q.vol_30d_pct == null ? "—" : `${q.vol_30d_pct.toFixed(1)}%`],
+    ["60-session high", fmtPrice(hi)],
+    ["60-session low", fmtPrice(lo)],
+    ["From high", `${pctFmt.format(drawdown)}%`],
+    ["High/low range", `${range.toFixed(1)}%`],
+  ];
+  return (
+    <div className="grid gap-4 border-t border-hair px-3 py-3 lg:grid-cols-[1fr_18rem]">
+      <div>
+        <p className="mb-1 text-xs text-ink-soft">
+          <span className="font-display text-base text-ink">{q.label}</span> · {q.symbol} · last {h.length} closes
+        </p>
+        <div className="h-40">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={data} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
+              <defs>
+                <linearGradient id="watchFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--color-olive)" stopOpacity={0.25} />
+                  <stop offset="100%" stopColor="var(--color-olive)" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <YAxis
+                domain={["dataMin", "dataMax"]}
+                orientation="right"
+                width={56}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={(v) => fmtPrice(Number(v))}
+                tick={{ fontSize: 10, fill: "var(--color-ink-faint)" }}
+              />
+              <Tooltip
+                cursor={{ stroke: "var(--color-rule)" }}
+                contentStyle={{ background: "var(--color-surface)", border: "1px solid var(--color-rule)", fontSize: 12 }}
+                labelFormatter={(i) => `${h.length - Number(i) - 1} sessions ago`}
+                formatter={(v) => [fmtPrice(Number(v)), "Close"]}
+              />
+              <Area type="monotone" dataKey="c" stroke="var(--color-olive)" strokeWidth={1.5} fill="url(#watchFill)" isAnimationActive={false} />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 self-center text-sm">
+        {stats.map(([k, v]) => (
+          <div key={k}>
+            <dt className="text-[0.6rem] uppercase tracking-[0.12em] text-olive">{k}</dt>
+            <dd className="tabular-nums text-ink">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }

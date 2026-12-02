@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getFundOverview, type OverviewFund } from "../api/overview";
 import { getAllocation, getNetWorthSeries, type DashboardAllocation, type NetWorthPoint } from "../api/dashboard";
 import { getCashFlowSummary, type CashFlowSummary } from "../api/cashflow";
@@ -22,11 +22,10 @@ export function useFundData(venue: TradingVenue) {
   const [pending, setPending] = useState<FundSource[]>([]);
   const [updated, setUpdated] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  const generation = useRef(0);
   const refresh = useCallback(() => setRevision(n => n + 1), []);
 
   useEffect(() => {
-    const current = ++generation.current;
+    let active = true;
     const loaders: { [K in FundSource]: () => Promise<FundPayloads[K]> } = {
       overview: getFundOverview, allocation: getAllocation, history: getNetWorthSeries, cashflow: getCashFlowSummary,
       accounts: getInstitutions, status: () => getTradingStatus(venue), positions: () => getTradingPositions(venue),
@@ -41,18 +40,18 @@ export function useFundData(venue: TradingVenue) {
       let timer: ReturnType<typeof setTimeout>;
       const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Source timed out")), 20000); });
       void Promise.race([loaders[key](), timeout]).then(value => {
-        if (generation.current === current) setData(prev => ({ ...prev, [key]: value }));
+        if (active) setData(prev => ({ ...prev, [key]: value }));
       }).catch(() => {
-        if (generation.current === current) setErrors(prev => [...prev, key]);
+        if (active) setErrors(prev => [...prev, key]);
       }).finally(() => {
         clearTimeout(timer);
-        if (generation.current === current) {
+        if (active) {
           setPending(prev => prev.filter(source => source !== key));
           setUpdated(new Date().toISOString());
         }
       });
     }
-    return () => { generation.current++; };
+    return () => { active = false; };
   }, [venue, revision]);
 
   useEffect(() => {

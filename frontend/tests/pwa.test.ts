@@ -5,11 +5,12 @@ import { test } from "node:test";
 
 const template = readFileSync(new URL("../scripts/service-worker.js", import.meta.url), "utf8");
 function worker() {
-  const handlers: Record<string, (event: any) => void> = {};
+  interface FetchEvent { request: { url: string; method: string; mode: string }; respondWith(response: Promise<Response>): void }
+  const handlers: Record<string, (event: FetchEvent) => void> = {};
   const writes: string[] = [];
   const cache = { match: async () => undefined, put: async (request: Request) => { writes.push(request.url); } };
   vm.runInNewContext(template.replace("__AURELIO_PRECACHE__", '["/index.html"]'), {
-    self: { location: { origin: "https://fund.example" }, addEventListener: (name: string, fn: (event: any) => void) => { handlers[name] = fn; } },
+    self: { location: { origin: "https://fund.example" }, addEventListener: (name: string, fn: (event: FetchEvent) => void) => { handlers[name] = fn; } },
     URL, Response,
     caches: { open: async () => cache, match: async () => new Response("offline shell") },
     fetch: async () => { throw new Error("offline"); },

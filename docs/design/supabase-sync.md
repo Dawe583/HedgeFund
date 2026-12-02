@@ -9,7 +9,8 @@ key is.
 
 ## What lives in Supabase
 
-Project: `Personal-OS` (SiteSpot org), `public` schema, tables
+Project: `HedgeFund` (SiteSpot org, ref `mrsjwspxcfnabwdvxjip`, region
+`eu-central-1`), `public` schema, tables
 `hf_sync_owners` / `hf_sync_records` / `hf_sync_ops` plus functions
 `hf_sync_push` / `hf_sync_pull`. SQL:
 `supabase/migrations/20261202150000_hf_sync.sql` — apply it once in the
@@ -55,12 +56,14 @@ chat/chain history.
 
 ```bash
 cd backend
-export SUPABASE_URL=https://zgzcerovjvzqgfphbjtk.supabase.co
+export SUPABASE_URL=https://mrsjwspxcfnabwdvxjip.supabase.co
 export SUPABASE_SERVICE_ROLE_KEY=...   # service key, not publishable
 
-uv run python -m app.hfsync status   # dirty rows, nothing moves
-uv run python -m app.hfsync push     # local -> Supabase
-uv run python -m app.hfsync pull     # Supabase -> local
+uv run python -m app.hfsync status           # dirty rows, nothing moves
+uv run python -m app.hfsync push             # local -> Supabase
+uv run python -m app.hfsync push --push-demo # ... plus the demo account/engine records
+uv run python -m app.hfsync pull             # Supabase -> local
+uv run python -m app.hfsync daemon           # push + pull every --interval seconds (default 300)
 ```
 
 `--source wealth|trading` restricts to one database. Local bookkeeping
@@ -71,18 +74,24 @@ last-seen revision.
 
 ## RPi4 (later)
 
-The Pi runs the same backend; its sync is the same two calls:
+The Pi runs the same backend; its live sync is the daemon —
+`python -m app.hfsync daemon` pushes then pulls every `--interval` seconds
+(default 300). Order matters inside each cycle (push first, so a conflict is
+reported against what you wrote rather than silently adopted); a failed
+cycle is logged and retried on the next tick.
 
-1. `pull` hydrates empty databases from the dataset (ids travel with the
-   records, so every device names the same rows the same way).
-2. Run, then `push` publishes what changed. A cron or the desk's supervisor
-   can call `python -m app.hfsync push && python -m app.hfsync pull` on a
-   schedule; order matters (push first, so a conflict is reported against
-   what you wrote rather than silently adopted).
+The one-command setup is the systemd unit
+`deploy/systemd/hedgefund-sync.service`, installed the same way as the other
+units and started with `sudo systemctl enable --now hedgefund-sync`. It
+reads `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and any
+`DATABASE_URL`/`TRADING_DATABASE_URL`/`HFSYNC_DATASET` overrides from
+`backend/.env`; the service key stays in that file (0600, the service
+user's), never in the repo or the browser.
 
-Conflicts resolve remote-wins on pull; `push` reports conflicts without
-overwriting the remote. The Pi needs `SUPABASE_URL`,
-`SUPABASE_SERVICE_ROLE_KEY` and `TRADING_PAPER_EQUITY_START` in its env.
+First hydration is a plain `pull`: ids travel with the records, so every
+device names the same rows the same way. Conflicts resolve remote-wins on
+pull; `push` reports conflicts without overwriting the remote. The Pi also
+wants `TRADING_PAPER_EQUITY_START` in its env.
 
 ## The €25,000 demo
 
@@ -91,4 +100,5 @@ ETFs/shares at "Demo Broker" + €3,000 cash at "Demo Bank") and a €12,000
 paper account (baseline equity point, `paper_account`/`engine_state`
 records), then pushes it all to Supabase. It refuses a non-empty database.
 `TRADING_PAPER_EQUITY_START=12000` keeps the desk's own start equity
-aligned.
+aligned. Where the databases are already seeded, `python -m app.hfsync push
+--push-demo` publishes just the `paper_account`/`engine_state` records.

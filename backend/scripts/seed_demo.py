@@ -90,17 +90,12 @@ def seed_trading(session) -> None:
 
 def cloud_records() -> list[dict]:
     """The pseudo-records that have no local table: the account the engine's
-    config stands behind, and the engine state a cold Pi reads first."""
-    now = dt.datetime.now(dt.UTC).isoformat()
-    return [
-        {"kind": "paper_account", "id": "main",
-         "data": {"currency": "EUR", "start_equity": PAPER_TOTAL, "equity": PAPER_TOTAL,
-                  "mode": "paper", "seeded_at": now}},
-        {"kind": "engine_state", "id": "config",
-         "data": {"paper_equity_start_eur": PAPER_TOTAL,
-                  "env": {"TRADING_PAPER_EQUITY_START": str(int(PAPER_TOTAL))},
-                  "note": "the desk reads its start equity from TRADING_PAPER_EQUITY_START"}},
-    ]
+    config stands behind, and the engine state a cold Pi reads first. The
+    definitions live in app.hfsync so `python -m app.hfsync push --push-demo`
+    publishes the same records."""
+    from app import hfsync
+    assert PAPER_TOTAL == hfsync.DEMO_PAPER_EQUITY_EUR
+    return hfsync.demo_records()
 
 
 def main() -> None:

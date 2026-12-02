@@ -205,3 +205,83 @@ def test_pull_skips_unknown_kinds(tmp_path, client, server):
         hfsync.ensure_sync_schema(engine)
         hfsync.pull(s, REGISTRY, client)
         assert s.get(SyncMeta, "last_pull_rev").value == "1"
+
+
+# ---------------------------------------------------------------------------
+# --push-demo and the daemon
+# ---------------------------------------------------------------------------
+
+def test_push_demo_publishes_pseudo_records(client, server):
+    assert hfsync.push_demo_records(client) == 2
+    account = server.records[("paper_account", "main")]["data"]
+    assert account["equity"] == 12000.0 and account["mode"] == "paper"
+    config = server.records[("engine_state", "config")]["data"]
+    assert config["env"]["TRADING_PAPER_EQUITY_START"] == "12000"
+
+
+def test_sync_once_pushes_then_pulls(tmp_path, client, server, monkeypatch):
+    engine = _wealth_db(tmp_path)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'w.db'}")
+    with Session(engine) as s:
+        _seed(s)
+    # another device wrote a record the pull half must adopt
+    server.records[("institutions", "9")] = {
+        "rev": 1, "data": {"id": 9, "name": "Remote Bank", "type": "bank",
+                           "notes": None, "created_at": "2026-12-02T00:00:00"}}
+    server.rev = 1
+    report = hfsync.sync_once(client, source="wealth")
+    assert report.pushed == 2 and report.pulled == 1
+    with Session(engine) as s:
+        from app.models import Institution
+        assert s.get(Institution, 9).name == "Remote Bank"
+
+
+def test_pull_hydrates_a_completely_empty_database(tmp_path, client, server, monkeypatch):
+    """The cold-Pi path: the file does not exist yet, the sync creates the
+    tables and lands the remote rows."""
+    server.records[("institutions", "9")] = {
+        "rev": 1, "data": {"id": 9, "name": "Hydrated Bank", "type": "bank",
+                           "notes": None, "created_at": "2026-12-02T00:00:00"}}
+    server.rev = 1
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'fresh.db'}")
+    report = hfsync.sync_once(client, source="wealth")
+    assert report.pulled == 1
+    with Session(create_engine(f"sqlite:///{tmp_path / 'fresh.db'}")) as s:
+        from app.models import Institution
+        assert s.get(Institution, 9).name == "Hydrated Bank"
+
+
+def test_daemon_survives_a_failed_cycle(tmp_path, client, monkeypatch):
+    engine = _wealth_db(tmp_path)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'w.db'}")
+    with Session(engine) as s:
+        _seed(s)
+    calls = {"n": 0}
+    real = hfsync.sync_once
+
+    def flaky(client_, source):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("supabase flaked")
+        return real(client_, source)
+
+    monkeypatch.setattr(hfsync, "sync_once", flaky)
+    hfsync.run_daemon(client, interval=0, source="wealth", cycles=2,
+                      sleep=lambda _s: None)
+    assert calls["n"] == 2  # cycle 2 ran and pushed, despite cycle 1 raising
+
+
+def test_demo_records_match_seed_script(tmp_path, client, server):
+    """`push --push-demo` and scripts/seed_demo.py must publish the same
+    pseudo-records — the demo dataset exists once, whichever command made it."""
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "seed_demo", Path(__file__).resolve().parent.parent / "scripts" / "seed_demo.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    cloud_records = mod.cloud_records
+    def stripped(records):
+        return [{**r, "data": {k: v for k, v in r["data"].items()
+                               if k != "seeded_at"}} for r in records]
+    assert stripped(hfsync.demo_records()) == stripped(cloud_records())

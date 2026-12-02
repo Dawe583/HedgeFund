@@ -26,10 +26,20 @@ export function useFundData(venue: TradingVenue) {
 
   useEffect(() => {
     let active = true;
+    // Some venue endpoints answer [] when their database is absent. Only a
+    // successful health read can distinguish that from a genuinely flat book.
+    const venueStatus = getTradingStatus(venue).then(status => {
+      if (!status.db_ok) throw new Error("Venue database is unavailable");
+      return status;
+    });
+    const venueSource = <T,>(read: () => Promise<T>) => async () => {
+      await venueStatus;
+      return read();
+    };
     const loaders: { [K in FundSource]: () => Promise<FundPayloads[K]> } = {
       overview: getFundOverview, allocation: getAllocation, history: getNetWorthSeries, cashflow: getCashFlowSummary,
-      accounts: getInstitutions, status: () => getTradingStatus(venue), positions: () => getTradingPositions(venue),
-      rails: () => getTradingRails(venue), registry: () => getTradingRegistry(venue), runs: getBacktestRuns, policy: getTradingRiskPolicy,
+      accounts: getInstitutions, status: () => venueStatus, positions: venueSource(() => getTradingPositions(venue)),
+      rails: venueSource(() => getTradingRails(venue)), registry: venueSource(() => getTradingRegistry(venue)), runs: getBacktestRuns, policy: getTradingRiskPolicy,
     };
     setData({});
     setErrors([]);

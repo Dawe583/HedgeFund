@@ -88,6 +88,7 @@
 .fund-strategy { padding:18px; border:1px solid var(--color-rule); background:var(--color-ground); }
 .fund-strategy h3 { font-family:var(--font-display); font-size:24px; margin:18px 0 5px; }
 .fund-filters { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-bottom:20px; }
+.fund-filters label { min-width:0; max-width:100%; }
 .fund-filters input,.fund-note-form input { padding:10px 12px; border:1px solid var(--color-rule); background:var(--color-ground); font-size:12px; min-width:0; max-width:100%; }
 .fund-filters input { width:250px; }
 .fund-attention button,.fund-playbook button { display:flex; align-items:center; gap:13px; width:100%; text-align:left; padding:17px 0; border-bottom:1px solid var(--color-hair); }

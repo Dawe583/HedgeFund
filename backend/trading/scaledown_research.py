@@ -46,10 +46,75 @@ def alpha_bench() -> str:
     return bench_results()
 
 
+def funding_snapshot(symbol: str = "BTCUSDT") -> str:
+    con = sqlite3.connect(f"file:{CANDLES}?mode=ro", uri=True)
+    rows = con.execute(
+        "select funding_time, rate, mark_price from funding_rates "
+        "where symbol=? order by funding_time desc limit 12",
+        (symbol,),
+    ).fetchall()
+    con.close()
+    if not rows:
+        return f"no funding rows for {symbol}"
+    return f"{symbol} funding last 12:\n" + "\n".join(
+        f"{t} rate={r} mark={m}" for t, r, m in reversed(rows)
+    )
+
+
+def watchlist_snapshot() -> str:
+    con = sqlite3.connect(f"file:{APP_DB}?mode=ro", uri=True)
+    rows = con.execute(
+        "select symbol, name, reason from watchlist_items "
+        "order by added_at desc limit 20"
+    ).fetchall()
+    con.close()
+    if not rows:
+        return "watchlist is empty"
+    return "watchlist:\n" + "\n".join(f"{s} | {n} | {r}" for s, n, r in rows)
+
+
+def backtest_summary() -> str:
+    con = sqlite3.connect(f"file:{APP_DB}?mode=ro", uri=True)
+    rows = con.execute(
+        "select strategy, symbol, timeframe, trades_n, win_rate, profit_factor, "
+        "sharpe, max_dd_pct, total_return_pct from backtest_runs "
+        "order by created_at desc limit 10"
+    ).fetchall()
+    con.close()
+    if not rows:
+        return "no backtest runs"
+    return "latest backtests:\n" + "\n".join(
+        f"{s} {sym} {tf} trades={n} win={w} pf={pf} sharpe={sh} dd={dd} ret={ret}"
+        for s, sym, tf, n, w, pf, sh, dd, ret in rows
+    )
+
+
+def engine_health() -> str:
+    con = sqlite3.connect(f"file:{APP_DB}?mode=ro", uri=True)
+    bots = con.execute(
+        "select name, running, mode, last_heartbeat, note from bot_status order by name"
+    ).fetchall()
+    positions = con.execute("select count(*) from open_positions").fetchone()[0]
+    trades = con.execute(
+        "select count(*), coalesce(sum(pnl), 0) from trades"
+    ).fetchone()
+    con.close()
+    lines = [f"{n} running={r} mode={m} heartbeat={h} note={note}" for n, r, m, h, note in bots]
+    return (
+        "engine health:\n"
+        + ("\n".join(lines) if lines else "no bot_status rows")
+        + f"\nopen_positions={positions} trades={trades[0]} realized_pnl={trades[1]}"
+    )
+
+
 DISPATCH = {
     "market_snapshot": market_snapshot,
     "family_verdicts": family_verdicts,
     "alpha_bench": alpha_bench,
+    "funding_snapshot": funding_snapshot,
+    "watchlist_snapshot": watchlist_snapshot,
+    "backtest_summary": backtest_summary,
+    "engine_health": engine_health,
 }
 
 TOOLS = [
@@ -80,6 +145,41 @@ TOOLS = [
         "function": {
             "name": "alpha_bench",
             "description": "The alpha bench results across research families.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "funding_snapshot",
+            "description": "Recent funding rates and mark prices for a symbol.",
+            "parameters": {
+                "type": "object",
+                "properties": {"symbol": {"type": "string"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "watchlist_snapshot",
+            "description": "The owner's watchlist names and reasons.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "backtest_summary",
+            "description": "The latest backtest runs and their metrics.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "engine_health",
+            "description": "Both paper engines, open positions and realized PnL.",
             "parameters": {"type": "object", "properties": {}},
         },
     },

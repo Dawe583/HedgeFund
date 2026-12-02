@@ -35,3 +35,22 @@ export async function getScaleDownStatus(): Promise<ScaleDownStatus> {
 export async function getScaleDownResearch(): Promise<ScaleDownResearch> {
   return (await api.get<ScaleDownResearch>("/api/scaledown/research")).data;
 }
+
+export interface CardFields {
+  amount?: string;
+  ticker?: string;
+  side?: string;
+  date?: string;
+}
+
+// POST /api/scaledown/card-fields — a validated proposal, never a write.
+export async function extractCardFields(text: string): Promise<CardFields | null> {
+  const response = await fetch("/api/scaledown/card-fields", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!response.ok) return null;
+  const body = (await response.json()) as { fields?: CardFields | null };
+  return body.fields ?? null;
+}

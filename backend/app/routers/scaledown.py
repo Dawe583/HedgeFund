@@ -24,6 +24,12 @@ exists, and the reply carries the answer, the tool's name, the bounded
 evidence it stood on and how long the turn took — never the prompt, never the
 key. With no key, or when `toolcall` returns no usable call, every field is
 null: an unconfigured desk answers "nothing", not an error page.
+
+The P3 routes are the same three habits one step further: `/portfolio-brief`
+and `/risk-brief` summarize facts `scaledown.tools` already reads, `/scenario`
+is arithmetic over the positions on record, and `/experiment` scores the eval
+loop's own golden cases under one prompt variant. None of them can reach an
+order, and each answers honestly with no key: no summary, zeros, or `disabled`.
 """
 
 from __future__ import annotations
@@ -39,6 +45,9 @@ from pydantic import BaseModel, Field, field_validator
 
 from scaledown import gateway
 from scaledown.store import DATA_DIR
+from scaledown import analyst
+from scaledown import prompt_lab
+from scaledown import scenario as scaledown_scenario
 from scaledown import tools as scaledown_tools
 
 router = APIRouter(prefix="/api/scaledown", tags=["scaledown"])
@@ -374,3 +383,83 @@ def research_run(request: ResearchRunRequest) -> dict:
     from trading import scaledown_multiagent
 
     return scaledown_multiagent.run(request.question)
+
+
+# --- P3: briefs, scenarios and the prompt lab --------------------------------
+#
+# Two reads, two posts. The briefs are written from the same read-only registry
+# `/ask` answers from; the scenario is arithmetic over positions on record; the
+# experiment scores the eval loop's own golden cases under one prompt. None of
+# them can place an order, and `scenario` holds no writer of a position at all.
+
+
+@router.get("/portfolio-brief")
+def portfolio_brief() -> dict:
+    """Net worth, its parts and the allocation, in a few sentences."""
+    return analyst.portfolio_brief()
+
+
+@router.get("/risk-brief")
+def risk_brief() -> dict:
+    """The declared rails, the killswitch and the last rail firings, briefly."""
+    return analyst.risk_brief()
+
+
+class ScenarioRequest(BaseModel):
+    """One shock, and the positions it may be applied to."""
+
+    shock_pct: float = Field(
+        ge=scaledown_scenario.MIN_SHOCK,
+        le=scaledown_scenario.MAX_SHOCK,
+        allow_inf_nan=False,
+    )
+    symbols: list[str] | None = Field(
+        default=None, max_length=scaledown_scenario.MAX_SYMBOLS
+    )
+
+    @field_validator("symbols")
+    @classmethod
+    def _tickers(cls, value: list[str] | None) -> list[str] | None:
+        """Each entry as the desk writes a ticker, or the whole body refused."""
+        if value is None:
+            return None
+        wanted: list[str] = []
+        for raw in value:
+            symbol = scaledown_tools._symbol(raw)
+            if symbol is None:
+                raise ValueError("symbols: give tickers, for example BTCUSDT")
+            wanted.append(symbol)
+        return wanted
+
+
+@router.post("/scenario")
+def scenario(request: ScenarioRequest) -> dict:
+    """What a shock would be worth, per position and in total. Writes no order."""
+    return scaledown_scenario.run(request.shock_pct, request.symbols)
+
+
+@router.get("/experiments")
+def experiments(limit: int = Query(20, ge=1, le=100)) -> dict:
+    """The kept prompt experiments, newest first, and the latest of them."""
+    return prompt_lab.recent(limit=limit)
+
+
+class ExperimentRequest(BaseModel):
+    """One variant, and how many golden cases it may be scored on."""
+
+    variant: str | None = Field(default=None, max_length=40)
+    cases: int | None = Field(default=None, ge=1, le=prompt_lab.MAX_CASES)
+
+    @field_validator("variant")
+    @classmethod
+    def _known(cls, value: str | None) -> str:
+        variant = (value or prompt_lab.DEFAULT_VARIANT).strip()
+        if variant not in prompt_lab.VARIANTS:
+            raise ValueError(f"unknown variant: {variant}")
+        return variant
+
+
+@router.post("/experiment")
+def experiment(request: ExperimentRequest) -> dict:
+    """Score the golden cases once under one prompt variant, and keep the run."""
+    return prompt_lab.run(request.variant, cases=request.cases)

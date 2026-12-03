@@ -274,11 +274,13 @@ export default function Dashboard() {
 
   useEffect(() => {
     void load();
+    const id = window.setInterval(() => void load(false), 15000);
+    return () => window.clearInterval(id);
   }, []);
 
-  async function load() {
-    setLoading(true);
-    setError(null);
+  async function load(showSpinner = true) {
+    if (showSpinner) setLoading(true);
+    if (showSpinner) setError(null);
     try {
       const [s, a, n, c] = await Promise.all([
         getSummary(),
@@ -290,10 +292,13 @@ export default function Dashboard() {
       setAllocation(a);
       setSeries(n);
       setCash(c);
+      setError(null);
     } catch (err) {
-      setError(apiError(err, "Could not load the dashboard. Is the backend running on :8000?"));
+      if (showSpinner) {
+        setError(apiError(err, "Could not load the dashboard. Is the backend running on :8000?"));
+      }
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
     }
   }
 

@@ -9,6 +9,8 @@ import { registerPwa } from './registerPwa.ts'
 // index.html chose the theme before the first paint; from here on it follows
 // the system and the reader's choice.
 followTheme()
+if (new URLSearchParams(window.location.search).get("kiosk") === "1") document.body.classList.add("kiosk");
+
 registerPwa()
 
 createRoot(document.getElementById('root')!).render(

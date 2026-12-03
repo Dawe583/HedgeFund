@@ -16,6 +16,7 @@ equity row, an account never photographed, a dollar the feed cannot convert
 from __future__ import annotations
 
 import datetime as dt
+import os
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, inspect, select
@@ -62,14 +63,16 @@ def _engine_equity(db: Session, on: str | None = None) -> schemas.OverviewTradin
     # frontend renders as such.
     ts = row.ts if isinstance(row.ts, dt.datetime) else None
     conv = fx.Converter(db, on=on)
+    currency = os.getenv("TRADING_PAPER_EQUITY_CURRENCY", "EUR")
     return schemas.OverviewTradingEquity(
         available=True,
         value=row.equity,
         # Strict conversion: `to_base` answers None when no rate exists, and
         # a dollar figure passed through as if it were euro would be the
         # wrong answer wearing the right one's clothes.
-        value_base=conv.to_base(row.equity, "USD"),
+        value_base=conv.to_base(row.equity, currency),
         as_of=ts.isoformat() if ts is not None else str(row.ts),
+        currency=currency,
     )
 
 

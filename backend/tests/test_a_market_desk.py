@@ -7,16 +7,20 @@ loud, which is the point.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app import market
 from app.main import app
+from app.routers import market as market_router
 
 
 @pytest.fixture()
 def client():
     market._clear_cache()
+    market_router._reset_rate_limit()
     return TestClient(app)
 
 
@@ -146,3 +150,106 @@ def test_recap_summary(client, monkeypatch):
     body = r.json()
     assert "trading higher" in body["summary"]
     assert body["gainers"][0]["symbol"] == "A"
+
+
+# --- What the cache keeps, and what it gives up ------------------------------
+
+
+def test_the_cache_keeps_a_thousand_answers(client):
+    """A long-running desk asks about more tickers than memory should hold:
+    the thousandth-and-first key pushes the oldest out instead of growing the
+    dict for as long as the process lives."""
+    for i in range(1001):
+        market._cached(f"cap:{i}", 60, lambda i=i: i)
+    assert market.cache_size() == 1000
+    assert "cap:0" not in market._cache
+    assert "cap:1000" in market._cache
+
+
+def test_a_provider_that_fails_keeps_the_stale_answer(client):
+    """The answer that has expired is still better than a 502: a provider
+    hiccup costs the screen its freshness, not its figures."""
+    market._cached("stale:price", 0.01, lambda: {"price": 1.0})
+    time.sleep(0.02)
+
+    def boom():
+        raise market.ProviderError("yahoo down")
+
+    assert market._cached("stale:price", 0.01, boom) == {"price": 1.0}
+
+
+def test_a_provider_that_fails_with_nothing_stale_still_raises(client):
+    """Stale-on-failure is not silence: with nothing to fall back on, the
+    error reaches the caller, which turns it into the 502 it always did."""
+
+    def boom():
+        raise market.ProviderError("yahoo down")
+
+    with pytest.raises(market.ProviderError, match="yahoo down"):
+        market._cached("stale:nothing", 0.01, boom)
+
+
+# --- The door: one address, 240 answers a minute -----------------------------
+
+
+def test_one_address_gets_240_answers_a_minute(client):
+    for _ in range(240):
+        assert client.get("/api/market/status").status_code == 200
+    r = client.get("/api/market/status")
+    assert r.status_code == 429
+    assert 1 <= int(r.headers["Retry-After"]) <= 60
+
+
+# --- /status: what each provider did, and how full the cache is --------------
+
+
+def test_status_says_what_each_provider_did_and_how_full_the_cache_is(client, monkeypatch):
+    def yahoo_down(query):
+        raise market.ProviderError("yahoo search down")
+
+    monkeypatch.setattr(market, "_fetch_yahoo_search", yahoo_down)
+    monkeypatch.setattr(
+        market, "_fetch_tv_search",
+        lambda q: [{"symbol": "AAPL", "name": "Apple", "exchange": "NASDAQ", "type": "stock"}],
+    )
+    before = {p["name"]: p for p in market.provider_status()["providers"]}
+
+    assert client.get("/api/market/search", params={"q": "apple"}).status_code == 200
+    r = client.get("/api/market/status")
+    assert r.status_code == 200
+    body = r.json()
+
+    providers = {p["name"]: p for p in body["providers"]}
+    assert providers["yahoo"]["fail"] == before.get("yahoo", {}).get("fail", 0) + 1
+    assert "yahoo search down" in providers["yahoo"]["lastError"]
+    assert providers["tradingview"]["ok"] == before.get("tradingview", {}).get("ok", 0) + 1
+    assert providers["tradingview"]["lastLatencyMs"] is not None
+    assert body["cacheSize"] == 1
+
+
+# --- The boundaries: a symbol is a symbol, a query is not a script -----------
+
+
+def test_quotes_refuse_a_symbol_with_characters_that_are_not_one(client):
+    r = client.get("/api/market/quotes", params={"symbols": "AAPL,<script>"})
+    assert r.status_code == 400
+
+
+def test_a_symbol_longer_than_32_is_refused(client):
+    r = client.get("/api/market/history/" + "A" * 33)
+    assert r.status_code == 400
+
+
+def test_a_search_query_longer_than_80_is_refused(client):
+    r = client.get("/api/market/search", params={"q": "a" * 81})
+    assert r.status_code == 400
+
+
+def test_the_symbols_the_desk_asks_for_are_symbols(client, monkeypatch):
+    """The index strip asks for these ten on every load, punctuation and all:
+    a boundary that refused one of them would empty the desk."""
+    monkeypatch.setattr(market, "get_quotes", lambda syms: [_quote(s) for s in syms])
+    symbols = "^GSPC,^IXIC,^DJI,^RUT,^VIX,EURUSD=X,GC=F,CL=F,BTC-USD,^TNX"
+    r = client.get("/api/market/quotes", params={"symbols": symbols})
+    assert r.status_code == 200
+    assert [q["symbol"] for q in r.json()] == symbols.split(",")

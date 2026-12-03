@@ -354,3 +354,28 @@ body.kiosk button[aria-label="Close the chat"] {
 body.kiosk main {
   padding-top: 0.5rem !important;
 }
+
+
+/* Terminal board: OpenTerminal's widget geometry, Aurelio's sheet chrome. */
+.terminal-grid .react-grid-item > .react-resizable-handle {
+  opacity: 0.35;
+}
+.terminal-grid .react-grid-item:hover > .react-resizable-handle {
+  opacity: 1;
+}
+.terminal-widget {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+.terminal-widget > section {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.terminal-drag {
+  cursor: move;
+  user-select: none;
+}

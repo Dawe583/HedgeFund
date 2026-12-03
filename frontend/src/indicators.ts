@@ -1,3 +1,5 @@
+/* Portions ported from OpenTerminal (https://github.com/ErTasselli/OpenTerminal), MIT — see THIRD_PARTY/README.md. */
+
 /* The desk's indicator math, ported from OpenTerminal (web/lib/indicators.ts)
    untouched in behaviour: every series is a point list in chart time so it can
    be laid on a lightweight-charts canvas next to the candles it came from. */

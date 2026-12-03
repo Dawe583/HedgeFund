@@ -6,18 +6,111 @@ here writes; a provider that has never answered is an empty list or a null,
 never an invented number.
 """
 
+# Portions ported from OpenTerminal (https://github.com/ErTasselli/OpenTerminal), MIT — see THIRD_PARTY/README.md.
+
 from __future__ import annotations
 
 import datetime as dt
 import logging
+import math
+import re
+import threading
+import time
+from collections import OrderedDict, deque
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app import market, schemas_market as sm
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/market", tags=["market"])
+
+# --------------------------------------------------------------------------
+# The door: 240 answers a minute per address
+# --------------------------------------------------------------------------
+
+# A screen of the desk asks a dozen endpoints on load and refreshes them on a
+# timer, so a reader never comes near this. A script polling the desk, or a
+# page stuck in a reload loop, does — and would spend the providers' patience
+# (Yahoo's 429 cooldown, Nasdaq's) for everyone sharing the address.
+RATE_LIMIT_PER_MINUTE = 240
+_RATE_WINDOW_S = 60.0
+# How many addresses are tracked at once. Past it the longest-idle address is
+# dropped, so a sweep from a thousand addresses cannot grow this dict forever.
+_RATE_MAX_ADDRESSES = 4096
+
+_hits: OrderedDict[str, deque[float]] = OrderedDict()
+_hits_lock = threading.Lock()
+
+
+def _rate_limit(request: Request) -> None:
+    """Count this request against its address, and refuse the 241st minute.
+
+    A dependency of every route in this router, so a new endpoint cannot
+    forget it. The 429 carries Retry-After: how long until the oldest hit in
+    the window leaves it."""
+    address = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    with _hits_lock:
+        hits = _hits.get(address)
+        if hits is None:
+            if len(_hits) >= _RATE_MAX_ADDRESSES:
+                _hits.popitem(last=False)
+            hits = _hits[address] = deque()
+        else:
+            _hits.move_to_end(address)
+        while hits and now - hits[0] >= _RATE_WINDOW_S:
+            hits.popleft()
+        if len(hits) >= RATE_LIMIT_PER_MINUTE:
+            raise HTTPException(
+                status_code=429,
+                detail=f"more than {RATE_LIMIT_PER_MINUTE} market requests a minute from this address",
+                headers={"Retry-After": str(math.ceil(_RATE_WINDOW_S - (now - hits[0])))},
+            )
+        hits.append(now)
+
+
+def _reset_rate_limit() -> None:
+    """Forget every address's hits. The tests start each case from a fresh
+    minute; nothing in the app calls it."""
+    with _hits_lock:
+        _hits.clear()
+
+
+# --------------------------------------------------------------------------
+# The boundaries: what a symbol and a query may be
+# --------------------------------------------------------------------------
+
+# A symbol is what a ticker looks like: letters, digits, and the punctuation
+# the sources themselves use (^GSPC, EURUSD=X, GC=F, BTC-USD, BRK-B). Anything
+# else is a 400 here rather than a provider URL built out of it.
+_SYMBOL_RE = re.compile(r"[A-Za-z0-9.^=_-]+")
+SYMBOL_MAX = 32
+# A query is words: what the reader types into the desk's search box, plus the
+# punctuation a company name carries.
+_QUERY_RE = re.compile(r"[\w .,'&+:/%$()-]+")
+QUERY_MAX = 80
+
+
+def _symbol(value: str) -> str:
+    s = value.strip()
+    if not (0 < len(s) <= SYMBOL_MAX and _SYMBOL_RE.fullmatch(s)):
+        raise HTTPException(status_code=400, detail=f"not a symbol: {value[:SYMBOL_MAX]!r}")
+    return s
+
+
+def _query(value: str) -> str:
+    q = value.strip()
+    if len(q) > QUERY_MAX or (q and not _QUERY_RE.fullmatch(q)):
+        raise HTTPException(status_code=400, detail=f"not a query: {value[:QUERY_MAX]!r}")
+    return q
+
+
+router = APIRouter(
+    prefix="/api/market",
+    tags=["market"],
+    dependencies=[Depends(_rate_limit)],
+)
 
 
 def _fail(e: Exception) -> HTTPException:
@@ -25,9 +118,17 @@ def _fail(e: Exception) -> HTTPException:
     return HTTPException(status_code=502, detail=str(e))
 
 
+@router.get("/status", response_model=sm.MarketStatus)
+def get_status() -> dict:
+    """What each provider in the desk's fallback chains has answered, and how
+    full the cache is. No provider is called: this is what the calls so far
+    left behind."""
+    return market.provider_status()
+
+
 @router.get("/quotes", response_model=list[sm.MarketQuote])
 def get_quotes(symbols: str = Query(...)) -> list[dict]:
-    syms = [s.strip() for s in symbols.split(",") if s.strip()][:60]
+    syms = [_symbol(s) for s in symbols.split(",") if s.strip()][:60]
     if not syms:
         raise HTTPException(status_code=400, detail="symbols required")
     try:
@@ -38,6 +139,7 @@ def get_quotes(symbols: str = Query(...)) -> list[dict]:
 
 @router.get("/history/{symbol}", response_model=list[sm.MarketCandle])
 def get_history(symbol: str, range: str = "6M") -> list[dict]:
+    symbol = _symbol(symbol)
     try:
         return market._cached(f"hist:{symbol}:{range}", 60, lambda: market.get_history(symbol, range))
     except market.ProviderError as e:
@@ -46,7 +148,8 @@ def get_history(symbol: str, range: str = "6M") -> list[dict]:
 
 @router.get("/search", response_model=list[sm.SearchResult])
 def search(q: str = Query(...)) -> list[dict]:
-    if not q.strip():
+    q = _query(q)
+    if not q:
         return []
     try:
         return market._cached(
@@ -65,6 +168,9 @@ def search(q: str = Query(...)) -> list[dict]:
 
 @router.get("/news", response_model=list[sm.NewsItem])
 def get_news(symbol: str | None = None, topic: str | None = None) -> list[dict]:
+    if symbol:
+        symbol = _symbol(symbol)
+    topic = _query(topic or "") or None
     try:
         if symbol:
             return market._cached(
@@ -93,7 +199,7 @@ def get_econ_calendar() -> list[dict]:
 
 @router.get("/options/{symbol}", response_model=sm.OptionChain)
 def get_options(symbol: str, date: int | None = None, expiry: str | None = None) -> dict:
-    sym = symbol.upper()
+    sym = _symbol(symbol).upper()
     try:
         return market._cached(
             f"options:{sym}:{date or expiry or 'first'}",
@@ -136,7 +242,7 @@ def get_crypto_global() -> dict:
 
 @router.get("/crypto/orderbook/{symbol}", response_model=sm.OrderBook)
 def get_order_book(symbol: str) -> dict:
-    sym = symbol.upper()
+    sym = _symbol(symbol).upper()
     if sym not in market.CRYPTO_SYMBOLS:
         raise HTTPException(status_code=400, detail="unsupported crypto symbol")
     try:
@@ -413,7 +519,7 @@ def get_recap() -> dict:
 
 @router.get("/calendar", response_model=list[sm.EarningsInfo])
 def get_calendar(symbols: str = Query(...)) -> list[dict]:
-    syms = [s.strip().upper() for s in symbols.split(",") if s.strip()][:30]
+    syms = [_symbol(s).upper() for s in symbols.split(",") if s.strip()][:30]
     if not syms:
         raise HTTPException(status_code=400, detail="symbols required")
     try:
@@ -424,7 +530,7 @@ def get_calendar(symbols: str = Query(...)) -> list[dict]:
 
 @router.get("/earnings-history/{symbol}", response_model=list[sm.EarningsSurprise])
 def get_earnings_history(symbol: str) -> list[dict]:
-    sym = symbol.upper()
+    sym = _symbol(symbol).upper()
 
     def build() -> list[dict]:
         surprises = market._fetch_nasdaq_earnings_surprise(sym)
@@ -460,7 +566,7 @@ def get_earnings_history(symbol: str) -> list[dict]:
 
 @router.get("/short-volume/{symbol}", response_model=sm.ShortVolume | None)
 def get_short_volume(symbol: str) -> dict | None:
-    sym = symbol.upper()
+    sym = _symbol(symbol).upper()
     try:
         day = market._cached("finra-shortvol-day", 6 * 3600, market.finra_latest_day)
         row = day.get(sym)
@@ -473,7 +579,7 @@ def get_short_volume(symbol: str) -> dict | None:
 
 @router.get("/insider/{symbol}", response_model=list[sm.InsiderTransaction])
 def get_insider(symbol: str) -> list[dict]:
-    sym = symbol.upper()
+    sym = _symbol(symbol).upper()
     try:
         return market._cached(f"insider:{sym}", 3600, lambda: market._fetch_edgar_insider(sym))
     except market.ProviderError as e:

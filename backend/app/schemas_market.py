@@ -4,6 +4,8 @@ Mirrors OpenTerminal's market router payloads so the ported frontend widgets
 read the same JSON. Camel-cased on the wire like the rest of the desk API.
 """
 
+# Portions ported from OpenTerminal (https://github.com/ErTasselli/OpenTerminal), MIT — see THIRD_PARTY/README.md.
+
 from __future__ import annotations
 
 import datetime as dt
@@ -255,3 +257,25 @@ class InsiderTransaction(BaseModel):
     price_per_share: float | None = None
     value: float | None = None
     shares_owned_after: float | None = None
+
+
+class ProviderStat(BaseModel):
+    """One source in a fallback chain: how often it answered, how fast, and
+    what it last said when it did not."""
+
+    model_config = MARKET_OUT
+
+    name: str
+    ok: int = 0
+    fail: int = 0
+    last_latency_ms: float | None = None
+    last_error: str | None = None
+    last_error_at: str | None = None
+
+
+class MarketStatus(BaseModel):
+    model_config = MARKET_OUT
+
+    providers: list[ProviderStat] = []
+    cache_size: int = 0
+    cache_cap: int = 0

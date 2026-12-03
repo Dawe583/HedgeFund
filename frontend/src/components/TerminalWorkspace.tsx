@@ -1,0 +1,416 @@
+import {
+  Component,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Responsive, WidthProvider, type Layouts } from "react-grid-layout";
+import "react-grid-layout/css/styles.css";
+import "react-resizable/css/styles.css";
+import { getQuotes, searchSymbols, type Quote, type SearchHit } from "../api/market";
+import { btnClass, inputClass } from "./ui";
+import {
+  Body,
+  Panel,
+  pct,
+  priceFmt,
+  thCls,
+  tdCls,
+  tone,
+  useFetch,
+} from "./desk/common";
+import MarketChart from "./desk/MarketChart";
+import {
+  CryptoPanel,
+  EarningsCalendarPanel,
+  EconCalendarPanel,
+  HeatmapPanel,
+  IndexTape,
+  MacroPanel,
+  NewsFeed,
+  OptionsPanel,
+  QuotePanel,
+  RecapPanel,
+  ScreenerPanel,
+  SectorsStrip,
+  SymbolExtras,
+} from "./desk/panels";
+
+const ResponsiveGrid = WidthProvider(Responsive);
+const LAYOUT_KEY = "aurelio-terminal-layout-v1";
+const WATCHLIST_KEY = "aurelio-terminal-watchlist-v1";
+const DEFAULT_WATCHLIST = ["AAPL", "MSFT", "NVDA", "BTC-USD", "ETH-USD"];
+
+const DEFAULT_LAYOUT: Layouts = {
+  lg: [
+    { i: "index", x: 0, y: 0, w: 12, h: 2 },
+    { i: "quote", x: 0, y: 2, w: 3, h: 5 },
+    { i: "chart", x: 3, y: 2, w: 6, h: 7 },
+    { i: "watchlist", x: 9, y: 2, w: 3, h: 5 },
+    { i: "news", x: 9, y: 7, w: 3, h: 6 },
+    { i: "screener", x: 0, y: 9, w: 6, h: 7 },
+    { i: "heatmap", x: 6, y: 9, w: 6, h: 7 },
+    { i: "crypto", x: 0, y: 16, w: 4, h: 5 },
+    { i: "macro", x: 4, y: 16, w: 4, h: 5 },
+    { i: "options", x: 8, y: 16, w: 4, h: 6 },
+    { i: "econ", x: 0, y: 21, w: 4, h: 5 },
+    { i: "earnings", x: 4, y: 21, w: 4, h: 5 },
+    { i: "insider", x: 8, y: 22, w: 4, h: 5 },
+    { i: "recap", x: 0, y: 26, w: 6, h: 5 },
+    { i: "sectors", x: 6, y: 26, w: 6, h: 3 },
+  ],
+};
+
+function readLayout(): Layouts {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Layouts) : null;
+    if (parsed?.lg?.length) return parsed;
+  } catch {
+    /* a broken saved layout is not a page failure */
+  }
+  return DEFAULT_LAYOUT;
+}
+
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() =>
+    typeof window === "undefined" ? false : window.matchMedia("(max-width: 700px)").matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 700px)");
+    const onChange = () => setNarrow(media.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
+}
+
+class WidgetBoundary extends Component<
+  { title: string; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed) {
+      return (
+        <Panel title={this.props.title}>
+          <div className="space-y-2 px-3 py-3 text-sm text-ink-soft">
+            <p>This panel could not render.</p>
+            <button className={btnClass} onClick={() => this.setState({ failed: false })}>
+              Try again
+            </button>
+          </div>
+        </Panel>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function Watchlist({
+  symbols,
+  onSymbols,
+  onPick,
+}: {
+  symbols: string[];
+  onSymbols: (next: string[]) => void;
+  onPick: (symbol: string) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const { data, failed, err } = useFetch(
+    () => (symbols.length ? getQuotes(symbols.join(",")) : Promise.resolve([] as Quote[])),
+    [symbols.join(",")],
+    15_000,
+  );
+  const add = () => {
+    const symbol = draft.trim().toUpperCase();
+    if (!symbol || symbols.includes(symbol)) return;
+    onSymbols([...symbols, symbol]);
+    setDraft("");
+  };
+  const remove = (symbol: string) => {
+    if (symbols.length === 1) return;
+    onSymbols(symbols.filter((item) => item !== symbol));
+  };
+  return (
+    <Panel title="Watchlist" note={`${symbols.length} symbols`}>
+      <div className="flex gap-2 border-b border-hair px-3 py-2">
+        <input
+          className={inputClass + " min-w-0 flex-1 py-1 text-xs"}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") add();
+          }}
+          placeholder="Add symbol"
+          aria-label="Add a symbol to the watchlist"
+        />
+        <button className={btnClass + " px-2 py-1 text-xs"} onClick={add}>
+          Add
+        </button>
+      </div>
+      <Body data={data} failed={failed} err={err}>
+        <table className="w-full border-collapse">
+          <thead>
+            <tr className="border-b border-hair">
+              <th className={thCls}>Symbol</th>
+              <th className={thCls + " text-right"}>Last</th>
+              <th className={thCls + " text-right"}>Change</th>
+              <th className={thCls} />
+            </tr>
+          </thead>
+          <tbody>
+            {(data ?? []).map((row) => (
+              <tr key={row.symbol} className="border-b border-hair last:border-0">
+                <td className={tdCls}>
+                  <button className="text-left font-medium hover:text-olive" onClick={() => onPick(row.symbol)}>
+                    {row.symbol}
+                  </button>
+                </td>
+                <td className={tdCls + " text-right"}>{priceFmt(row.price)}</td>
+                <td className={tdCls + " text-right " + tone(row.changePercent)}>{pct(row.changePercent)}</td>
+                <td className={tdCls + " text-right"}>
+                  <button
+                    className="text-ink-faint hover:text-down"
+                    aria-label={`Remove ${row.symbol}`}
+                    onClick={() => remove(row.symbol)}
+                  >
+                    ×
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Body>
+    </Panel>
+  );
+}
+
+function CommandPalette({
+  open,
+  onClose,
+  onPick,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onPick: (symbol: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setHits([]);
+    const timer = window.setTimeout(() => input.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const term = query.trim();
+    if (!term) {
+      setHits([]);
+      return;
+    }
+    setBusy(true);
+    const id = window.setTimeout(() => {
+      searchSymbols(term)
+        .then((rows) => setHits(rows.slice(0, 12)))
+        .catch(() => setHits([]))
+        .finally(() => setBusy(false));
+    }, 180);
+    return () => window.clearTimeout(id);
+  }, [open, query]);
+
+  if (!open) return null;
+  const pick = (symbol: string) => {
+    onPick(symbol);
+    onClose();
+  };
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-ink/30 px-4 pt-[12vh]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Search symbols"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-xl rounded-sm border border-rule bg-surface shadow-lg">
+        <div className="border-b border-hair p-3">
+          <input
+            ref={input}
+            className={inputClass + " w-full"}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") onClose();
+              if (event.key === "Enter" && hits[0]) pick(hits[0].symbol);
+            }}
+            placeholder="Search a symbol or company…"
+            aria-label="Search a symbol or company"
+          />
+        </div>
+        <div className="max-h-80 overflow-auto p-2">
+          {busy && <p className="px-2 py-3 text-sm text-ink-faint">Searching…</p>}
+          {!busy && query.trim() && hits.length === 0 && (
+            <p className="px-2 py-3 text-sm text-ink-faint">No matching symbol.</p>
+          )}
+          {hits.map((hit) => (
+            <button
+              key={`${hit.symbol}-${hit.exchange ?? ""}`}
+              className="flex w-full items-baseline gap-3 rounded-sm px-2 py-2 text-left hover:bg-tint"
+              onClick={() => pick(hit.symbol)}
+            >
+              <span className="font-medium">{hit.symbol}</span>
+              <span className="truncate text-sm text-ink-soft">{hit.name ?? ""}</span>
+              <span className="ml-auto text-[0.65rem] text-ink-faint">{hit.exchange ?? hit.type ?? ""}</span>
+            </button>
+          ))}
+        </div>
+        <div className="border-t border-hair px-3 py-2 text-[0.65rem] text-ink-faint">
+          Enter picks the first result · Esc closes
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function TerminalWorkspace() {
+  const [symbol, setSymbol] = useState("AAPL");
+  const [layouts, setLayouts] = useState<Layouts>(readLayout);
+  const [palette, setPalette] = useState(false);
+  const [symbols, setSymbols] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(WATCHLIST_KEY);
+      const parsed = raw ? (JSON.parse(raw) as string[]) : null;
+      return Array.isArray(parsed) && parsed.length ? parsed : DEFAULT_WATCHLIST;
+    } catch {
+      return DEFAULT_WATCHLIST;
+    }
+  });
+  const narrow = useNarrow();
+
+  useEffect(() => {
+    localStorage.setItem(WATCHLIST_KEY, JSON.stringify(symbols));
+  }, [symbols]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPalette(true);
+      }
+      if (event.key === "Escape") setPalette(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const saveLayout = useCallback((_current: unknown, all: Layouts) => {
+    setLayouts(all);
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(all));
+    } catch {
+      /* private mode: the board still works, it just will not remember */
+    }
+  }, []);
+
+  const widgets: { id: string; title: string; node: ReactNode }[] = [
+    { id: "index", title: "Index tape", node: <IndexTape /> },
+    { id: "quote", title: "Quote", node: <QuotePanel symbol={symbol} /> },
+    { id: "chart", title: "Chart", node: <MarketChart symbol={symbol} /> },
+    {
+      id: "watchlist",
+      title: "Watchlist",
+      node: <Watchlist symbols={symbols} onSymbols={setSymbols} onPick={setSymbol} />,
+    },
+    { id: "news", title: "News", node: <NewsFeed symbol={symbol} /> },
+    { id: "screener", title: "Screener", node: <ScreenerPanel onPick={setSymbol} /> },
+    { id: "heatmap", title: "Heatmap", node: <HeatmapPanel /> },
+    { id: "crypto", title: "Crypto", node: <CryptoPanel onPick={setSymbol} /> },
+    { id: "macro", title: "Macro", node: <MacroPanel /> },
+    { id: "options", title: "Options", node: <OptionsPanel symbol={symbol} /> },
+    { id: "econ", title: "Economic calendar", node: <EconCalendarPanel /> },
+    { id: "earnings", title: "Earnings calendar", node: <EarningsCalendarPanel /> },
+    { id: "insider", title: "Insider & short volume", node: <SymbolExtras symbol={symbol} /> },
+    { id: "recap", title: "Recap", node: <RecapPanel /> },
+    { id: "sectors", title: "Sectors", node: <SectorsStrip /> },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-[0.65rem] font-medium uppercase tracking-[0.14em] text-olive">Terminal</p>
+          <h1 className="font-display text-3xl tracking-tight text-ink sm:text-4xl">Board</h1>
+          <p className="mt-1 max-w-2xl text-sm text-ink-soft">
+            The whole market, arranged the way you read it. Drag a panel by its grip; the layout stays
+            in this browser.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button className={btnClass + " px-3 py-1.5 text-xs"} onClick={() => setPalette(true)}>
+            Search <kbd className="ml-1 text-[0.65rem] opacity-70">⌘K</kbd>
+          </button>
+          <button
+            className="rounded-sm border border-rule px-3 py-1.5 text-xs text-ink-soft hover:text-ink"
+            onClick={() => {
+              setLayouts(DEFAULT_LAYOUT);
+              localStorage.removeItem(LAYOUT_KEY);
+            }}
+          >
+            Reset layout
+          </button>
+          <span className="text-xs text-ink-faint">
+            Active: <strong className="font-medium text-ink">{symbol}</strong>
+          </span>
+        </div>
+      </div>
+
+      {narrow ? (
+        <div className="space-y-4">
+          {widgets.map((widget) => (
+            <WidgetBoundary key={widget.id} title={widget.title}>
+              {widget.node}
+            </WidgetBoundary>
+          ))}
+        </div>
+      ) : (
+        <ResponsiveGrid
+          className="terminal-grid -mx-2"
+          layouts={layouts}
+          breakpoints={{ lg: 1200, md: 900, sm: 600, xs: 0 }}
+          cols={{ lg: 12, md: 12, sm: 12, xs: 12 }}
+          rowHeight={30}
+          margin={[8, 8]}
+          draggableHandle=".terminal-drag"
+          onLayoutChange={saveLayout}
+          compactType="vertical"
+        >
+          {widgets.map((widget) => (
+            <div key={widget.id} className="terminal-widget">
+              <div className="terminal-drag flex items-center justify-between border-b border-hair bg-tint px-2 py-1 text-[0.6rem] uppercase tracking-[0.12em] text-ink-faint">
+                <span className="truncate">{widget.title}</span>
+                <span aria-hidden="true">⠿</span>
+              </div>
+              <WidgetBoundary title={widget.title}>{widget.node}</WidgetBoundary>
+            </div>
+          ))}
+        </ResponsiveGrid>
+      )}
+
+      <CommandPalette open={palette} onClose={() => setPalette(false)} onPick={setSymbol} />
+    </div>
+  );
+}

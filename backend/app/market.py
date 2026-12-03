@@ -20,16 +20,20 @@ Sources (all keyless):
 - RSS feeds (Yahoo per-symbol headlines, Google News top stories)
 """
 
+# Portions ported from OpenTerminal (https://github.com/ErTasselli/OpenTerminal), MIT — see THIRD_PARTY/README.md.
+
 from __future__ import annotations
 
 import datetime as dt
 import logging
 import math
+import os
 import random
 import re
 import threading
 import time
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 
@@ -55,8 +59,15 @@ _UA_POOL = [
 ]
 
 UA = random.choice(_UA_POOL)
-_SEC_UA = "AurelioDesk hedgefund@localhost"
 _TIMEOUT = httpx.Timeout(15.0)
+
+
+def _sec_ua() -> str:
+    """SEC asks every caller to name a contact, and refuses the ones that do
+    not. Read per call so a contact set after import (backend/.env) is the one
+    sent, and say plainly when none is configured rather than invent one."""
+    contact = os.environ.get("SEC_EDGAR_CONTACT", "").strip()
+    return f"AurelioDesk {contact}" if contact else "AurelioDesk SEC_EDGAR_CONTACT unset"
 
 
 def _http_get(url: str, headers: dict[str, str] | None = None) -> httpx.Response:
@@ -99,20 +110,49 @@ def _http_post_json(url: str, body: dict, headers: dict[str, str] | None = None)
 # TTL cache — process-local, like OpenTerminal's
 # --------------------------------------------------------------------------
 
-_cache: dict[str, tuple[float, Any]] = {}
+# Bounded: the desk asks about whatever tickers the reader opens, and an
+# unbounded dict would keep every one of them for as long as the process
+# lives. A thousand keys is several screens' worth of answers; the oldest goes
+# first, which is the one a reader has moved on from.
+CACHE_MAX = 1000
+
+_cache: OrderedDict[str, tuple[float, Any]] = OrderedDict()
 _cache_lock = threading.Lock()
+_MISSING = object()
 
 
 def _cached(key: str, ttl_s: float, fn: Callable[[], Any]) -> Any:
+    """`fn()`'s answer, kept `ttl_s` seconds.
+
+    An expired answer is not thrown away when `fn` then fails: a provider
+    hiccup costs the screen its freshness, not its figures. Only a key that
+    never had an answer re-raises."""
     now = time.monotonic()
     with _cache_lock:
         hit = _cache.get(key)
         if hit and now - hit[0] < ttl_s:
+            _cache.move_to_end(key)
             return hit[1]
-    value = fn()
+        stale = hit[1] if hit is not None else _MISSING
+    try:
+        value = fn()
+    except Exception:
+        if stale is _MISSING:
+            raise
+        logger.warning("market cache: %s serves its stale answer, provider failed", key)
+        return stale
     with _cache_lock:
         _cache[key] = (now, value)
+        _cache.move_to_end(key)
+        while len(_cache) > CACHE_MAX:
+            _cache.popitem(last=False)
     return value
+
+
+def cache_size() -> int:
+    """How many answers are held right now, for `/api/market/status`."""
+    with _cache_lock:
+        return len(_cache)
 
 
 def _clear_cache() -> None:
@@ -120,14 +160,56 @@ def _clear_cache() -> None:
         _cache.clear()
 
 
+# --------------------------------------------------------------------------
+# Provider stats — what each source in a fallback chain did, and how fast
+# --------------------------------------------------------------------------
+
+_provider_stats: dict[str, dict] = {}
+_provider_lock = threading.Lock()
+
+
+def _record_provider(name: str, ok: bool, latency_ms: float, error: str | None = None) -> None:
+    with _provider_lock:
+        stat = _provider_stats.setdefault(
+            name,
+            {
+                "name": name,
+                "ok": 0,
+                "fail": 0,
+                "last_latency_ms": None,
+                "last_error": None,
+                "last_error_at": None,
+            },
+        )
+        if ok:
+            stat["ok"] += 1
+        else:
+            stat["fail"] += 1
+            stat["last_error"] = (error or "")[:300]
+            stat["last_error_at"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        stat["last_latency_ms"] = round(latency_ms, 1)
+
+
+def provider_status() -> dict:
+    """Every provider a fallback chain has tried, by name, with what it
+    answered and how long it took; plus how full the cache is. Read-only."""
+    with _provider_lock:
+        providers = [dict(s) for s in sorted(_provider_stats.values(), key=lambda s: s["name"])]
+    return {"providers": providers, "cache_size": cache_size(), "cache_cap": CACHE_MAX}
+
+
 def _with_fallback(providers: Iterable[tuple[str, Callable[[], Any]]]) -> Any:
     errors = []
     for name, fn in providers:
+        started = time.monotonic()
         try:
-            return fn()
+            value = fn()
         except Exception as e:  # noqa: BLE001 — fallback is the contract
+            _record_provider(name, False, (time.monotonic() - started) * 1000, f"{name}: {e}")
             errors.append(f"{name}: {e}")
             continue
+        _record_provider(name, True, (time.monotonic() - started) * 1000)
+        return value
     raise ProviderError("; ".join(errors) if errors else "no providers")
 
 
@@ -1172,7 +1254,7 @@ _edgar_ticker_map: dict[str, str] | None = None
 
 
 def _fetch_edgar(url: str) -> Any:
-    res = httpx.get(url, headers={"User-Agent": _SEC_UA, "Accept": "application/json"}, timeout=_TIMEOUT)
+    res = httpx.get(url, headers={"User-Agent": _sec_ua(), "Accept": "application/json"}, timeout=_TIMEOUT)
     if res.status_code != 200:
         raise ProviderError(f"sec edgar {res.status_code} for {url}")
     return res.json()
@@ -1213,7 +1295,7 @@ def _edgar_parse_form4(cik: str, filing: dict) -> list[dict]:
     accession = filing["accessionNumber"].replace("-", "")
     filename = filing["primaryDocument"].split("/")[-1]
     url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession}/{filename}"
-    res = httpx.get(url, headers={"User-Agent": _SEC_UA}, timeout=_TIMEOUT)
+    res = httpx.get(url, headers={"User-Agent": _sec_ua()}, timeout=_TIMEOUT)
     if res.status_code != 200:
         return []
     try:

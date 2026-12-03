@@ -1,3 +1,4 @@
+/* Portions ported from OpenTerminal (https://github.com/ErTasselli/OpenTerminal), MIT — see THIRD_PARTY/README.md. */
 import { useMemo, useState } from "react";
 import { Treemap, ResponsiveContainer } from "recharts";
 import {

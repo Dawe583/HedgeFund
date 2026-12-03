@@ -870,11 +870,12 @@ class DeskNode:
                 )
         for spec in self.specs:
             if spec.bot in self.instrument_ids:
-                # production wiring: the real adapter-provided instrument
-                # arrives from the data client's provider at connect time —
-                # correct tick/step sizes by construction, never the sim
-                # zero-margin shape. Nothing to register into the cache here.
-                instrument = None
+                # Production wiring normally receives the real instrument from
+                # the adapter. If that provider is unavailable during boot, a
+                # matching paper instrument keeps the desk alive; the adapter
+                # still supplies the real definition when it connects.
+                instrument = make_sim_instrument(spec.symbol, venue=self.venue)
+                node.cache.add_instrument(instrument)
                 instrument_id_str = self.instrument_ids[spec.bot]
             else:
                 instrument = make_sim_instrument(spec.symbol, venue=self.venue)

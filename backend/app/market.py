@@ -164,6 +164,11 @@ def _clear_cache() -> None:
 # Provider stats — what each source in a fallback chain did, and how fast
 # --------------------------------------------------------------------------
 
+KNOWN_PROVIDERS = (
+    "nasdaq", "yahoo", "stooq", "tradingview", "fred", "ecb",
+    "binance", "coingecko", "hyperliquid", "news", "econcalendar", "finra", "secedgar",
+)
+
 _provider_stats: dict[str, dict] = {}
 _provider_lock = threading.Lock()
 
@@ -194,8 +199,40 @@ def provider_status() -> dict:
     """Every provider a fallback chain has tried, by name, with what it
     answered and how long it took; plus how full the cache is. Read-only."""
     with _provider_lock:
-        providers = [dict(s) for s in sorted(_provider_stats.values(), key=lambda s: s["name"])]
-    return {"providers": providers, "cache_size": cache_size(), "cache_cap": CACHE_MAX}
+        observed = {s["name"]: dict(s) for s in _provider_stats.values()}
+    providers = []
+    for name in KNOWN_PROVIDERS:
+        stat = observed.pop(name, {
+            "name": name, "ok": 0, "fail": 0,
+            "last_latency_ms": None, "last_error": None, "last_error_at": None,
+        })
+        stat["state"] = "unknown" if stat["ok"] + stat["fail"] == 0 else (
+            "ok" if stat["fail"] == 0 else "degraded"
+        )
+        providers.append(stat)
+    for stat in observed.values():
+        stat["state"] = "unknown" if stat["ok"] + stat["fail"] == 0 else (
+            "ok" if stat["fail"] == 0 else "degraded"
+        )
+        providers.append(stat)
+    return {"providers": sorted(providers, key=lambda s: s["name"]), "cache_size": cache_size(), "cache_cap": CACHE_MAX}
+
+
+def probe_providers() -> dict:
+    """Ask one cheap question of each family so /status is useful before the
+    desk has been used. Errors are recorded, never raised."""
+    probes = (
+        ("quotes", lambda: get_quotes(["AAPL"])),
+        ("news", lambda: _fetch_top_news("stock market")),
+        ("crypto", lambda: _fetch_coingecko_markets(5)),
+        ("macro", lambda: fred_latest("DGS10")),
+    )
+    for _name, fn in probes:
+        try:
+            fn()
+        except Exception:  # noqa: BLE001 — the status endpoint reports, never crashes
+            continue
+    return provider_status()
 
 
 def _with_fallback(providers: Iterable[tuple[str, Callable[[], Any]]]) -> Any:
@@ -214,6 +251,11 @@ def _with_fallback(providers: Iterable[tuple[str, Callable[[], Any]]]) -> Any:
 
 
 def _num(v: Any) -> float | None:
+    if isinstance(v, str):
+        try:
+            v = float(v.strip())
+        except ValueError:
+            return None
     return float(v) if isinstance(v, (int, float)) and math.isfinite(v) else None
 
 
@@ -1403,16 +1445,112 @@ def _vix_history(range_key: str) -> list[dict]:
     ]
 
 
+_HL_INFO = "https://api.hyperliquid.xyz/info"
+
+
+def _crypto_base(symbol: str) -> str:
+    return symbol.upper().replace("-USD", "").replace("USDT", "")
+
+
+def _is_crypto_symbol(symbol: str) -> bool:
+    return _crypto_base(symbol) in CRYPTO_SYMBOLS
+
+
+def _hyperliquid_contexts() -> dict[str, dict]:
+    data = _http_post_json(_HL_INFO, {"type": "metaAndAssetCtxs"})
+    meta, contexts = data[0], data[1]
+    return {row["name"]: ctx for row, ctx in zip(meta.get("universe", []), contexts)}
+
+
+def _fetch_hyperliquid_quote(symbol: str) -> dict:
+    coin = _crypto_base(symbol)
+    ctx = _hyperliquid_contexts().get(coin)
+    if ctx is None:
+        raise ProviderError(f"hyperliquid has no {coin}")
+    mark = _num(ctx.get("markPx"))
+    prev = _num(ctx.get("prevDayPx"))
+    change = (mark - prev) if mark is not None and prev is not None else None
+    return {
+        "symbol": symbol.upper(),
+        "name": coin,
+        "price": mark,
+        "change": change,
+        "changePercent": (change / prev * 100) if change is not None and prev else None,
+        "open": None,
+        "high": None,
+        "low": None,
+        "previousClose": prev,
+        "bid": None,
+        "ask": None,
+        "volume": _num(ctx.get("dayNtlVlm")),
+        "avgVolume": None,
+        "marketCap": None,
+        "pe": None,
+        "eps": None,
+        "dividendYield": None,
+        "week52High": None,
+        "week52Low": None,
+        "beta": None,
+        "sharesOutstanding": None,
+        "currency": "USD",
+        "exchange": "Hyperliquid",
+        "marketState": "perp",
+        "time": dt.datetime.now(dt.UTC).timestamp(),
+        "source": "hyperliquid",
+    }
+
+
+def _fetch_hyperliquid_history(symbol: str, range_key: str) -> list[dict]:
+    coin = _crypto_base(symbol)
+    interval = "1h" if range_key in ("1D", "5D", "1M") else "1d"
+    days = {"1D": 2, "5D": 7, "1M": 35, "6M": 190, "YTD": 370, "1Y": 370, "5Y": 1900, "MAX": 4000}.get(range_key, 190)
+    start = int((dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).timestamp() * 1000)
+    data = _http_post_json(_HL_INFO, {"type": "candleSnapshot", "req": {
+        "coin": coin, "interval": interval, "startTime": start,
+    }})
+    if not isinstance(data, list) or not data:
+        raise ProviderError(f"hyperliquid returned no candles for {coin}")
+    return [
+        {"time": int(row["t"] / 1000), "open": float(row["o"]), "high": float(row["h"]),
+         "low": float(row["l"]), "close": float(row["c"]), "volume": float(row.get("v") or 0)}
+        for row in data
+    ]
+
+
+def get_funding() -> list[dict]:
+    """Perp funding and open interest straight from the venue the paper desks
+    trade on. One batched call; no per-symbol fan-out."""
+    rows = []
+    for coin, ctx in _hyperliquid_contexts().items():
+        rows.append({
+            "symbol": coin,
+            "funding": _num(ctx.get("funding")),
+            "openInterest": _num(ctx.get("openInterest")),
+            "markPrice": _num(ctx.get("markPx")),
+            "oraclePrice": _num(ctx.get("oraclePx")),
+            "dayVolume": _num(ctx.get("dayNtlVlm")),
+            "premium": _num(ctx.get("premium")),
+        })
+    return rows
+
+
 def get_quotes(symbols: list[str]) -> list[dict]:
     out = []
-    crypto = [s for s in symbols if s.upper() in CRYPTO_SYMBOLS]
-    rest = [s for s in symbols if s.upper() not in CRYPTO_SYMBOLS]
+    crypto = [s for s in symbols if _is_crypto_symbol(s)]
+    rest = [s for s in symbols if not _is_crypto_symbol(s)]
     if crypto:
         for s in crypto:
-            try:
-                out.append(_fetch_binance_quote(s))
-            except Exception:
-                continue
+            for name, fn in (
+                ("hyperliquid", lambda s=s: _fetch_hyperliquid_quote(s)),
+                ("binance", lambda s=s: _fetch_binance_quote(s)),
+            ):
+                started = time.monotonic()
+                try:
+                    out.append(fn())
+                    _record_provider(name, True, (time.monotonic() - started) * 1000)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    _record_provider(name, False, (time.monotonic() - started) * 1000, f"{name}: {e}")
     if rest:
         vix = [s for s in rest if _is_vix(s)]
         others = [s for s in rest if not _is_vix(s)]
@@ -1430,13 +1568,18 @@ def get_quotes(symbols: list[str]) -> list[dict]:
             except Exception:
                 missing = others
             for s in missing:
-                try:
-                    out.append(_fetch_yahoo_quote_from_chart(s))
-                except Exception:
+                for name, fn in (
+                    ("nasdaq", lambda s=s: _fetch_nasdaq_quote(s)),
+                    ("yahoo", lambda s=s: _fetch_yahoo_quote_from_chart(s)),
+                    ("stooq", lambda s=s: _fetch_stooq_quote(s)),
+                ):
+                    started = time.monotonic()
                     try:
-                        out.append(_fetch_stooq_quote(s))
-                    except Exception:
-                        continue
+                        out.append(fn())
+                        _record_provider(name, True, (time.monotonic() - started) * 1000)
+                        break
+                    except Exception as e:  # noqa: BLE001
+                        _record_provider(name, False, (time.monotonic() - started) * 1000, f"{name}: {e}")
     return out
 
 
@@ -1459,8 +1602,11 @@ def _yahoo_range(range_key: str) -> tuple[str, str]:
 def get_history(symbol: str, range_key: str) -> list[dict]:
     if _is_vix(symbol):
         return _vix_history(range_key)
-    if symbol.upper() in CRYPTO_SYMBOLS:
-        return _fetch_binance_history(symbol, range_key)
+    if _is_crypto_symbol(symbol):
+        return _with_fallback([
+            ("hyperliquid", lambda: _fetch_hyperliquid_history(symbol, range_key)),
+            ("binance", lambda: _fetch_binance_history(symbol, range_key)),
+        ])
     range_, interval = _yahoo_range(range_key)
     return _with_fallback(
         [

@@ -56,6 +56,24 @@ def control_strategies() -> dict:
     }
 
 
+def paper_experiments() -> dict:
+    """Explicit paper-only experiments. They are not controls and not
+    validated alpha: registration writes state paper with a paper_only
+    marker, and the lifecycle refuses promotion."""
+    from trading.bots.data_momentum import DataMomentum
+
+    return {
+        "datamom": {
+            "key": "datamom",
+            "cls": DataMomentum,
+            "name": "DataMomentum",
+            "timeframe": "1h",
+            "symbols": ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
+            "description": "Paper-only EMA spread allocator — not validated alpha.",
+        }
+    }
+
+
 def resolve_roster_specs(session_factory) -> list:
     """The desk's roster IS the lifecycle registry: every strategy version in
     state `paper` becomes one DeskSpec per universe symbol, parameters and
@@ -79,6 +97,8 @@ def resolve_roster_specs(session_factory) -> list:
             # not an alpha candidate — the control catalog is the only other
             # thing the lifecycle may lawfully hold in paper
             catalog = control_strategies().get(entry["key"])
+        if catalog is None:
+            catalog = paper_experiments().get(entry["key"])
         if catalog is None:
             log.error(
                 "registered version %s v%d references catalog key %r which no longer exists — skipped, never silently traded",

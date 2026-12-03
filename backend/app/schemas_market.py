@@ -266,6 +266,7 @@ class ProviderStat(BaseModel):
     model_config = MARKET_OUT
 
     name: str
+    state: str = "unknown"
     ok: int = 0
     fail: int = 0
     last_latency_ms: float | None = None

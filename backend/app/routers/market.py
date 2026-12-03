@@ -20,7 +20,7 @@ from collections import OrderedDict, deque
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app import market, schemas_market as sm
+from app import market, market_data, schemas_market as sm
 
 logger = logging.getLogger(__name__)
 
@@ -118,12 +118,34 @@ def _fail(e: Exception) -> HTTPException:
     return HTTPException(status_code=502, detail=str(e))
 
 
+@router.get("/funding")
+def get_funding() -> list[dict]:
+    """Hyperliquid perp funding, open interest and mark/oracle prices."""
+    try:
+        return market.get_funding()
+    except market.ProviderError as e:
+        raise _fail(e)
+
+
+@router.get("/allocation")
+def get_allocation() -> dict:
+    """Paper-only target weights from the collector's snapshots. No order path."""
+    return market_data.allocation()
+
+
+@router.get("/collected")
+def get_collected(kind: str | None = None, symbol: str | None = None, limit: int = 50) -> dict:
+    """Latest snapshots written by the 24/7 collector. Read-only; an empty
+    list means the collector has not run yet, not that the market is empty."""
+    return {"items": market_data.latest(kind, symbol, limit)}
+
+
 @router.get("/status", response_model=sm.MarketStatus)
-def get_status() -> dict:
+def get_status(probe: bool = False) -> dict:
     """What each provider in the desk's fallback chains has answered, and how
     full the cache is. No provider is called: this is what the calls so far
     left behind."""
-    return market.provider_status()
+    return market.probe_providers() if probe else market.provider_status()
 
 
 @router.get("/quotes", response_model=list[sm.MarketQuote])

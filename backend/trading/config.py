@@ -25,6 +25,7 @@ class Settings(BaseSettings):
 
     # Paper account
     paper_equity_start: float = 1_000.0
+    paper_equity_currency: str = "USD"
     default_leverage: float = 5.0  # perp margin math: margin = notional / leverage
 
     # Risk rails (hard limits) — turbo-tuned: more trades, wider rails.

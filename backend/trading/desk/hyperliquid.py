@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from math import isfinite
 
@@ -52,13 +53,17 @@ def instrument_id(symbol: str) -> str:
 def closed_candles(symbol: str, timeframe: str, start_ms: int, end_ms: int) -> list[dict]:
     """Return only complete cells in [start, end); never substitute another market."""
     interval_ms = TF_MS_HL[timeframe]
-    response = httpx.post(
-        INFO_URL,
-        json={"type": "candleSnapshot", "req": {
-            "coin": symbol, "interval": timeframe, "startTime": start_ms, "endTime": end_ms,
-        }},
-        timeout=httpx.Timeout(10, connect=5),
-    )
+    for attempt in range(4):
+        response = httpx.post(
+            INFO_URL,
+            json={"type": "candleSnapshot", "req": {
+                "coin": symbol, "interval": timeframe, "startTime": start_ms, "endTime": end_ms,
+            }},
+            timeout=httpx.Timeout(10, connect=5),
+        )
+        if response.status_code < 500:
+            break
+        time.sleep(1.5 ** attempt)
     response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, list):
@@ -81,9 +86,13 @@ def closed_candles(symbol: str, timeframe: str, start_ms: int, end_ms: int) -> l
 def seed_history(symbol: str, timeframe: str) -> list[dict]:
     interval_ms = TF_MS_HL[timeframe]
     end_ms = ((datetime.now(UTC) - EPOCH) // MS) // interval_ms * interval_ms
-    rows = closed_candles(symbol, timeframe, end_ms - 1500 * interval_ms, end_ms)
+    try:
+        rows = closed_candles(symbol, timeframe, end_ms - 1500 * interval_ms, end_ms)
+    except Exception as exc:  # noqa: BLE001 — the live feed can warm up after boot
+        log.warning("seed history unavailable for %s %s: %s", symbol, timeframe, exc)
+        return []
     if len(rows) < MIN_WARMUP_BARS:
-        raise ValueError(f"{symbol} {timeframe}: need at least {MIN_WARMUP_BARS} closed Hyperliquid candles for warm-up")
+        log.warning("%s %s: only %s warm-up candles; the live feed will fill the frame", symbol, timeframe, len(rows))
     return rows
 
 

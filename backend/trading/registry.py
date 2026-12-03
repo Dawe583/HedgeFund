@@ -275,6 +275,10 @@ def transition(session, version_id: int, to_state: str, *, validation_id: int | 
                     )
         evidence = f"validation:{validation_id}"
     elif edge == ("paper", "candidate_live"):
+        if json.loads(version.params_json or "{}").get("paper_only"):
+            raise TransitionRefused(
+                "paper_only experiment cannot be promoted — it was never validated"
+            )
         if version.code_hash in _control_code_hashes():
             # instrumentation controls are hard-frozen at paper: there is no
             # alpha an approval card could approve, and a control in
@@ -465,6 +469,25 @@ def register_control(
         "validation_id": designation.id,
         "states": [(s.state, s.note) for s in states],
     }
+
+
+def register_paper_experiment(
+    session, key: str, name: str, cls, *, timeframe: str, universe: list[str], params: dict
+) -> int:
+    """Register an explicit paper-only experiment. This is NOT validation:
+    the state row says so, params carry paper_only, and transition() refuses
+    promotion. Use only for the owner-approved paper verification roster."""
+    params = {**params, "paper_only": True}
+    version = register_version(
+        session, key, name, cls, timeframe=timeframe, universe=universe, params=params
+    )
+    session.add(StrategyState(
+        version_id=version.id,
+        state="paper",
+        note="paper-only experiment — not validated alpha; promotion refused",
+    ))
+    session.flush()
+    return version.id
 
 
 def roster(session) -> list[dict]:

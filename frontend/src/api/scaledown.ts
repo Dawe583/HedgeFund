@@ -62,6 +62,11 @@ export interface ScaleDownBudget {
     it can call, and the rails around them. */
 export interface ScaleDownStatus {
   enabled: boolean;
+  /** The two switches the research loop reads, as the process reads them:
+      `SCALEDOWN_TOOLCALL` and `SCALEDOWN_FORECAST`. Words, not measurements —
+      the dashboard's research panel names them. */
+  toolcall: boolean;
+  forecast: boolean;
   models: string[];
   cache: ScaleDownCache;
   rate_limit: ScaleDownRateLimit;
@@ -157,9 +162,28 @@ export async function getScaleDownResearch(): Promise<ScaleDownResearch> {
   return (await api.get<ScaleDownResearch>("/api/scaledown/research")).data;
 }
 
-/* There is no card-fields call here. The route forwards to `app.scaledown_chat`,
-   which is not on this branch, so an endpoint that can only answer 500 is not a
-   contract worth transcribing — it lands with that module. */
+export interface CardFields {
+  amount?: string;
+  ticker?: string;
+  side?: string;
+  date?: string;
+}
+
+/** POST /api/scaledown/card-fields — a validated proposal for a confirm card,
+    never a write. The route answers `{"fields": null}` when the key is absent
+    or the extractor's answer is not one valid card, so null is "no proposal",
+    not "the request failed": nothing here can tell the two apart, and nothing
+    here needs to. */
+export async function extractCardFields(text: string): Promise<CardFields | null> {
+  const response = await fetch("/api/scaledown/card-fields", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!response.ok) return null;
+  const body = (await response.json()) as { fields?: CardFields | null };
+  return body.fields ?? null;
+}
 
 /** The share of the calls the cache answered, or null when nothing was called:
     0 hits out of 0 calls is not a 0% hit rate, it is no evidence. */

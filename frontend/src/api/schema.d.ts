@@ -1290,6 +1290,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/allocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Allocation
+         * @description Paper-only target weights from the collector's snapshots. No order path.
+         */
+        get: operations["get_allocation_api_market_allocation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/calendar": {
         parameters: {
             query?: never;
@@ -1299,6 +1319,27 @@ export interface paths {
         };
         /** Get Calendar */
         get: operations["get_calendar_api_market_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/collected": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Collected
+         * @description Latest snapshots written by the 24/7 collector. Read-only; an empty
+         *     list means the collector has not run yet, not that the market is empty.
+         */
+        get: operations["get_collected_api_market_collected_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1384,6 +1425,26 @@ export interface paths {
         };
         /** Get Econ Calendar */
         get: operations["get_econ_calendar_api_market_econ_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/funding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Funding
+         * @description Hyperliquid perp funding, open interest and mark/oracle prices.
+         */
+        get: operations["get_funding_api_market_funding_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1588,6 +1649,28 @@ export interface paths {
         };
         /** Get Short Volume */
         get: operations["get_short_volume_api_market_short_volume__symbol__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Status
+         * @description What each provider in the desk's fallback chains has answered, and how
+         *     full the cache is. No provider is called: this is what the calls so far
+         *     left behind.
+         */
+        get: operations["get_status_api_market_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1875,6 +1958,111 @@ export interface paths {
          * @description Add a dated valuation to a real asset (409 if one already exists for that date).
          */
         post: operations["create_valuation_api_real_assets__real_asset_id__valuations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scaledown/card-fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Card Fields
+         * @description A validated proposal for a confirm card. Reads only; writes nothing.
+         */
+        post: operations["card_fields_api_scaledown_card_fields_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scaledown/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Metrics
+         * @description Calls, errors, cache hits, latency and spend, overall and per model.
+         */
+        get: operations["metrics_api_scaledown_metrics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scaledown/research": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Research
+         * @description The research loop's notes, oldest first. Read-only, no side effects.
+         */
+        get: operations["research_api_scaledown_research_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scaledown/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status
+         * @description Whether ScaleDown is configured, and the rails around it.
+         *
+         *     `toolcall` and `forecast` are the two switches the dashboard's research
+         *     panel names. They are the process's reading of its environment, not a
+         *     measurement, and they stay here so there is one status route rather than a
+         *     router's and an app's.
+         */
+        get: operations["status_api_scaledown_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scaledown/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tasks
+         * @description The most recent calls, newest first. No prompts, no payloads, no keys.
+         */
+        get: operations["tasks_api_scaledown_tasks_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3237,6 +3425,11 @@ export interface components {
             cap: number;
             /** Tier */
             tier: string;
+        };
+        /** CardFieldsRequest */
+        CardFieldsRequest: {
+            /** Text */
+            text: string;
         };
         /**
          * CashAnchorCreate
@@ -5823,6 +6016,24 @@ export interface components {
             /** Volume */
             volume?: number | null;
         };
+        /** MarketStatus */
+        MarketStatus: {
+            /**
+             * Cachecap
+             * @default 0
+             */
+            cacheCap?: number;
+            /**
+             * Cachesize
+             * @default 0
+             */
+            cacheSize?: number;
+            /**
+             * Providers
+             * @default []
+             */
+            providers?: components["schemas"]["ProviderStat"][];
+        };
         /**
          * MatrixCell
          * @description One asset class x region cell of the look-through, as a percent of the
@@ -6948,6 +7159,36 @@ export interface components {
             price: number;
             /** Symbol */
             symbol: string;
+        };
+        /**
+         * ProviderStat
+         * @description One source in a fallback chain: how often it answered, how fast, and
+         *     what it last said when it did not.
+         */
+        ProviderStat: {
+            /**
+             * Fail
+             * @default 0
+             */
+            fail?: number;
+            /** Lasterror */
+            lastError?: string | null;
+            /** Lasterrorat */
+            lastErrorAt?: string | null;
+            /** Lastlatencyms */
+            lastLatencyMs?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Ok
+             * @default 0
+             */
+            ok?: number;
+            /**
+             * State
+             * @default unknown
+             */
+            state?: string;
         };
         /**
          * QuotableInstrument
@@ -11749,6 +11990,28 @@ export interface operations {
             };
         };
     };
+    get_allocation_api_market_allocation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     get_calendar_api_market_calendar_get: {
         parameters: {
             query: {
@@ -11767,6 +12030,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EarningsInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_collected_api_market_collected_get: {
+        parameters: {
+            query?: {
+                kind?: string | null;
+                limit?: number;
+                symbol?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -11898,6 +12196,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EconEvent"][];
+                };
+            };
+        };
+    };
+    get_funding_api_market_funding_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
                 };
             };
         };
@@ -12263,6 +12583,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShortVolume"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_status_api_market_status_get: {
+        parameters: {
+            query?: {
+                probe?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketStatus"];
                 };
             };
             /** @description Validation Error */
@@ -12797,6 +13148,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RealAssetValuationRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    card_fields_api_scaledown_card_fields_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardFieldsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    metrics_api_scaledown_metrics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    research_api_scaledown_research_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    status_api_scaledown_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    tasks_api_scaledown_tasks_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

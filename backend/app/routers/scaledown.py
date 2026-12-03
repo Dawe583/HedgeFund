@@ -11,14 +11,21 @@ asks anything else.
 one section per cycle to `docs/research/scaledown-notes.md`, and this router
 parses that file. Read-only on purpose — the loop owns the file, and a second
 writer would interleave sections on a LAN.
+
+`/card-fields` is the one route that may reach a task model: it forwards to
+`app.scaledown_chat`, which validates the answer whole and writes nothing. It
+answers `{"fields": null}` whenever the key is absent or the answer is not a
+valid card, so a caller never has to tell "off" from "refused".
 """
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel
 
 from scaledown import gateway
 
@@ -86,16 +93,20 @@ def research() -> dict:
     return read_notes()
 
 
-# `/card-fields` is deliberately absent: it forwards to `app.scaledown_chat`,
-# which lives on the `scaledown-integration` branch and not here. An endpoint
-# that can only answer 500 is not a kept contract; it lands with that module.
-
 @router.get("/status")
 def status() -> dict:
-    """Whether ScaleDown is configured, and the rails around it."""
+    """Whether ScaleDown is configured, and the rails around it.
+
+    `toolcall` and `forecast` are the two switches the dashboard's research
+    panel names. They are the process's reading of its environment, not a
+    measurement, and they stay here so there is one status route rather than a
+    router's and an app's.
+    """
     live = gateway.default()
     return {
         "enabled": live.enabled,
+        "toolcall": os.environ.get("SCALEDOWN_TOOLCALL") == "1",
+        "forecast": os.environ.get("SCALEDOWN_FORECAST") == "1",
         "models": list(gateway.MODELS),
         "cache": {
             "entries": live.cache.size(),
@@ -119,3 +130,15 @@ def metrics() -> dict:
 def tasks(limit: int = Query(50, ge=1, le=500)) -> dict:
     """The most recent calls, newest first. No prompts, no payloads, no keys."""
     return {"tasks": gateway.default().metrics.recent(limit=limit)}
+
+
+class CardFieldsRequest(BaseModel):
+    text: str
+
+
+@router.post("/card-fields")
+def card_fields(request: CardFieldsRequest) -> dict:
+    """A validated proposal for a confirm card. Reads only; writes nothing."""
+    from app import scaledown_chat
+
+    return {"fields": scaledown_chat.card_fields(request.text)}

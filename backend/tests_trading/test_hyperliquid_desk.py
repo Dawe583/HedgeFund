@@ -38,10 +38,25 @@ def test_candles_reject_wrong_instrument_interval_or_grid(monkeypatch, changed):
         hl.closed_candles("xyz:GOLD", "1m", 0, 60_000)
 
 
-def test_warmup_refuses_missing_history(monkeypatch):
+def test_warmup_without_history_warns_and_boots_empty(monkeypatch, caplog):
+    """A desk with no warm-up candles still boots, and says so.
+
+    It used to raise, and this test used to pin that. c11e2f1 ("Add 24/7 market
+    collection, funding and paper data strategy") replaced the refusal with a
+    warning on purpose — a paper desk must come up when Hyperliquid's history
+    is unavailable, and let the live feed fill the frame — but the test was not
+    moved with it, so the suite kept asking for a raise nothing made. What is
+    pinned here is the contract that replaced it: no rows, and one warning that
+    names the instrument and the shortage rather than failing silently."""
     monkeypatch.setattr(hl, "closed_candles", lambda *args: [])
-    with pytest.raises(ValueError, match="closed Hyperliquid candles for warm-up"):
-        hl.seed_history("xyz:UNKNOWN", "1h")
+    with caplog.at_level("WARNING", logger="trading.desk.hyperliquid"):
+        rows = hl.seed_history("xyz:UNKNOWN", "1h")
+
+    assert rows == []
+    assert any(
+        "xyz:UNKNOWN" in record.getMessage() and "warm-up candles" in record.getMessage()
+        for record in caplog.records
+    ), "a boot with no history must say so, not just boot empty"
 
 
 def test_hyperliquid_boot_has_only_public_data_and_usd_sandbox(monkeypatch):

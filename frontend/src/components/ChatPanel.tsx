@@ -39,6 +39,7 @@ import { foundOn, linkOf, type Link, type WebPage } from "./webSources";
 import { modelNotices, modelsHelp, optionLabel, pickToSend } from "./modelMenu";
 import { withDecided } from "./cardDecided";
 import { lineText } from "./cardFields";
+import { extractCardFields, type CardFields } from "../api/scaledown";
 import { STALE_LINE, heading, waiting, workHeading } from "./cardOutcome";
 
 /* The chat that reads.
@@ -642,6 +643,7 @@ export default function ChatPanel({
   const [model, setModel] = useState<string | null>(initial.model);
   const [models, setModels] = useState<ChatModels | null>(null);
   const [draft, setDraft] = useState("");
+  const [cardFields, setCardFields] = useState<CardFields | null | undefined>(undefined);
   const [view, setView] = useState<"chat" | "history">("chat");
   const [history, setHistory] = useState<ChatConversation[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -914,6 +916,11 @@ export default function ChatPanel({
     setMessages((prev) => prev.map((m) => (m.id === answer.id ? { ...m, ...ended, blocks: m.blocks } : m)));
   }
 
+  async function onExtractFields() {
+    if (!draft.trim()) return;
+    setCardFields(await extractCardFields(draft));
+  }
+
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     void send(draft);
@@ -1172,13 +1179,26 @@ export default function ChatPanel({
           <div className="rounded-sm border border-rule bg-surface transition focus-within:border-olive focus-within:ring-1 focus-within:ring-olive">
             <textarea
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setCardFields(undefined);
+              }}
               onKeyDown={onKey}
               rows={2}
               placeholder="Ask about your finances…"
               aria-label="Your question"
               className="block w-full resize-none bg-transparent px-3 pt-3 pb-1 text-sm outline-none placeholder:text-ink-faint"
             />
+            {cardFields !== undefined && (
+              <div className="border-t border-hair px-3 py-2 text-xs text-ink-soft">
+                <span className="uppercase tracking-[0.14em] text-ink-faint">ScaleDown fields</span>{" "}
+                {cardFields
+                  ? Object.entries(cardFields)
+                      .map(([key, value]) => `${key}: ${value}`)
+                      .join(" · ")
+                  : "No card fields found."}
+              </div>
+            )}
             <div className="flex items-center gap-2 px-2 pb-2">
               <button
                 type="button"
@@ -1218,14 +1238,25 @@ export default function ChatPanel({
                   <StopIcon />
                 </button>
               ) : (
-                <button
-                  type="submit"
-                  disabled={!draft.trim()}
-                  aria-label="Send"
-                  className="ml-auto flex h-8 w-8 items-center justify-center rounded-full bg-olive text-on-accent transition hover:bg-olive-deep disabled:opacity-40 disabled:hover:bg-olive"
-                >
-                  <ArrowUpIcon />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void onExtractFields()}
+                    disabled={!draft.trim()}
+                    aria-label="Extract card fields with ScaleDown"
+                    className="rounded-full border border-hair px-2.5 py-1 text-xs text-ink-soft transition hover:border-rule hover:text-ink disabled:opacity-40"
+                  >
+                    Fields
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!draft.trim()}
+                    aria-label="Send"
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-olive text-on-accent transition hover:bg-olive-deep disabled:opacity-40 disabled:hover:bg-olive"
+                  >
+                    <ArrowUpIcon />
+                  </button>
+                </>
               )}
             </div>
           </div>

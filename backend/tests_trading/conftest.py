@@ -25,6 +25,8 @@ import asyncio
 
 import pytest
 
+from scaledown import gateway as scaledown_gateway
+
 
 @pytest.fixture(autouse=True)
 def _fresh_main_thread_loop():
@@ -32,3 +34,21 @@ def _fresh_main_thread_loop():
     asyncio.set_event_loop(loop)
     yield
     asyncio.set_event_loop(None)
+
+
+@pytest.fixture(autouse=True)
+def _scaledown_is_off(monkeypatch, tmp_path):
+    """No trading test may reach ScaleDown's paid API, whatever is exported.
+
+    `tests/conftest.py` keeps this for the wealth tree; a conftest only reaches
+    its own directory, so the trading tree needs its own. The gap was real: a
+    `SCALEDOWN_API_KEY` exported in the shell reached `forecaster.py`'s
+    fallback classify, the answer came back "flat", and two heuristic tests
+    failed against a forecast no deterministic code had produced.
+
+    The gateway is forgotten as well as the key deleted, because it reads its
+    key once when it is built; and its file is pointed at the test's scratch
+    directory, so no call log is written into the checkout."""
+    monkeypatch.delenv("SCALEDOWN_API_KEY", raising=False)
+    monkeypatch.setattr(scaledown_gateway, "_DEFAULT", None)
+    monkeypatch.setenv("SCALEDOWN_GATEWAY_DB", str(tmp_path / "scaledown_gateway.db"))

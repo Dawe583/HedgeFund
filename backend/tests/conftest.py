@@ -41,6 +41,7 @@ from sqlalchemy.exc import OperationalError  # noqa: E402
 from app import advisor, catalogue, composition, database, fx, issuers, model_list, prices  # noqa: E402
 from app.database import Base, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from scaledown import gateway as scaledown_gateway  # noqa: E402
 
 
 # --- Isolation --------------------------------------------------------------
@@ -251,6 +252,25 @@ def _no_key_from_backend_env(monkeypatch):
     (brief BB). A test that needs a key sets one: `invalid`, or a planted value
     it then looks for in what was sent."""
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _scaledown_is_off(monkeypatch, tmp_path):
+    """Every test starts with no ScaleDown key and a gateway never built.
+
+    ScaleDown is the one paid API this app calls on its own initiative — the
+    research loop, the news watch, the forecaster and the chat's three optional
+    capabilities all leave without a test asking them to — so a key left in the
+    environment turns a suite run into a bill. The key is deleted, and the
+    process's gateway is forgotten with it: the gateway reads its key when it
+    is built, so one built by an earlier test would outlive the deletion and
+    keep the key. A test that needs one sets it after this has run.
+
+    The gateway's file is pointed at the test's scratch directory, so a cache
+    entry or a call log can never be written into the checkout."""
+    monkeypatch.delenv("SCALEDOWN_API_KEY", raising=False)
+    monkeypatch.setattr(scaledown_gateway, "_DEFAULT", None)
+    monkeypatch.setenv("SCALEDOWN_GATEWAY_DB", str(tmp_path / "scaledown_gateway.db"))
 
 
 @pytest.fixture(autouse=True)

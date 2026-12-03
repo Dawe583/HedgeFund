@@ -122,7 +122,9 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from app import advisor, crud, dated, model_list, models, schemas, screen, tools, websearch
+from app import (
+    advisor, crud, dated, model_list, models, schemas, screen, scaledown_chat, tools, websearch
+)
 from app.database import SessionLocal, unit_of_work
 
 logger = logging.getLogger(__name__)
@@ -653,8 +655,18 @@ def _messages(
     it was written twice: the two copies differed by one word — "propose rather
     than run" against "propose rather than write" — which is a drift small
     enough to survive review and large enough to be a second answer to what the
-    model was told."""
-    return [
+    model was told.
+
+    A LONG conversation is sent as a summary of its older turns
+    (`scaledown_chat.compact_history`), and only when ScaleDown holds a key:
+    without one, or when the summarizer fails, this is `_wire`'s list exactly
+    as it was. The two messages before it are the head and are never touched —
+    the picture is the bytes the provider's first cache marker covers, and a
+    summary in front of it would be a new prefix on every turn. What compaction
+    may not break it says itself, and it is all shapes the API refuses: the
+    head, the newest turns, a call and its results, and a card still waiting
+    for the reader."""
+    head = [
         {
             "role": "user",
             "content": (
@@ -669,8 +681,8 @@ def _messages(
                 "not contain the answer, and propose rather than write."
             ),
         },
-        *_wire(conv.messages, now),
     ]
+    return scaledown_chat.compact_history([*head, *_wire(conv.messages, now)], head=len(head))
 
 
 @dataclass(frozen=True)
@@ -725,6 +737,14 @@ class PreparedTurn:
     # stream: every card but the analyzer's, which is decided when its run is
     # stored. Sent as `decided` right after `start`.
     decided: dict | None = None
+    # What the question looked like, one of `scaledown_chat.INTENTS`, or None
+    # without a key and whenever the classifier says something the app does not
+    # know. A HINT and nothing more: it is carried here and logged when the
+    # turn starts, and no rule in this module reads it. Every decision the app
+    # makes — what a tool may write, what a card may settle, how many rounds a
+    # turn may ask — stays deterministic, and a hint that is missing or wrong
+    # cannot change an answer.
+    intent: str | None = None
 
 
 def _wire(stored: list[models.ChatMessage], now: screen.Screen | None = None) -> list[dict]:
@@ -913,6 +933,11 @@ def prepare(db: Session, request: schemas.ChatRequest) -> PreparedTurn:
     it. The context travels as the first user message rather than inside the
     system prompt so the rules stay rules and the data stays data.
 
+    It also asks the classifier what the question looks like
+    (`scaledown_chat.intent_hint`), which is a hint and not a rule: with no key
+    that is a function returning None and no call at all, and a label the app
+    does not know is the same as no label. Nothing below branches on it.
+
     Raises LookupError for a conversation id that does not exist — the caller
     turns that into its 404."""
     if request.conversation_id is None:
@@ -936,6 +961,7 @@ def prepare(db: Session, request: schemas.ChatRequest) -> PreparedTurn:
         model=advisor.resolve_model(request.model or default_model()),
         messages=_messages(db, conv, now=here),
         page_label=here.label if here is not None else None,
+        intent=scaledown_chat.intent_hint(request.content),
     )
 
 
@@ -1660,6 +1686,13 @@ def stream(turn: PreparedTurn) -> Iterator[schemas.ChatEvent]:
         user_message_id=turn.user_message_id,
         page_label=turn.page_label,
     )
+    if turn.intent is not None:
+        # What the classifier made of the question, on record and not obeyed:
+        # nothing below reads it, which is what makes it safe for it to be
+        # wrong, missing, or a label this app has never heard of.
+        logger.info(
+            "chat turn %s: intent %s (a hint, not a rule)", turn.conversation_id, turn.intent
+        )
     blocks: list[dict] = []
     messages = list(turn.messages)
     ending: tuple[str, str | None] | None = None

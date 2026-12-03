@@ -29,7 +29,10 @@ Three things, and what each one is allowed to be:
   card_fields       A proposal for the confirm card, never a write. `extract`
                     fills amount, ticker, side and date; the whole answer is
                     refused unless every field is valid and there are no
-                    others. It reaches no trading plane and no order: the
+                    others. An enum property the extractor routes away from
+                    itself (`side`) is asked of `classify`, whose long/short
+                    become the card's buy/sell and whose flat is no side at
+                    all. It reaches no trading plane and no order: the
                     module has no writer to reach one with, and the caller that
                     shows a card is the same one that shows every other.
 
@@ -262,6 +265,16 @@ def _label(body: Any) -> str | None:
     other shapes are accepted because a task model is a network service and a
     key that moved is not a reason for the chat to break. Anything that is not
     a plain string in `INTENTS` is None."""
+    label = _raw_label(body)
+    return label if label in INTENTS else None
+
+
+def _raw_label(body: Any) -> str | None:
+    """The label a classify answer names, lower-cased, or None.
+
+    The reading is shared by the intent hint (which knows three labels) and
+    the card's side (which knows three others): one answer shape, two
+    vocabularies, and a label outside the caller's vocabulary is its None."""
     if not isinstance(body, dict):
         return None
     raw = body.get("top_label")
@@ -274,8 +287,7 @@ def _label(body: Any) -> str | None:
             raw = first.get("label") if isinstance(first, dict) else first
     if not isinstance(raw, str):
         return None
-    label = raw.strip().lower()
-    return label if label in INTENTS else None
+    return raw.strip().lower() or None
 
 
 # --- 3. The fields of a confirm card -----------------------------------------
@@ -303,6 +315,34 @@ CARD_EXTRACT_SYSTEM = (
 
 SIDES = frozenset({"buy", "sell"})
 
+# What the classifier is asked when the extractor leaves `side` out, and the
+# card's two sides in that vocabulary: long is a purchase, short is a sale,
+# and flat is neither — a question, a description, or no side said at all.
+# Flat is a label and not a third card side: a card states what the reader
+# will do, and "nothing" is not a proposal.
+SIDE_LABELS = (
+    {
+        "name": "long",
+        "rubric": (
+            "The person is buying: a purchase, an entry, or adding to a position."
+        ),
+    },
+    {
+        "name": "short",
+        "rubric": (
+            "The person is selling: a sale, an exit, or reducing or closing a position."
+        ),
+    },
+    {
+        "name": "flat",
+        "rubric": (
+            "Neither a purchase nor a sale: a question, a description, or no side stated."
+        ),
+    },
+)
+
+SIDES_BY_LABEL = {"long": "buy", "short": "sell"}
+
 # A symbol as the app's catalogue writes them: letters, digits, and the dot and
 # dash of a class share or a pair.
 TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")
@@ -323,7 +363,31 @@ def card_fields(text: str) -> dict[str, str] | None:
     if not question or not scaledown_client.enabled():
         return None
     found = scaledown_client.extract(question, CARD_SCHEMA, system=CARD_EXTRACT_SYSTEM)
-    return _validated(_fields(found))
+    return _validated(_side_from_classifier(question, _fields(found)))
+
+
+def _side_from_classifier(question: str, found: Any) -> Any:
+    """`found` with the enum property filled in, when the extractor left it out.
+
+    `sd_extract` routes an enum property to the classifier and does not return
+    it among the entities (`_grouped`'s shortcut), so a purchase read whole
+    from the text arrives with no side and the card would be refused every
+    time. The classifier is asked the same question with the three labels the
+    card's enum stands for; an answer outside them leaves the field missing
+    and `_validated` refuses the card exactly as before.
+
+    Only a MISSING side is filled. A side the extractor did state is never
+    second-guessed: `_validated` accepts it or refuses the whole card, which is
+    the strictness the proposal depends on. A card already missing its amount
+    or its ticker is refused without a call — a side cannot make it valid.
+    """
+    if not isinstance(found, dict) or "side" in found:
+        return found
+    if not found.get("amount") or not found.get("ticker"):
+        return found
+    label = _raw_label(scaledown_client.classify(question, SIDE_LABELS))
+    side = SIDES_BY_LABEL.get(label or "")
+    return {**found, "side": side} if side else found
 
 
 # `sd_extract` answers with an envelope, not with the flat object the schema
@@ -358,8 +422,9 @@ def _grouped(entities: Any) -> dict[str, str] | None:
     Two values for one field — two amounts, two tickers — is a sentence that
     does not name one purchase, so it is refused rather than one of them
     chosen. `shortcut: an enum property (side) is routed to the classifier
-    upstream, so it can be absent here and the card is then refused; upgrade
-    when the API returns the chosen label in entities`.
+    upstream and arrives here absent; `card_fields` asks the classifier for it
+    (SIDE_LABELS) and fills it before validation, so the gap is closed at the
+    caller, not here`.
     """
     if not isinstance(entities, list):
         return None

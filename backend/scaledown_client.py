@@ -7,19 +7,15 @@ behave exactly as before" rule. What the gateway adds — the answer cache, the
 call log, the budget and the rails — applies to every one of them without the
 caller knowing it exists.
 
-`enabled()` is the one name not re-exported, and the reason is the difference
-between the two: the gateway reads its key once, when the process builds it,
-while this answered the environment at every call. A caller guarding a call
-asks "is a key here", so the old reading is kept. The gap between the two is
-one-way and safe: a key exported after the gateway was built reads as enabled
-here and the call returns None, which is the fallback every caller already
-has. `shortcut: one gateway per process, so a key exported after the first
-call needs a restart; upgrade when a desk must pick one up live`.
+`enabled()` is the one name not re-exported, because it is not a task model:
+it answers "is a key here right now". It asks the process's gateway, which
+reads `SCALEDOWN_API_KEY` on every call (`Gateway.sync_key`), so the guard and
+the call it guards cannot disagree — a key exported after the process started
+is used by the next call without a restart, and a key removed turns the desk
+off on the next one.
 """
 
 from __future__ import annotations
-
-import os
 
 from scaledown import (
     BASE_URL,
@@ -44,8 +40,9 @@ def enabled() -> bool:
     """Whether `SCALEDOWN_API_KEY` is set right now.
 
     Read per call, as it always was: `backend/.env` is loaded at import, a test
-    sets it for one test, and neither is a reason to have decided at build."""
-    return bool((os.environ.get("SCALEDOWN_API_KEY") or "").strip())
+    sets it for one test, and neither is a reason to have decided at build.
+    """
+    return default().enabled
 
 
 __all__ = [

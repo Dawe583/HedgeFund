@@ -67,6 +67,16 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def _env_key() -> str | None:
+    """`SCALEDOWN_API_KEY` as it is right now, or None.
+
+    Read per call, not once at import: `backend/.env` is loaded at import, a
+    test sets the key for one test, and an operator exporting one on a running
+    desk should not have to restart it before the first question works.
+    """
+    return (os.environ.get("SCALEDOWN_API_KEY") or "").strip() or None
+
+
 def _headers(api_key: str) -> dict[str, str]:
     return {"x-api-key": api_key}
 
@@ -180,8 +190,14 @@ class Gateway:
         limiter: ratelimit.RateLimiter | None = None,
         breaker: ratelimit.Breaker | None = None,
         budget: budget_mod.Budget | None = None,
+        follows_env: bool = False,
     ) -> None:
         self.api_key = (api_key or "").strip() or None
+        # Whether this gateway adopts a key exported after it was built. True
+        # only for the process's own (`from_env`); a gateway a caller built
+        # with a key of its own keeps it, which is what makes a test's scratch
+        # gateway stay off whatever the reader's environment holds.
+        self.follows_env = follows_env
         self.timeout_s = float(timeout_s)
         self.cache = cache or Cache()
         self.metrics = metrics or Metrics(self.cache.path)
@@ -192,6 +208,18 @@ class Gateway:
     @property
     def enabled(self) -> bool:
         return self.api_key is not None
+
+    def sync_key(self) -> None:
+        """Adopt `SCALEDOWN_API_KEY` as it is now, if this gateway follows it.
+
+        `from_env` reads the environment once, at build; a key exported after
+        the process started would otherwise be unusable until a restart, and
+        the desk would answer "off" while `scaledown_client.enabled()` — which
+        always read the environment — said "on". A gateway a caller built with
+        a key of its own is pinned to it: `follows_env` is false there.
+        """
+        if self.follows_env:
+            self.api_key = _env_key()
 
     # --- the call -------------------------------------------------------
     def call(
@@ -385,7 +413,7 @@ def from_env() -> Gateway:
     )
     metrics = Metrics(db)
     return Gateway(
-        api_key=os.environ.get("SCALEDOWN_API_KEY"),
+        api_key=_env_key(),
         timeout_s=_env_float("SCALEDOWN_TIMEOUT_S", TIMEOUT_S),
         cache=cache,
         metrics=metrics,
@@ -398,14 +426,17 @@ def from_env() -> Gateway:
             daily_usd=budget_mod.daily_cap_from_env(),
             usd_per_1k_tokens=budget_mod.rate_from_env(),
         ),
+        follows_env=True,
     )
 
 
 def default() -> Gateway:
-    """The process's one gateway, built on first use."""
+    """The process's one gateway, built on first use, key read per call."""
     global _DEFAULT
     if _DEFAULT is None:
         _DEFAULT = from_env()
+    else:
+        _DEFAULT.sync_key()
     return _DEFAULT
 
 

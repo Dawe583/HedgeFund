@@ -63,7 +63,7 @@ def _engine_equity(db: Session, on: str | None = None) -> schemas.OverviewTradin
     # frontend renders as such.
     ts = row.ts if isinstance(row.ts, dt.datetime) else None
     conv = fx.Converter(db, on=on)
-    currency = os.getenv("TRADING_PAPER_EQUITY_CURRENCY", "EUR")
+    currency = os.getenv("TRADING_PAPER_EQUITY_CURRENCY", "USD")
     return schemas.OverviewTradingEquity(
         available=True,
         value=row.equity,

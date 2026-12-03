@@ -304,3 +304,73 @@ def eval_runs(limit: int = Query(20, ge=1, le=100)) -> dict:
         for day, model, score, cases, _updated in rows
     ]
     return {"runs": runs, "latest": runs[0] if runs else None}
+
+
+# --- P2: memory, alerts, filings and the research run ------------------------
+#
+# Four reads and one write, each behind the module that owns the work: the
+# router validates the bound and shapes the reply, and never touches a file or
+# a model itself. `/research-run` is the one POST here — it asks, runs the
+# three-step research loop and keeps the run; it has no tool that could place
+# an order, and `scaledown.tools.execute` refuses every name it does not know.
+
+
+@router.get("/memory")
+def memory_search(
+    q: str = Query("", max_length=200), limit: int = Query(10, ge=1, le=50)
+) -> dict:
+    """The desk's own documents that mention `q`, with the sentence that did."""
+    from scaledown import memory as scaledown_memory
+
+    return {"query": q, "results": scaledown_memory.search(q, limit=limit)}
+
+
+@router.get("/alerts")
+def alerts(limit: int = Query(20, ge=1, le=200)) -> dict:
+    """The P1 events, triaged into the desk's four severities, newest first."""
+    from trading import scaledown_alerts
+
+    return {"alerts": scaledown_alerts.recent(limit=limit)}
+
+
+@router.get("/filings")
+def filings(limit: int = Query(20, ge=1, le=200)) -> dict:
+    """Earnings dates and insider filings the collection kept, newest first."""
+    from trading import scaledown_filings
+
+    return {"items": scaledown_filings.recent(limit=limit)}
+
+
+@router.get("/research-runs")
+def research_runs(limit: int = Query(20, ge=1, le=100)) -> dict:
+    """The kept research runs, newest first, and the latest of them."""
+    from trading import scaledown_multiagent
+
+    return scaledown_multiagent.recent(limit=limit)
+
+
+class ResearchRunRequest(BaseModel):
+    """One question for the planner, and the bound it may not exceed."""
+
+    question: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("question")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        question = value.strip()
+        if not question:
+            raise ValueError("ask a question")
+        return question
+
+
+@router.post("/research-run")
+def research_run(request: ResearchRunRequest) -> dict:
+    """Plan one reading, run it, critique it — and keep the run.
+
+    Answers the run it took, or a `disabled` run with no steps when the desk
+    has no key: the planner and the critic are the two paid calls, so an
+    unconfigured desk asks nothing and writes nothing.
+    """
+    from trading import scaledown_multiagent
+
+    return scaledown_multiagent.run(request.question)

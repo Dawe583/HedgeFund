@@ -23,19 +23,27 @@ import {
   cacheHitRate,
   evalHistory,
   evidenceLines,
+  experimentRuns,
+  getScaleDownBrief,
+  getScaleDownExperiments,
   latestEvalRun,
   latestNotes,
   latestResearchRun,
   newestFirst,
   researchRunsBehind,
+  runScenario,
   scoreFraction,
   searchScaleDownMemory,
+  shockPct,
+  SHOCK_MAX,
+  SHOCK_MIN,
   type ScaleDownBudget,
   type ScaleDownEval,
   type ScaleDownEvalRun,
   type ScaleDownNote,
   type ScaleDownResearchRun,
   type ScaleDownResearchRuns,
+  type ScaleDownScenario,
 } from "../src/api/scaledown.ts";
 import { api } from "../src/api/client.ts";
 import { NOTE_LIMIT, latestNotes as latestNotesForPanel } from "../src/components/scaledownNotes.ts";
@@ -114,7 +122,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const { ScaledownNotesViewForTest } = await import("../src/components/ScaledownNotesPanel.tsx");
-const { ScaledownAskView, ScaledownMemory, ScaledownMemoryView, ScaledownView } = await import(
+const { ScaledownAskView, ScaledownExperiments, ScaledownExperimentsView, ScaledownMemory, ScaledownMemoryView, ScaledownScenario, ScaledownScenarioView, ScaledownView } = await import(
   "../src/components/ScaledownPanel.tsx"
 );
 
@@ -415,6 +423,9 @@ function viewProps(over: Record<string, unknown> = {}) {
     alerts: noFeed,
     filings: noFeed,
     researchRuns: noFeed,
+    portfolioBrief: noFeed,
+    riskBrief: noFeed,
+    experiments: noFeed,
     busy: false,
     onReload: () => {},
     ...over,
@@ -1080,4 +1091,423 @@ test("typing a keyword and pressing Search asks the route and prints what it fou
   assert.match(text, /Basis note/, "what the route found is printed");
   assert.doesNotMatch(text, /Nothing is read until you ask/, "the box is no longer waiting for a search");
   assert.equal(host.querySelector('[role="alert"]'), null);
+});
+
+/* --------------------------------------------- P3: what the desk would do
+
+   Three surfaces — the two briefs, one scenario priced under a shock, and the
+   experiments the desk has scored — under the same rule as every half above: a
+   figure the route did not send prints "—", a list it did not fill is one
+   sentence rather than an empty table, and a failed read is the backend's own
+   words.
+
+   Two of the three are QUESTIONS. The scenario writes nothing and the run
+   writes a score, so the last word of this half is the one that matters most:
+   no card here draws a control that can place an order. */
+
+/** Stand a fake `api.post` up for the length of one call, and put the real one
+    back however the call ends. */
+async function withPost<T>(
+  posts: { url: string; body: unknown }[],
+  reply: (url: string, body: unknown) => unknown,
+  run: () => Promise<T>,
+): Promise<T> {
+  const stub = api as unknown as {
+    post: (url: string, body?: unknown) => Promise<{ data: unknown }>;
+  };
+  const original = stub.post;
+  stub.post = async (url: string, body?: unknown) => {
+    posts.push({ url, body });
+    return { data: reply(url, body) };
+  };
+  try {
+    return await run();
+  } finally {
+    stub.post = original;
+  }
+}
+
+/** The scenario card with nothing asked and nothing priced, so each test hands
+    it exactly the one state it is about. */
+const scenarioView = (over: Record<string, unknown> = {}) => ({
+  shock: "",
+  scenario: null,
+  error: null,
+  busy: false,
+  onShock: () => {},
+  onRun: () => {},
+  ...over,
+});
+
+/** One priced scenario: two positions the route priced, one it did not. */
+const priced = (): ScaleDownScenario => ({
+  at: "2026-01-01T10:00:00Z",
+  shock_pct: -10,
+  total_pnl: -1250.5,
+  positions: [
+    { symbol: "BTC", side: "long", notional: 20000, pnl: -2000 },
+    { symbol: "ETH", side: "short", notional: 5000, pnl: 749.5 },
+    { symbol: "SOL", side: "long", notional: null, pnl: null },
+  ],
+  assumptions: ["beta to BTC is 1", "funding held flat"],
+});
+
+test("a shock is a percentage in the span the route accepts, and nothing else", () => {
+  assert.equal(SHOCK_MIN, -50);
+  assert.equal(SHOCK_MAX, 50);
+  assert.equal(shockPct("-50"), -50);
+  assert.equal(shockPct(50), 50);
+  assert.equal(shockPct(0), 0, "zero is a shock somebody might really ask for");
+  assert.equal(shockPct("  -12.5 "), -12.5, "the box is trimmed before it is parsed");
+  for (const no of ["", "   ", "abc", "1e9", -50.1, 50.1, Number.NaN, Number.POSITIVE_INFINITY, null, undefined]) {
+    assert.equal(shockPct(no as never), null, `${String(no)} is not a shock in range`);
+  }
+});
+
+test("a scenario is asked for with the shock, and answers with the book under it", async () => {
+  const posts: { url: string; body: unknown }[] = [];
+  const scenario = await withPost(
+    posts,
+    () => ({
+      at: "2026-01-01T10:00:00Z",
+      shock_pct: -10,
+      total_pnl: -1250.5,
+      positions: [
+        { symbol: "BTC", side: "long", notional: 20000, pnl: -2000 },
+        { symbol: "ETH", side: "short", notional: 5000, pnl: 749.5 },
+        { symbol: "SOL", side: "long", notional: null, pnl: null },
+      ],
+      assumptions: ["beta to BTC is 1", { title: "funding held flat" }, null],
+    }),
+    () => runScenario(-10),
+  );
+
+  assert.deepEqual(posts, [{ url: "/api/scaledown/scenario", body: { shock_pct: -10 } }]);
+  assert.equal(scenario.total_pnl, -1250.5);
+  assert.equal(scenario.shock_pct, -10);
+  assert.deepEqual(scenario.assumptions, ["beta to BTC is 1", "funding held flat"]);
+  assert.equal(scenario.positions.length, 3);
+  assert.equal(
+    scenario.positions[2].notional,
+    null,
+    "a position the route did not price stays null, not zero",
+  );
+  assert.equal(scenario.positions[2].pnl, null);
+});
+
+test("a shock cannot be priced while blank, out of range, or already in flight", async () => {
+  const [blank] = await render(React.createElement(ScaledownScenarioView, { ...scenarioView(), shock: "" }));
+  assert.equal(blank.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
+  assert.doesNotMatch(blank.textContent ?? "", /A shock is a percentage/, "an empty box is not a mistake");
+
+  const [far] = await render(
+    React.createElement(ScaledownScenarioView, { ...scenarioView(), shock: "80" }),
+  );
+  assert.equal(far.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
+  assert.match(far.textContent ?? "", /A shock is a percentage/, "the box says what is wrong before the route does");
+
+  const [busy] = await render(
+    React.createElement(ScaledownScenarioView, { ...scenarioView(), shock: "-10", busy: true }),
+  );
+  const submit = busy.querySelector<HTMLButtonElement>('button[type="submit"]');
+  assert.equal(submit?.disabled, true, "two presses are two projections and the reader pressed once");
+  assert.equal(submit?.textContent, "Pricing…");
+  assert.equal(busy.querySelector<HTMLInputElement>("input")?.disabled, true);
+});
+
+test("a priced scenario prints the total signed, the positions it moved, and what it assumed", async () => {
+  const [host] = await render(
+    React.createElement(ScaledownScenarioView, { ...scenarioView(), shock: "-10", scenario: priced() }),
+  );
+  const text = host.textContent ?? "";
+
+  // The total is the figure a reader scans for: signed, and wearing the tone
+  // that agrees with its sign.
+  const total = [...host.querySelectorAll("dd")].find((dd) => /1[.,]250/.test(dd.textContent ?? ""));
+  assert.ok(total, "the total P&L is printed");
+  assert.match(total.textContent ?? "", /^-/, "the sign is part of the figure, not left to a colour");
+  assert.match(total.className, /text-down/, "a fall wears the falling tone");
+
+  const rows = [...host.querySelectorAll('ul[aria-label="Scenario positions"] li')];
+  assert.equal(rows.length, 3, "a list a screen reader can count");
+  assert.match(rows[0].textContent ?? "", /BTC/);
+  assert.match(rows[0].textContent ?? "", /long/);
+  assert.match(rows[0].textContent ?? "", /20[.,]000/, "the notional is printed beside the position");
+  assert.match(rows[2].textContent ?? "", /—/, "a position the route did not price prints a dash");
+
+  const assumptions = host.querySelector('ul[aria-label="Scenario assumptions"]');
+  assert.equal(assumptions?.querySelectorAll("li").length, 2);
+  assert.match(assumptions?.textContent ?? "", /beta to BTC is 1/);
+  assert.match(text, /no order is placed/i, "the card says in as many words that it trades nothing");
+
+  // The whole point of this half: nothing on this card can reach the order
+  // path. Only the one press that prices it, and no table anywhere — a row
+  // needing eight columns at 480px either scrolls sideways or clips.
+  const buttons = [...host.querySelectorAll("button")].map((button) => button.textContent);
+  assert.deepEqual(buttons, ["Price"]);
+  assert.equal(host.querySelectorAll("table").length, 0);
+});
+
+test("an empty book and no stated assumptions are sentences, not empty lists", async () => {
+  const [host] = await render(
+    React.createElement(ScaledownScenarioView, {
+      ...scenarioView(),
+      shock: "5",
+      scenario: { ...priced(), total_pnl: null, positions: [], assumptions: [] },
+    }),
+  );
+  const text = host.textContent ?? "";
+  assert.match(text, /No position was in the book to price\./);
+  assert.match(text, /The route stated no assumptions\./);
+  assert.equal(host.querySelector('ul[aria-label="Scenario positions"]'), null);
+  assert.equal(host.querySelector('ul[aria-label="Scenario assumptions"]'), null);
+  const total = [...host.querySelectorAll("dd")].find((dd) => dd.textContent === "—");
+  assert.ok(total, "an unrecorded total is a dash, not $0.00");
+});
+
+test("a failed scenario keeps the shock and offers Retry", async () => {
+  let priced = 0;
+  const [host] = await render(
+    React.createElement(ScaledownScenarioView, {
+      ...scenarioView({ onRun: () => (priced += 1) }),
+      shock: "-10",
+      error: "The desk did not price the scenario.",
+    }),
+  );
+  const alert = host.querySelector('[role="alert"]');
+  assert.ok(alert, "a refusal is announced, not whispered");
+  assert.match(alert.textContent ?? "", /did not price the scenario/);
+  assert.equal(host.querySelector<HTMLInputElement>("input")?.value, "-10", "the shock stays in the box");
+
+  const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Retry");
+  assert.ok(retry, "Retry re-prices the shock that failed");
+  await act(async () => {
+    retry.click();
+  });
+  assert.equal(priced, 1);
+});
+
+test("typing a shock and pressing Price asks the route and prints the projection", async () => {
+  const posts: { url: string; body: unknown }[] = [];
+  const [host] = await render(React.createElement(ScaledownScenario));
+  const input = host.querySelector<HTMLInputElement>('input[type="number"]');
+  assert.ok(input);
+
+  await withPost(
+    posts,
+    () => ({ at: "2026-01-01T10:00:00Z", shock_pct: -7.5, total_pnl: -410, positions: [], assumptions: [] }),
+    async () => {
+      await type(input, "-7.5");
+      await act(async () => {
+        host.querySelector("form")?.requestSubmit();
+      });
+    },
+  );
+
+  assert.deepEqual(posts, [{ url: "/api/scaledown/scenario", body: { shock_pct: -7.5 } }]);
+  const text = host.textContent ?? "";
+  assert.match(text, /410/, "the total the route priced is printed");
+  assert.match(text, /No position was in the book to price\./);
+  assert.equal(host.querySelector('[role="alert"]'), null);
+});
+
+/* ------------------------------------------------------------ the briefs */
+
+test("each brief is read from its own route, and its evidence is read as lines", async () => {
+  const urls: string[] = [];
+  const portfolio = await withGet(
+    urls,
+    () => ({
+      at: "2026-01-01T10:00:00Z",
+      kind: "portfolio",
+      summary: "Long two, flat one.",
+      evidence: ["BTC 4h close", { title: "position 3" }, null],
+    }),
+    () => getScaleDownBrief("portfolio"),
+  );
+  const risk = await withGet(urls, () => ({ at: "", kind: "risk", summary: "", evidence: [] }), () =>
+    getScaleDownBrief("risk"),
+  );
+
+  assert.deepEqual(urls, ["/api/scaledown/portfolio-brief", "/api/scaledown/risk-brief"]);
+  assert.equal(portfolio.summary, "Long two, flat one.");
+  assert.deepEqual(portfolio.evidence, ["BTC 4h close", "position 3"]);
+  assert.equal(risk.summary, "", "a brief the route did not write stays empty, not undefined");
+  assert.equal(risk.kind, "risk");
+});
+
+test("the two briefs are stacked cards that settle independently", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({
+        portfolioBrief: {
+          data: { at: "2026-01-01T10:00:00Z", kind: "portfolio", summary: "Long two, flat one.", evidence: ["BTC 4h close"] },
+          error: null,
+        },
+        riskBrief: { data: null, error: "The risk brief is down." },
+      }),
+    ),
+  );
+  const headings = [...host.querySelectorAll("h2")].map((h) => h.textContent);
+  assert.ok(headings.includes("Portfolio brief") && headings.includes("Risk brief"));
+
+  const text = host.textContent ?? "";
+  assert.match(text, /Long two, flat one\./, "a failed risk brief does not blank the portfolio brief");
+  assert.match(text, /BTC 4h close/, "the evidence is printed with the brief");
+  assert.match(text, /The risk brief is down\./);
+  assert.doesNotMatch(text, /has not written this brief yet/, "a failed read cannot claim a brief is unwritten");
+
+  const evidence = host.querySelector('ul[aria-label="Brief evidence"]');
+  assert.equal(evidence?.querySelectorAll("li").length, 1);
+});
+
+test("a brief nobody has written is one sentence, not a card of blank paper", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({
+        portfolioBrief: {
+          data: { at: "", kind: "portfolio", summary: "   ", evidence: [] },
+          error: null,
+        },
+      }),
+    ),
+  );
+  assert.match(host.textContent ?? "", /has not written this brief yet/);
+  assert.equal(host.querySelector('ul[aria-label="Brief evidence"]'), null);
+});
+
+/* ------------------------------------------------------- the experiments */
+
+test("the experiments are asked for the page's own bound, and read defensively", async () => {
+  const urls: string[] = [];
+  const experiments = await withGet(
+    urls,
+    () => ({
+      runs: [
+        { at: "2026-01-02T10:00:00Z", variant: "sd-flash", model: "sd_classify", score: 0.62, cases: 40 },
+        { at: "2026-01-01T10:00:00Z", variant: "sd-base", model: "sd_classify", score: 0.5, cases: 40 },
+        "not a run",
+      ],
+      latest: { at: "2026-01-02T10:00:00Z", variant: "sd-flash", model: "sd_classify", score: 0.62, cases: 40 },
+    }),
+    () => getScaleDownExperiments(10),
+  );
+  assert.deepEqual(urls, ["/api/scaledown/experiments?limit=10"]);
+  assert.equal(experiments.runs.length, 2, "an entry that is not a run is not printed as one");
+
+  const capped: string[] = [];
+  await withGet(capped, () => ({ runs: [], latest: null }), () => getScaleDownExperiments(9_999));
+  assert.deepEqual(capped, ["/api/scaledown/experiments?limit=100"], "the ceiling is the page's bound");
+
+  const newest = experimentRuns(experiments)[0];
+  assert.equal(newest.variant, "sd-flash", "the runs read newest first");
+  assert.deepEqual(
+    experimentRuns({ runs: [], latest: { at: "2026-01-02T10:00:00Z", variant: "only", model: "", score: null, cases: null } }).map(
+      (run) => run.variant,
+    ),
+    ["only"],
+    "a payload carrying only a latest still shows that run",
+  );
+  assert.deepEqual(experimentRuns(null), []);
+});
+
+test("an experiment prints its variant, score and case count, and an empty sweep is a sentence", async () => {
+  const [host] = await render(
+    React.createElement(ScaledownExperimentsView, {
+      experiments: {
+        data: {
+          runs: [
+            { at: "2026-01-02T10:00:00Z", variant: "sd-flash", model: "sd_classify", score: 0.62, cases: 40 },
+            { at: "2026-01-01T10:00:00Z", variant: "sd-base", model: "sd_classify", score: null, cases: null },
+          ],
+          latest: null,
+        },
+        error: null,
+      },
+      busy: false,
+      error: null,
+      onRun: () => {},
+    }),
+  );
+  const list = host.querySelector('ul[aria-label="ScaleDown experiments"]');
+  assert.equal(list?.querySelectorAll("li").length, 2);
+  const text = list?.textContent ?? "";
+  assert.match(text, /sd-flash/, "the variant is the question, so it leads");
+  assert.match(text, /62/, "the score prints as the share it is scored on");
+  assert.match(text, /40 cases/);
+  assert.match(text, /—/, "a run that recorded neither figure prints a dash, not 0");
+
+  const [empty] = await render(
+    React.createElement(ScaledownExperimentsView, {
+      experiments: { data: { runs: [], latest: null }, error: null },
+      busy: false,
+      error: null,
+      onRun: () => {},
+    }),
+  );
+  assert.match(empty.textContent ?? "", /No experiment has been run yet\./);
+  assert.equal(empty.querySelector('ul[aria-label="ScaleDown experiments"]'), null);
+});
+
+test("an experiment in flight cannot be run twice, and a failed read is the backend's words", async () => {
+  const [busy] = await render(
+    React.createElement(ScaledownExperimentsView, {
+      experiments: { data: { runs: [], latest: null }, error: null },
+      busy: true,
+      error: null,
+      onRun: () => {},
+    }),
+  );
+  const run = [...busy.querySelectorAll("button")].find((button) => /Scoring…|Run experiment/.test(button.textContent ?? ""));
+  assert.equal(run?.disabled, true, "two presses are two runs and the reader pressed once");
+  assert.equal(run?.textContent, "Scoring…");
+
+  const [failed] = await render(
+    React.createElement(ScaledownExperimentsView, {
+      experiments: { data: null, error: "The experiments route is down." },
+      busy: false,
+      error: null,
+      onRun: () => {},
+    }),
+  );
+  assert.match(failed.textContent ?? "", /The experiments route is down\./);
+  assert.doesNotMatch(failed.textContent ?? "", /No experiment has been run yet\./);
+});
+
+test("pressing Run experiment asks the route for one bounded run and re-reads the page", async () => {
+  const posts: { url: string; body: unknown }[] = [];
+  let reRead = 0;
+  const [host] = await render(
+    React.createElement(ScaledownExperiments, {
+      experiments: { data: { runs: [], latest: null }, error: null },
+      onRan: () => (reRead += 1),
+    }),
+  );
+  const run = [...host.querySelectorAll("button")].find((button) => button.textContent === "Run experiment");
+  assert.ok(run);
+
+  await withPost(posts, () => ({}), async () => {
+    await act(async () => {
+      run.click();
+    });
+  });
+
+  assert.deepEqual(posts, [{ url: "/api/scaledown/experiment", body: {} }], "the press names no variant");
+  assert.equal(reRead, 1, "the new run is printed from the route's list, not from optimism");
+});
+
+test("the tab carries the three new sections, and none of them can place an order", async () => {
+  const [host] = await render(React.createElement(ScaledownView, viewProps()));
+  const headings = [...host.querySelectorAll("h2")].map((h) => h.textContent);
+  for (const title of ["Portfolio brief", "Risk brief", "Scenario", "Experiments"]) {
+    assert.ok(headings.includes(title), `the tab has a ${title} section`);
+  }
+
+  const trading = [...host.querySelectorAll("button")].filter((button) =>
+    /buy|sell|order|execute|trade/i.test(button.textContent ?? ""),
+  );
+  assert.deepEqual(trading, [], "no control on this page can reach the order path");
+  assert.equal(host.querySelectorAll("table").length, 0, "no table: at 480px a wide row cannot fold");
 });

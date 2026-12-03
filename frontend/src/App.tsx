@@ -242,7 +242,10 @@ function PacBanner({
 export default function App() {
   // The dashboard is the landing view: you read it far more often than you
   // fill in your profile.
-  const [tab, setTab] = useState<Tab>("fund");
+  const requestedTab = new URLSearchParams(window.location.search).get("tab");
+  const [tab, setTab] = useState<Tab>(
+    TABS.some((entry) => entry.key === requestedTab) ? (requestedTab as Tab) : "fund",
+  );
   const [pacResult, setPacResult] = useState<CatchUpResult | null>(null);
   // Bumped when an answer in the banner writes to the ledger, so the page in
   // view is mounted again and reads what was written.

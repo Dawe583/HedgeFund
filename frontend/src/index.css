@@ -342,3 +342,15 @@
 .aurelio-blotter :is(perspective-viewer, perspective-viewer-datagrid) {
   background-color: var(--color-surface);
 }
+
+
+/* Kiosk display on the Pi touchscreen: the page is the dashboard, not the shell. */
+body.kiosk header,
+body.kiosk .pwa-status,
+body.kiosk button[aria-label="Open the chat"],
+body.kiosk button[aria-label="Close the chat"] {
+  display: none !important;
+}
+body.kiosk main {
+  padding-top: 0.5rem !important;
+}

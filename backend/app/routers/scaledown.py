@@ -31,12 +31,14 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+import sqlite3
 import time
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field, field_validator
 
 from scaledown import gateway
+from scaledown.store import DATA_DIR
 from scaledown import tools as scaledown_tools
 
 router = APIRouter(prefix="/api/scaledown", tags=["scaledown"])
@@ -237,3 +239,68 @@ def ask(request: AskRequest) -> dict:
         "evidence": evidence,
         "latency_ms": _elapsed_ms(started),
     }
+
+
+# The P1 automation loops own these tables; this router only reads them.
+OPS_DB = DATA_DIR / "scaledown_ops.db"
+
+
+def _ops(sql: str, params: tuple = ()) -> list[tuple]:
+    if not OPS_DB.exists():
+        return []
+    try:
+        con = sqlite3.connect(f"file:{OPS_DB}?mode=ro", uri=True)
+        try:
+            return con.execute(sql, params).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+
+
+@router.get("/digest")
+def digest(limit: int = Query(20, ge=1, le=200)) -> dict:
+    rows = _ops(
+        "select day, content, updated_at from digests order by day desc limit ?", (limit,)
+    )
+    items = [{"at": updated, "title": day, "summary": content} for day, content, updated in rows]
+    return {"items": items, "updated_at": items[0]["at"] if items else None}
+
+
+@router.get("/events")
+def events(limit: int = Query(20, ge=1, le=200)) -> dict:
+    rows = _ops(
+        "select created_at, kind, symbol, impact, title, summary from events "
+        "order by created_at desc, id desc limit ?", (limit,)
+    )
+    return {"events": [
+        {"at": at, "kind": kind, "symbol": symbol, "impact": impact, "title": title, "summary": summary}
+        for at, kind, symbol, impact, title, summary in rows
+    ]}
+
+
+@router.get("/postmortems")
+def postmortems(limit: int = Query(10, ge=1, le=100)) -> dict:
+    rows = _ops(
+        "select created_at, trades_n, wins_n, losses_n, pnl, window_start, window_end, lessons "
+        "from postmortems order by created_at desc limit ?", (limit,)
+    )
+    return {"items": [
+        {"at": at, "bot": "paper desk", "symbol": f"{start or '?'}..{end or '?'}",
+         "pnl": pnl, "summary": lessons, "lessons": lessons,
+         "trades_n": trades_n, "wins_n": wins_n, "losses_n": losses_n}
+        for at, trades_n, wins_n, losses_n, pnl, start, end, lessons in rows
+    ]}
+
+
+@router.get("/eval")
+def eval_runs(limit: int = Query(20, ge=1, le=100)) -> dict:
+    rows = _ops(
+        "select day, model, avg(score), count(*), max(created_at) from evals "
+        "group by day, model order by day desc, model limit ?", (limit,)
+    )
+    runs = [
+        {"at": day, "model": model, "score": float(score), "cases": cases}
+        for day, model, score, cases, _updated in rows
+    ]
+    return {"runs": runs, "latest": runs[0] if runs else None}

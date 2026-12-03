@@ -16,6 +16,14 @@ writer would interleave sections on a LAN.
 `app.scaledown_chat`, which validates the answer whole and writes nothing. It
 answers `{"fields": null}` whenever the key is absent or the answer is not a
 valid card, so a caller never has to tell "off" from "refused".
+
+`/ask` is the same rule for a question: `toolcall` chooses one tool out of
+`scaledown.tools`' read-only registry, `execute` runs it, and `summarize`
+writes a short answer from the tool's own text. Nothing is written, no order
+exists, and the reply carries the answer, the tool's name, the bounded
+evidence it stood on and how long the turn took — never the prompt, never the
+key. With no key, or when `toolcall` returns no usable call, every field is
+null: an unconfigured desk answers "nothing", not an error page.
 """
 
 from __future__ import annotations
@@ -23,11 +31,13 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+import time
 
 from fastapi import APIRouter, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from scaledown import gateway
+from scaledown import tools as scaledown_tools
 
 router = APIRouter(prefix="/api/scaledown", tags=["scaledown"])
 
@@ -142,3 +152,88 @@ def card_fields(request: CardFieldsRequest) -> dict:
     from app import scaledown_chat
 
     return {"fields": scaledown_chat.card_fields(request.text)}
+
+
+# The toolcall's instruction. It chooses ONE reading and nothing else: the
+# tools are read-only, and a question the registry cannot answer is better
+# answered by the tool that comes closest than by a second call.
+ASK_SYSTEM = (
+    "Choose exactly one tool that reads what this question is about. The "
+    "tools are read-only: none of them places an order or changes a record. "
+    "When no tool fits, choose the closest one rather than answering yourself."
+)
+
+# The summarizer's instruction, and the whole of what it is given: the tool's
+# own text. A figure it cannot see is a figure it may not write.
+ASK_PROMPT = (
+    "Answer the question in at most three sentences, using only the evidence "
+    "below. Name a figure only when the evidence gives it; when the evidence "
+    "does not answer the question, say what is missing. No advice, no price "
+    "prediction, no order.\n\nEVIDENCE:\n"
+)
+
+
+class AskRequest(BaseModel):
+    """One question, and how much evidence may travel with its answer."""
+
+    question: str = Field(min_length=1, max_length=2000)
+    limit: int | None = Field(
+        default=None,
+        ge=scaledown_tools.MIN_EVIDENCE,
+        le=scaledown_tools.MAX_EVIDENCE,
+    )
+
+    @field_validator("question")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        question = value.strip()
+        if not question:
+            raise ValueError("ask a question")
+        return question
+
+
+def _elapsed_ms(started: float) -> float:
+    return round((time.monotonic() - started) * 1000.0, 1)
+
+
+@router.post("/ask")
+def ask(request: AskRequest) -> dict:
+    """One question, one read-only tool, one short answer.
+
+    `limit` is how many characters of the tool's answer may travel as
+    evidence (default `scaledown.tools.EVIDENCE_LIMIT`). The evidence in the
+    reply is the same text the summary was written from, so a reader can check
+    every figure the answer states. A summary that fails falls back to the
+    evidence itself: the tool's own words are a reading, not an invention.
+    """
+    started = time.monotonic()
+    if not gateway.enabled():
+        return {"answer": None, "tool": None, "evidence": None, "latency_ms": 0.0}
+
+    choice = gateway.toolcall(
+        [{"role": "user", "content": request.question}],
+        scaledown_tools.definitions(),
+        system=ASK_SYSTEM,
+    )
+    function = choice.get("function") if isinstance(choice, dict) else None
+    function = function if isinstance(function, dict) else {}
+    evidence = scaledown_tools.execute(
+        function.get("name"),
+        function.get("arguments"),
+        limit=request.limit or scaledown_tools.EVIDENCE_LIMIT,
+    )
+    if evidence is None:
+        return {
+            "answer": None,
+            "tool": None,
+            "evidence": None,
+            "latency_ms": _elapsed_ms(started),
+        }
+
+    answer = gateway.summarize(ASK_PROMPT + evidence)
+    return {
+        "answer": answer or evidence,
+        "tool": function["name"],
+        "evidence": evidence,
+        "latency_ms": _elapsed_ms(started),
+    }

@@ -21,6 +21,9 @@ import pytest
 import scaledown_client
 from app import advisor, chat, crud, models, schemas, scaledown_chat, tools
 from app.database import SessionLocal
+from scaledown import gateway as gateway_mod
+from scaledown.cache import Cache
+from scaledown.metrics import Metrics
 
 KEY = "test-key-not-real"
 
@@ -33,6 +36,21 @@ def _no_scaledown_key(monkeypatch):
     this one; a key left in the environment would turn every compaction test
     into a real call to a paid endpoint."""
     monkeypatch.delenv("SCALEDOWN_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_transport(tmp_path, monkeypatch):
+    """The floor under the fakes: a call this file did not fake answers None
+    from a scratch gateway instead of reaching a paid endpoint."""
+    db = tmp_path / "gateway.db"
+    monkeypatch.setattr(
+        gateway_mod,
+        "_DEFAULT",
+        gateway_mod.Gateway(
+            api_key=None, cache=Cache(db), metrics=Metrics(db), follows_env=True
+        ),
+    )
+    monkeypatch.setattr(gateway_mod, "_post", _refuse("gateway._post"))
 
 
 def _with_key(monkeypatch):
@@ -438,8 +456,6 @@ def test_a_nested_structured_result_is_the_card_when_the_envelope_carries_one(mo
         {"entities": "amount=1500"},
         {"entities": [{"type": "amount"}, _entity("AAPL", "ticker"), _entity("buy", "side")]},
         {"entities": ["1500"]},
-        # A field missing from `entities` is missing from the card.
-        _envelope(_entity("1500", "amount"), _entity("AAPL", "ticker")),
     ],
 )
 def test_an_envelope_that_does_not_make_one_valid_card_is_none(monkeypatch, answer):
@@ -494,6 +510,113 @@ def test_proposing_the_fields_writes_nothing(monkeypatch):
     assert after == before
     assert tools.REGISTRY == registry
     assert not hasattr(scaledown_chat, "crud"), "the module that reads a question must not write"
+
+
+# --- 4. The side the extractor leaves to the classifier ----------------------
+
+# `sd_extract` routes an enum property to the classifier, so a real answer
+# arrives without `side` (`_grouped`'s shortcut). These tests pin the repair:
+# the classifier is asked for long/short/flat, the card takes buy/sell, and
+# everything else still refuses the card whole.
+
+_AMOUNT_AND_TICKER = _envelope(
+    _entity("1500.00", "amount"), _entity("aapl", "ticker")
+)
+
+
+def _side_classifier(monkeypatch, answer, *, raised=None):
+    """A stand-in for the classifier, and the record of what it was asked."""
+    _with_key(monkeypatch)
+    seen: list[tuple] = []
+
+    def fake(text, labels, *, multi_label=False):
+        if raised is not None:
+            raise raised
+        seen.append((text, labels))
+        return answer
+
+    monkeypatch.setattr(scaledown_client, "classify", fake)
+    return seen
+
+
+def test_a_purchase_the_extractor_left_side_out_of_is_classified(monkeypatch):
+    """Without this, every real answer would arrive with no side and the card
+    would be refused every time."""
+    _extract_returning(monkeypatch, _AMOUNT_AND_TICKER)
+    seen = _side_classifier(monkeypatch, {"top_label": "long"})
+
+    assert scaledown_chat.card_fields("compra 1500 di aapl") == {
+        "amount": "1500.00",
+        "ticker": "AAPL",
+        "side": "buy",
+    }
+    text, labels = seen[0]
+    assert text == "compra 1500 di aapl"
+    assert {label["name"] for label in labels} == {"long", "short", "flat"}
+    assert all(label["rubric"].strip() for label in labels)
+
+
+def test_a_sale_the_extractor_left_side_out_of_is_sell(monkeypatch):
+    _extract_returning(monkeypatch, _AMOUNT_AND_TICKER)
+    _side_classifier(monkeypatch, {"top_label": "short"})
+
+    assert scaledown_chat.card_fields("vendi 1500 di aapl")["side"] == "sell"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        {},
+        {"top_label": None},
+        {"top_label": ""},
+        {"top_label": "flat"},
+        {"top_label": "maybe"},
+        {"top_label": ["long"]},
+        {"label": "something_else"},
+    ],
+)
+def test_a_side_the_classifier_does_not_name_is_refused(monkeypatch, answer):
+    """Flat is a label and not a third side: a card states what the reader will
+    do, and "nothing" is not a proposal."""
+    _extract_returning(monkeypatch, _AMOUNT_AND_TICKER)
+    _side_classifier(monkeypatch, answer)
+
+    assert scaledown_chat.card_fields("parlami di aapl") is None
+
+
+def test_a_side_the_extractor_did_name_is_not_second_guessed(monkeypatch):
+    """Strictness is the point: the extractor's own side is validated, not
+    replaced by whatever the classifier would have said."""
+    _extract_returning(
+        monkeypatch,
+        _envelope(_entity("1500", "amount"), _entity("AAPL", "ticker"), _entity("buy", "side")),
+    )
+    _side_classifier(monkeypatch, {"top_label": "short"}, raised=AssertionError)
+
+    assert scaledown_chat.card_fields("compra 1500 di aapl")["side"] == "buy"
+
+
+def test_an_invalid_side_the_extractor_did_name_is_still_refused(monkeypatch):
+    _extract_returning(monkeypatch, {"amount": "1500", "ticker": "AAPL", "side": "hold"})
+    _side_classifier(monkeypatch, {"top_label": "long"}, raised=AssertionError)
+
+    assert scaledown_chat.card_fields("compra 1500 di aapl") is None
+
+
+def test_a_card_missing_its_identity_asks_the_classifier_nothing(monkeypatch):
+    """No amount or no ticker is already a refusal, and a side cannot make it
+    valid: a network call in front of a refusal is a cost with no answer."""
+    _extract_returning(monkeypatch, _envelope(_entity("aapl", "ticker")))
+    _side_classifier(monkeypatch, {"top_label": "long"}, raised=AssertionError)
+
+    assert scaledown_chat.card_fields("compra aapl") is None
+
+
+def test_no_key_means_no_side_and_no_classify(monkeypatch):
+    monkeypatch.setattr(scaledown_client, "classify", _refuse("classify"), raising=True)
+    monkeypatch.setattr(scaledown_client, "extract", _refuse("extract"), raising=True)
+    assert scaledown_chat.card_fields("compra 1500 di aapl") is None
 
 
 def _refuse(name: str, *, raised=AssertionError):

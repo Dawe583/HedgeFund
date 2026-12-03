@@ -1,26 +1,44 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import {
+  askScaleDown,
   budgetShare,
   cacheHitRate,
+  evalHistory,
+  getScaleDownDigest,
+  getScaleDownEval,
+  getScaleDownEvents,
   getScaleDownMetrics,
+  getScaleDownPostmortems,
   getScaleDownResearch,
   getScaleDownStatus,
   getScaleDownTasks,
+  latestEvalRun,
   latestNotes,
+  newestFirst,
+  scoreFraction,
+  type ScaleDownAsk,
   type ScaleDownBudget,
+  type ScaleDownDigest,
+  type ScaleDownEval,
+  type ScaleDownEvents,
   type ScaleDownMetrics,
+  type ScaleDownPostmortems,
   type ScaleDownResearch,
   type ScaleDownStatus,
   type ScaleDownTasks,
 } from "../api/scaledown";
 import { apiError } from "./apiError";
-import { cardClass, locale, statLabelClass } from "./ui";
+import { tone } from "./desk/common";
+import { btnClass, cardClass, inputClass, locale, statLabelClass } from "./ui";
 
 /* ScaleDown's paper research, on its own page: whether its task models are
    configured, what the calls cost in time and errors, what the cache saved,
-   the tail of what it called, and the notes its loop has written. Read-only
-   end to end — the calls leave from the backend's gateway, and the only
-   control here reads the page again.
+   the tail of what it called, and the notes its loop has written. Above those
+   rails sit the desk's own record — the day's digest, the events it logged,
+   the post-mortems it wrote and the eval it scored — and one question box that
+   asks it to explain itself. Read-only apart from that box: the calls leave
+   from the backend's gateway, and the only control here re-reads the page or
+   sends a question to a route that writes nothing.
 
    Laid out for the Pi's 480×320 kiosk as well as a desk monitor: figures in a
    wrapping band, everything else in stacked rows. There is no table anywhere
@@ -29,8 +47,8 @@ import { cardClass, locale, statLabelClass } from "./ui";
    cannot tell which.
 
    Nothing on this page is ever a zero the backend did not measure. A
-   percentile over no calls and a spend cap nobody configured are both null
-   upstream, and both print as "—". */
+   percentile over no calls, a spend cap nobody configured and a post-mortem's
+   unrecorded PnL are all null upstream, and all print as "—". */
 
 /** The loop moves on its own schedule, but a kiosk left on all day must not
     show the morning's call count at midnight: one quiet re-read a minute
@@ -42,6 +60,13 @@ const REFRESH_MS = 60_000;
    a larger page: the rest are on the backend, and a count of them that this
    page never received is not one it can honestly print. */
 const TASK_LIMIT = 8;
+
+/* The two lists whose length is the route's to decide. Twenty events is more
+   than a screenful and ten post-mortems is a week's writing; both blocks
+   scroll rather than clip, so the ask is the page's bound and not a guess at
+   how much of the record matters. */
+const EVENT_LIMIT = 20;
+const POSTMORTEM_LIMIT = 10;
 
 /* How many notes fit before the block stops being a glance. The rest stay in
    the notes file, where a full read belongs. */
@@ -55,6 +80,17 @@ const usd = new Intl.NumberFormat(locale, {
   maximumFractionDigits: 4,
 });
 const share = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
+/* A signed figure and a signed amount: the sign is part of the fact, so it is
+   printed rather than left to a colour — and zero wears none, because a
+   break-even trade is neither a gain nor a miss. */
+const signed = new Intl.NumberFormat(locale, { signDisplay: "exceptZero", maximumFractionDigits: 2 });
+const signedUsd = new Intl.NumberFormat(locale, {
+  style: "currency",
+  currency: "USD",
+  signDisplay: "exceptZero",
+  maximumFractionDigits: 2,
+});
+const scorePercent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
 
 /** A count, or "—" when nobody reported one. The dash is the point: a figure
     the route did not send is unknown, and a 0 would be a claim it never made. */
@@ -96,6 +132,78 @@ function clock(iso: string | null | undefined): string {
     underscore spelled as the hyphen it stands for. */
 function breakerWord(state: string | null | undefined): string {
   return state ? state.replace(/_/g, "-") : "—";
+}
+
+/** A post-mortem's PnL as recorded, and "—" when it was not: a break-even
+    trade prints $0.00 in the neutral tone, because that IS a measurement, and
+    an unrecorded one prints a dash because there is none. */
+function pnlWords(pnl: number | null | undefined): string {
+  return typeof pnl === "number" && Number.isFinite(pnl) ? signedUsd.format(pnl) : "—";
+}
+
+/** A score as the share it is scored on, or the number as it stands when it is
+    not one — the harness scores accuracy and F1 as fractions of the cases, so
+    a figure outside 0..1 is something else and is printed unaltered rather
+    than inflated into a percentage. */
+function scoreWords(score: number | null | undefined): string {
+  const fraction = scoreFraction(score);
+  if (fraction != null) return scorePercent.format(fraction);
+  return typeof score === "number" && Number.isFinite(score) ? decimal.format(score) : "—";
+}
+
+/** An event's impact, as its chip prints it: the value the backend measured
+    (a signed number, or its own word) and the tone that agrees with it.
+
+    The chip's text IS the impact, so the colour is never the only signal — a
+    reader who cannot separate the two still reads "+0.8", "high" or "—". A
+    word wears the neutral tone on purpose: colouring "high" green would claim
+    a direction the backend never measured. */
+function impactChip(impact: number | string | null | undefined): { label: string; tone: string } {
+  if (typeof impact === "number" && Number.isFinite(impact)) {
+    return { label: signed.format(impact), tone: tone(impact) };
+  }
+  if (typeof impact === "string" && impact.trim()) {
+    return { label: impact.trim(), tone: "text-ink-soft" };
+  }
+  return { label: "—", tone: "text-ink-faint" };
+}
+
+/** A small bordered chip. Its border follows its text colour, so the two can
+    never disagree about which tone the figure is wearing. */
+function Chip({ label, tone: chipTone }: { label: string; tone: string }) {
+  return (
+    <span
+      className={
+        "rounded-full border border-current px-2 py-0.5 text-[0.6rem] font-medium tracking-wider " + chipTone
+      }
+    >
+      {label}
+    </span>
+  );
+}
+
+/** What one section's read came to: its answer, or the words it failed with.
+    Kept apart per section rather than in one page-level error, so the digest
+    answering cannot be blanked by the events route failing. */
+export interface Feed<T> {
+  data: T | null;
+  error: string | null;
+}
+
+/** The error line a section prints instead of its content, or null when the
+    read answered — `??` lets every section read as one expression. */
+function feedError(error: string | null): ReactNode {
+  return error ? <p className="text-sm text-down">{error}</p> : null;
+}
+
+/** A section's body: the error its read failed with, else its rows, else the
+    sentence for a read that has not answered yet. Every one of the four feeds
+    settles in exactly these three ways, so they are decided once here. */
+function feedBody<T>(feed: Feed<T>, rows: (data: T) => ReactNode): ReactNode {
+  return (
+    feedError(feed.error) ??
+    (feed.data ? rows(feed.data) : <p className="text-sm text-ink-soft">Nothing has been read yet.</p>)
+  );
 }
 
 /** One figure in the band: its name in small capitals, its value under it. */
@@ -194,6 +302,309 @@ function BudgetRows({ budget }: { budget: ScaleDownBudget }) {
   );
 }
 
+/** The day's digest: what the desk wrote down, newest line first. */
+function DigestRows({ digest }: { digest: ScaleDownDigest }) {
+  const items = newestFirst(digest.items ?? []);
+  if (items.length === 0) {
+    return <p className="text-sm text-ink-soft">The digest has nothing to report yet.</p>;
+  }
+  return (
+    /* A named, focusable scroll box: a digest line is a paragraph, the block
+       stays short, and a keyboard can still reach every line of it. */
+    <ul aria-label="ScaleDown daily digest" tabIndex={0} className="max-h-64 space-y-2 overflow-y-auto">
+      {items.map((item, i) => (
+        <li key={`${item.at}-${i}`} className="border-t border-hair pt-2 first:border-0 first:pt-0">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="tnum text-xs text-ink-faint">{clock(item.at)}</span>
+            <span className="break-words text-sm font-medium text-ink">{item.title || "—"}</span>
+          </div>
+          {item.summary && (
+            <p className="mt-0.5 max-w-[76ch] whitespace-pre-line break-words text-xs text-ink-soft">
+              {item.summary}
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The events the desk logged, each with its impact as a chip. */
+function EventRows({ events }: { events: ScaleDownEvents }) {
+  const rows = events.events ?? [];
+  if (rows.length === 0) {
+    return <p className="text-sm text-ink-soft">The desk has logged no events yet.</p>;
+  }
+  return (
+    <ul aria-label="ScaleDown events" tabIndex={0} className="max-h-64 space-y-2 overflow-y-auto">
+      {rows.map((event, i) => {
+        const chip = impactChip(event.impact);
+        return (
+          <li key={`${event.at}-${i}`} className="border-t border-hair pt-2 first:border-0 first:pt-0">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="tnum text-xs text-ink-faint">{clock(event.at)}</span>
+              {event.kind && (
+                <span className="text-[0.6rem] uppercase tracking-[0.14em] text-ink-soft">{event.kind}</span>
+              )}
+              {event.symbol && <span className="break-all text-sm font-medium text-ink">{event.symbol}</span>}
+              <Chip label={chip.label} tone={chip.tone} />
+            </div>
+            {event.title && <p className="mt-0.5 break-words text-sm text-ink">{event.title}</p>}
+            {event.summary && (
+              <p className="mt-0.5 whitespace-pre-line break-words text-xs text-ink-soft">{event.summary}</p>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The write-ups of closed paper trades: who traded what, what it made, and
+    what it taught. The PnL is the one figure a reader scans for, so it sits at
+    the end of the row's first line, in tabular type, wearing its own sign. */
+function PostmortemRows({ postmortems }: { postmortems: ScaleDownPostmortems }) {
+  const rows = postmortems.items ?? [];
+  if (rows.length === 0) {
+    return <p className="text-sm text-ink-soft">No post-mortems written yet.</p>;
+  }
+  return (
+    <ul aria-label="ScaleDown post-mortems" tabIndex={0} className="max-h-64 space-y-2 overflow-y-auto">
+      {rows.map((row, i) => (
+        <li key={`${row.at}-${i}`} className="border-t border-hair pt-2 first:border-0 first:pt-0">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="tnum text-xs text-ink-faint">{clock(row.at)}</span>
+              {row.bot && <span className="break-words text-sm font-medium text-ink">{row.bot}</span>}
+              {row.symbol && <span className="break-all text-xs text-ink-soft">{row.symbol}</span>}
+            </div>
+            <span className={"tnum text-sm font-medium " + tone(row.pnl)}>{pnlWords(row.pnl)}</span>
+          </div>
+          {row.summary && (
+            <p className="mt-0.5 whitespace-pre-line break-words text-xs text-ink-soft">{row.summary}</p>
+          )}
+          {row.lessons && (
+            <p className="mt-1 whitespace-pre-line break-words text-xs text-ink-soft">
+              <span className="font-medium text-ink">Lessons </span>
+              {row.lessons}
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The eval: the newest run's score and case count as figures, then the runs
+    behind it. The headlined run is left out of the history below, so the same
+    run is never printed twice in one block. */
+function EvalRows({ evaluation }: { evaluation: ScaleDownEval }) {
+  const latest = latestEvalRun(evaluation);
+  const history = evalHistory(evaluation);
+  if (!latest) {
+    return <p className="text-sm text-ink-soft">No eval run has been recorded.</p>;
+  }
+  const when = clock(latest.at);
+  return (
+    <>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2">
+        <Figure label="Score" value={scoreWords(latest.score)} />
+        <Figure label="Cases" value={count(latest.cases)} />
+      </dl>
+      <p className="mt-2 break-words text-xs text-ink-faint">
+        {latest.model ? latest.model : "No model named"}
+        {when !== "—" && (
+          <>
+            <span aria-hidden="true"> · </span>
+            {when}
+          </>
+        )}
+      </p>
+      {history.length > 0 && (
+        <ul aria-label="Earlier eval runs" tabIndex={0} className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+          {history.map((run, i) => (
+            <li
+              key={`${run.at}-${i}`}
+              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t border-hair py-1 first:border-0 first:pt-0"
+            >
+              <span className="min-w-0 break-words text-xs text-ink-soft">
+                <span className="tnum text-ink-faint">{clock(run.at)}</span>
+                {run.model && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    {run.model}
+                  </>
+                )}
+              </span>
+              <span className="tnum text-xs text-ink-soft">
+                {scoreWords(run.score)}
+                {typeof run.cases === "number" && Number.isFinite(run.cases) && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    {plural(run.cases, "case")}
+                  </>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** The question box, the answer and the evidence it stands on.
+
+    Its own small form rather than a section of prose: one line to type in, one
+    word to send it, and the answer under the same card. Nothing here is
+    optimistic — the button is disabled while a question is in flight, while
+    the box is empty, and while the status route says model access is off (a
+    press that cannot be answered is worse than one that is refused) — and a
+    failed ask keeps the question in the box, so Retry resends that one rather
+    than asking the reader to type it again. */
+export function ScaledownAskView({
+  enabled,
+  question,
+  answer,
+  error,
+  busy,
+  onQuestion,
+  onAsk,
+}: {
+  /** `status.enabled` when the status route answered, null when it did not:
+      only a positive "off" disables the box, never a failed read. */
+  enabled: boolean | null;
+  question: string;
+  answer: ScaleDownAsk | null;
+  error: string | null;
+  busy: boolean;
+  onQuestion: (question: string) => void;
+  onAsk: () => void;
+}) {
+  const id = useId();
+  const blank = question.trim().length === 0;
+  const off = enabled === false;
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!off && !busy && !blank) onAsk();
+      }}
+      className="space-y-2"
+    >
+      {/* The card's own heading names the section, so the field's label is
+          only for a screen reader: two visible small-caps lines saying "Ask"
+          and "Ask the desk" would be the same sentence twice. */}
+      <label htmlFor={id} className="sr-only">
+        Your question
+      </label>
+      <div className="flex items-center gap-x-2">
+        <input
+          id={id}
+          type="text"
+          value={question}
+          onChange={(event) => onQuestion(event.target.value)}
+          disabled={off}
+          autoComplete="off"
+          placeholder="e.g. What did today cost?"
+          className={inputClass + " min-w-0 flex-1"}
+        />
+        <button type="submit" disabled={off || busy || blank} className={btnClass + " shrink-0"}>
+          {busy ? "Asking…" : "Ask"}
+        </button>
+      </div>
+
+      {off && (
+        <p className="text-xs text-warn">
+          Model access is off, so the desk cannot answer. The question stays in the box for when it is back.
+        </p>
+      )}
+
+      {error && (
+        <div className="space-y-1">
+          <p role="alert" className="text-sm text-down">
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={onAsk}
+            disabled={busy || blank}
+            className="rounded-sm border border-rule px-3 py-1 text-xs font-medium text-ink-soft transition hover:border-olive hover:text-olive disabled:opacity-50"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {answer && (
+        <div className="space-y-1 border-t border-hair pt-2">
+          <p className="whitespace-pre-line break-words text-sm text-ink">
+            {answer.answer ?? "The desk returned no answer."}
+          </p>
+          {/* Only a real answer can be missing its evidence: an answer the
+              route did not write has nothing to cite, and saying so twice
+              would read as two failures. */}
+          {answer.answer != null &&
+            (answer.evidence.length > 0 ? (
+              <ul aria-label="Answer evidence" className="list-disc space-y-0.5 pl-4 text-xs text-ink-soft">
+                {answer.evidence.map((line, i) => (
+                  <li key={i} className="break-words">
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-ink-faint">No evidence was cited.</p>
+            ))}
+        </div>
+      )}
+    </form>
+  );
+}
+
+/** The ask box with its own state. A question is the reader's, so it survives
+    a refusal; an answer replaces the one before it, so the block never shows
+    two answers to two different questions at once. */
+function ScaledownAsk({ enabled }: { enabled: boolean | null }) {
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState<ScaleDownAsk | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function ask() {
+    const asked = question.trim();
+    if (!asked || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setAnswer(await askScaleDown(asked));
+    } catch (failure) {
+      // A refusal is not an answer: the old one goes, so nothing stands in
+      // for the question that just failed.
+      setAnswer(null);
+      setError(
+        failure instanceof Error && failure.message
+          ? failure.message
+          : "The desk did not answer the question.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ScaledownAskView
+      enabled={enabled}
+      question={question}
+      answer={answer}
+      error={error}
+      busy={busy}
+      onQuestion={setQuestion}
+      onAsk={() => void ask()}
+    />
+  );
+}
+
 /** The page's content with the reads already made — exported so the render
     test can hand it each state directly instead of standing up a backend. */
 export function ScaledownView({
@@ -207,6 +618,10 @@ export function ScaledownView({
   tasksError,
   research,
   researchError,
+  digest,
+  events,
+  postmortems,
+  evaluation,
   busy,
   onReload,
 }: {
@@ -221,13 +636,20 @@ export function ScaledownView({
   tasksError: string | null;
   research: ScaleDownResearch | null;
   researchError: string | null;
+  /* The desk's own record, one read each, settling independently of the
+     gateway's rails above: a digest that answered is not blanked by an events
+     route that did not. */
+  digest: Feed<ScaleDownDigest>;
+  events: Feed<ScaleDownEvents>;
+  postmortems: Feed<ScaleDownPostmortems>;
+  evaluation: Feed<ScaleDownEval>;
   busy: boolean;
   onReload: () => void;
 }) {
   if (loading) {
     return (
       <p role="status" className="text-sm text-ink-soft">
-        Loading ScaleDown status, metrics and notes…
+        Loading ScaleDown…
       </p>
     );
   }
@@ -318,6 +740,73 @@ export function ScaledownView({
           stretched to its neighbour's, so an empty "by model" does not draw a
           card of blank paper beside a full one. */}
       <div className="grid items-start gap-4 lg:grid-cols-2">
+        {/* The desk's own record first: what it did today, what it saw, what it
+            learned, how it scores — and the one box a reader can ask it a
+            question in. The gateway's rails follow, because a rail is read once
+            and a digest is read daily. */}
+        <div className="lg:col-span-2">
+          <Block
+            title="Daily digest"
+            aside={
+              digest.data?.updated_at ? (
+                <span className="tnum text-xs text-ink-faint">
+                  updated {clock(digest.data.updated_at)}
+                </span>
+              ) : undefined
+            }
+          >
+            {feedBody(digest, (data) => (
+              <DigestRows digest={data} />
+            ))}
+          </Block>
+        </div>
+
+        <Block
+          title="Events"
+          aside={
+            events.data?.events?.length ? (
+              <span className="tnum text-xs text-ink-faint">{events.data.events.length}</span>
+            ) : undefined
+          }
+        >
+          {feedBody(events, (data) => (
+            <EventRows events={data} />
+          ))}
+        </Block>
+
+        <Block
+          title="Post-mortems"
+          aside={
+            postmortems.data?.items?.length ? (
+              <span className="tnum text-xs text-ink-faint">{postmortems.data.items.length}</span>
+            ) : undefined
+          }
+        >
+          {feedBody(postmortems, (data) => (
+            <PostmortemRows postmortems={data} />
+          ))}
+        </Block>
+
+        <Block
+          title="Eval"
+          aside={
+            evaluation.data?.runs?.length ? (
+              <span className="tnum text-xs text-ink-faint">{plural(evaluation.data.runs.length, "run")}</span>
+            ) : undefined
+          }
+        >
+          {feedBody(evaluation, (data) => (
+            <EvalRows evaluation={data} />
+          ))}
+        </Block>
+
+        {/* The one control on this page that sends something: a question to a
+            route that answers and writes nothing. Disabled only by a positive
+            "models are off", never by a failed status read. */}
+        <Block title="Ask the desk">
+          <ScaledownAsk enabled={status ? status.enabled : null} />
+        </Block>
+
         <Block title="Status">
           {statusError ? (
             <p className="text-sm text-down">{statusError}</p>
@@ -501,13 +990,27 @@ export function ScaledownView({
   );
 }
 
-/* The four reads, made together on mount and then once a minute.
+/** A settled read as a section's feed: its answer, or the words it failed
+    with. Nothing is carried over from an earlier round — a section either has
+    this minute's answer or says why it does not. */
+function feed<T>(result: PromiseSettledResult<T>, fallback: string): Feed<T> {
+  return result.status === "fulfilled"
+    ? { data: result.value, error: null }
+    : { data: null, error: apiError(result.reason, fallback) };
+}
 
-   They settle INDEPENDENTLY on purpose: the status route answering must not be
-   blanked by the notes route failing, and the panel's job is to say what each
-   one answered. A read that fails keeps the last value it had and says so — the
-   "read HH:MM" stamp above is what makes a stale figure honest rather than a
-   quiet lie. */
+/* The four reads of the desk's own record, made with the three above and then
+   once a minute.
+
+   They settle INDEPENDENTLY on purpose: the digest route answering must not be
+   blanked by the events route failing, and the panel's job is to say what each
+   one answered. A read that fails keeps nothing — the section it belongs to
+   says what failed instead of drawing the last answer it saw as if it were
+   this minute's, which is the difference between a stale page and a wrong one.
+
+   The five reads are made in one round rather than five, so a kiosk left on
+   all day asks the backend seven times a minute and not seven times per
+   section. */
 export function ScaledownPanel() {
   const [status, setStatus] = useState<ScaleDownStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -517,6 +1020,10 @@ export function ScaledownPanel() {
   const [tasksError, setTasksError] = useState<string | null>(null);
   const [research, setResearch] = useState<ScaleDownResearch | null>(null);
   const [researchError, setResearchError] = useState<string | null>(null);
+  const [digest, setDigest] = useState<Feed<ScaleDownDigest>>({ data: null, error: null });
+  const [events, setEvents] = useState<Feed<ScaleDownEvents>>({ data: null, error: null });
+  const [postmortems, setPostmortems] = useState<Feed<ScaleDownPostmortems>>({ data: null, error: null });
+  const [evaluation, setEvaluation] = useState<Feed<ScaleDownEval>>({ data: null, error: null });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [at, setAt] = useState<Date | null>(null);
@@ -528,11 +1035,15 @@ export function ScaledownPanel() {
     let alive = true;
 
     async function read(first: boolean) {
-      const [s, m, t, r] = await Promise.allSettled([
+      const [s, m, t, r, d, e, p, v] = await Promise.allSettled([
         getScaleDownStatus(),
         getScaleDownMetrics(),
         getScaleDownTasks(TASK_LIMIT),
         getScaleDownResearch(),
+        getScaleDownDigest(),
+        getScaleDownEvents(EVENT_LIMIT),
+        getScaleDownPostmortems(POSTMORTEM_LIMIT),
+        getScaleDownEval(),
       ]);
       if (!alive) return;
       if (s.status === "fulfilled") {
@@ -559,6 +1070,10 @@ export function ScaledownPanel() {
       } else {
         setResearchError(apiError(r.reason, "Could not load ScaleDown research notes."));
       }
+      setDigest(feed(d, "Could not load the ScaleDown digest."));
+      setEvents(feed(e, "Could not load ScaleDown events."));
+      setPostmortems(feed(p, "Could not load ScaleDown post-mortems."));
+      setEvaluation(feed(v, "Could not load the ScaleDown eval."));
       setAt(new Date());
       if (first) setLoading(false);
       setBusy(false);
@@ -584,6 +1099,10 @@ export function ScaledownPanel() {
       tasksError={tasksError}
       research={research}
       researchError={researchError}
+      digest={digest}
+      events={events}
+      postmortems={postmortems}
+      evaluation={evaluation}
       busy={busy}
       onReload={() => {
         setBusy(true);

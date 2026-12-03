@@ -1,0 +1,594 @@
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  budgetShare,
+  cacheHitRate,
+  getScaleDownMetrics,
+  getScaleDownResearch,
+  getScaleDownStatus,
+  getScaleDownTasks,
+  latestNotes,
+  type ScaleDownBudget,
+  type ScaleDownMetrics,
+  type ScaleDownResearch,
+  type ScaleDownStatus,
+  type ScaleDownTasks,
+} from "../api/scaledown";
+import { apiError } from "./apiError";
+import { cardClass, locale, statLabelClass } from "./ui";
+
+/* ScaleDown's paper research, on its own page: whether its task models are
+   configured, what the calls cost in time and errors, what the cache saved,
+   the tail of what it called, and the notes its loop has written. Read-only
+   end to end — the calls leave from the backend's gateway, and the only
+   control here reads the page again.
+
+   Laid out for the Pi's 480×320 kiosk as well as a desk monitor: figures in a
+   wrapping band, everything else in stacked rows. There is no table anywhere
+   in here, because a table is the one shape that cannot fold — a row needing
+   eight columns at 480px either scrolls sideways or clips, and the reader
+   cannot tell which.
+
+   Nothing on this page is ever a zero the backend did not measure. A
+   percentile over no calls and a spend cap nobody configured are both null
+   upstream, and both print as "—". */
+
+/** The loop moves on its own schedule, but a kiosk left on all day must not
+    show the morning's call count at midnight: one quiet re-read a minute
+    (nothing spins, nothing is announced) keeps the page current without
+    pretending a poll is news. */
+const REFRESH_MS = 60_000;
+
+/* How many calls the tail shows. Asked of the route rather than filtered from
+   a larger page: the rest are on the backend, and a count of them that this
+   page never received is not one it can honestly print. */
+const TASK_LIMIT = 8;
+
+/* How many notes fit before the block stops being a glance. The rest stay in
+   the notes file, where a full read belongs. */
+const NOTE_LIMIT = 3;
+
+const whole = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+const usd = new Intl.NumberFormat(locale, {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 4,
+});
+const share = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
+
+/** A count, or "—" when nobody reported one. The dash is the point: a figure
+    the route did not send is unknown, and a 0 would be a claim it never made. */
+function count(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? whole.format(value) : "—";
+}
+
+/** A latency in milliseconds, or "—" when the route reported none. */
+function millis(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? `${whole.format(value)} ms` : "—";
+}
+
+/** A count with its noun: "1 error", "2 errors". A row that says "1 errors"
+    reads as a template that never met a single one. */
+function plural(value: number | null | undefined, noun: string): string {
+  const n = typeof value === "number" && Number.isFinite(value) ? value : null;
+  return `${count(n)} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+/** A span of seconds in the unit a reader would use for it. */
+function duration(seconds: number | null | undefined): string {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return "—";
+  if (seconds >= 3600) return `${decimal.format(seconds / 3600)} h`;
+  if (seconds >= 60) return `${whole.format(seconds / 60)} min`;
+  return `${whole.format(seconds)} s`;
+}
+
+/** A call's time of day in the reader's clock; a stamp that is not a date is
+    shown as nothing rather than as "Invalid Date". */
+function clock(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime())
+    ? "—"
+    : at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+}
+
+/** The breaker's state as a reader reads it: the backend's word, with its
+    underscore spelled as the hyphen it stands for. */
+function breakerWord(state: string | null | undefined): string {
+  return state ? state.replace(/_/g, "-") : "—";
+}
+
+/** One figure in the band: its name in small capitals, its value under it. */
+function Figure({
+  label,
+  value,
+  note,
+  tone,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  tone?: string;
+}) {
+  return (
+    <div className="min-w-0 border-t border-rule pt-2">
+      <dt className={statLabelClass}>{label}</dt>
+      <dd className={"tnum mt-1 text-xl leading-none " + (tone ?? "text-ink")}>{value}</dd>
+      {note && <p className="mt-1 text-[0.7rem] leading-snug text-ink-faint">{note}</p>}
+    </div>
+  );
+}
+
+/** A named block of the page, in the ledger's card: a hairline, no shadow. */
+function Block({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={cardClass + " min-w-0 p-4"}>
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 className={statLabelClass}>{title}</h2>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** A name and its value on one line, wrapping to two when the window is
+    narrow: the shape every one of these facts takes. */
+function Fact({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-hair py-1.5 last:border-0">
+      <dt className="text-xs text-ink-soft">{label}</dt>
+      <dd className={"break-words text-xs font-medium " + (tone ?? "text-ink")}>{value}</dd>
+    </div>
+  );
+}
+
+/** What has been spent today, against whatever cap is configured. Split out
+    because the budget is the one block whose shape changes with its own
+    answer: no cap is a different sentence from a cap nothing has touched. */
+function BudgetRows({ budget }: { budget: ScaleDownBudget }) {
+  const spent = budgetShare(budget);
+  return (
+    <>
+      <p className="tnum text-sm text-ink">
+        {usd.format(budget.spent_usd)}
+        {budget.capped ? (
+          <>
+            <span className="text-ink-soft"> of </span>
+            {usd.format(budget.daily_cap_usd)}
+          </>
+        ) : (
+          <span className="text-ink-soft"> today · no cap configured</span>
+        )}
+      </p>
+      {spent != null && (
+        <div className="mt-2">
+          <div className="h-2 rounded-sm bg-olive-tint" aria-hidden="true">
+            <div
+              className={
+                "h-2 rounded-sm " + (spent >= 1 ? "bg-down" : spent > 0.7 ? "bg-warn" : "bg-olive")
+              }
+              style={{ width: `${spent * 100}%` }}
+            />
+          </div>
+          <p className="tnum mt-1 text-xs text-ink-soft">{share.format(spent)} of the daily cap used</p>
+        </div>
+      )}
+      <p className="mt-2 break-words text-xs text-ink-faint">
+        <span className="tnum">{plural(budget.calls_today, "call")}</span> ·{" "}
+        <span className="tnum">{plural(budget.tokens_today, "token")}</span> today
+        {budget.usd_per_1k_tokens > 0 ? (
+          <> · {usd.format(budget.usd_per_1k_tokens)} per 1k tokens</>
+        ) : budget.spent_usd > 0 ? null : (
+          /* A caveat about the accounting, not about the number: with no rate
+             set, `spent_usd` is 0 because nothing is being priced. */
+          <> · no per-token rate configured, so spend is recorded as zero</>
+        )}
+      </p>
+      {budget.over_budget && (
+        <p className="mt-1 text-xs font-medium text-down">
+          Today's cap is spent. The gateway refuses further calls until the day turns.
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The page's content with the reads already made — exported so the render
+    test can hand it each state directly instead of standing up a backend. */
+export function ScaledownView({
+  loading,
+  at,
+  status,
+  statusError,
+  metrics,
+  metricsError,
+  tasks,
+  tasksError,
+  research,
+  researchError,
+  busy,
+  onReload,
+}: {
+  loading: boolean;
+  /** When the reads last answered, so a stale page says how stale it is. */
+  at: Date | null;
+  status: ScaleDownStatus | null;
+  statusError: string | null;
+  metrics: ScaleDownMetrics | null;
+  metricsError: string | null;
+  tasks: ScaleDownTasks | null;
+  tasksError: string | null;
+  research: ScaleDownResearch | null;
+  researchError: string | null;
+  busy: boolean;
+  onReload: () => void;
+}) {
+  if (loading) {
+    return (
+      <p role="status" className="text-sm text-ink-soft">
+        Loading ScaleDown status, metrics and notes…
+      </p>
+    );
+  }
+
+  const hitRate = cacheHitRate(metrics);
+  // The budget rides on both reads; the metrics route's copy is the fresher of
+  // the two, so it is preferred and the status route is the fallback.
+  const budget = metrics?.budget ?? status?.budget ?? null;
+  const models = status?.models ?? [];
+  const perModel = metrics?.per_model ?? [];
+  const recent = tasks?.tasks.slice(0, TASK_LIMIT) ?? [];
+  const notes = latestNotes(research?.notes ?? [], NOTE_LIMIT);
+  const circuit = status?.circuit ?? null;
+
+  return (
+    <div className="space-y-4">
+      {/* What state the loop is in, and the one control on the page: reading
+          it again. A failed status read is named as a state here and explained
+          ONCE, in the Status block below — the same sentence repeated in two
+          places reads as two failures. */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="text-sm text-ink-soft">
+          {statusError ? (
+            <span className="text-ink-faint">Status unavailable.</span>
+          ) : status == null ? (
+            "The backend reported no status."
+          ) : (
+            <>
+              Models{" "}
+              <span className={"font-medium " + (status.enabled ? "text-olive" : "text-warn")}>
+                {status.enabled ? "enabled" : "disabled"}
+              </span>
+              <span aria-hidden="true"> · </span>
+              circuit{" "}
+              <span
+                className={
+                  "font-medium " + (breakerWord(circuit?.state) === "closed" ? "text-ink" : "text-warn")
+                }
+              >
+                {breakerWord(circuit?.state)}
+              </span>
+            </>
+          )}
+        </p>
+        <div className="flex items-center gap-x-3">
+          <span className="tnum text-xs text-ink-faint">
+            {at ? `read ${clock(at.toISOString())}` : "not read yet"}
+          </span>
+          <button
+            type="button"
+            onClick={onReload}
+            disabled={busy}
+            className="rounded-sm border border-rule px-3 py-1 text-xs font-medium text-ink-soft transition hover:border-olive hover:text-olive disabled:opacity-50"
+          >
+            {busy ? "Reading…" : "Reload"}
+          </button>
+        </div>
+      </div>
+
+      {/* The figures a reader comes for. The route answers these even with the
+          gateway off, so a zero here is a measured zero; a null percentile is
+          a "—", because no calls is not 0 ms.
+
+          Three across from 400px up, so the Pi's 480 does not spend a whole row
+          on the fifth figure; two at 320, where three would squeeze "1,580 ms"
+          into its neighbour. */}
+      {metricsError ? (
+        <p className="text-sm text-down">{metricsError}</p>
+      ) : (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 min-[400px]:grid-cols-3 sm:grid-cols-3 lg:grid-cols-5">
+          <Figure label="Calls" value={count(metrics?.calls)} />
+          <Figure
+            label="Errors"
+            value={count(metrics?.errors)}
+            tone={metrics?.errors ? "text-down" : undefined}
+          />
+          <Figure
+            label="Cache hits"
+            value={hitRate == null ? "—" : share.format(hitRate)}
+            note={hitRate == null ? undefined : `${count(metrics?.cache_hits)} of ${count(metrics?.calls)}`}
+          />
+          <Figure label="p50" value={millis(metrics?.latency_ms.p50)} />
+          <Figure label="p95" value={millis(metrics?.latency_ms.p95)} />
+        </dl>
+      )}
+
+      {/* `items-start`: a short block keeps its own height instead of being
+          stretched to its neighbour's, so an empty "by model" does not draw a
+          card of blank paper beside a full one. */}
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <Block title="Status">
+          {statusError ? (
+            <p className="text-sm text-down">{statusError}</p>
+          ) : status == null ? (
+            <p className="text-sm text-ink-soft">The backend reported no status.</p>
+          ) : (
+            <dl>
+              <Fact
+                label="Model access"
+                value={status.enabled ? "Enabled" : "Disabled"}
+                tone={status.enabled ? "text-olive" : "text-warn"}
+              />
+              <Fact
+                label="Answer cache"
+                value={`${count(status.cache.entries)} of ${count(status.cache.max_entries)}`}
+              />
+              <Fact label="Cache lifetime" value={duration(status.cache.ttl_s)} />
+              <Fact
+                label="Rate limit"
+                value={`${count(status.rate_limit.requests_per_minute)} / min`}
+              />
+              <Fact
+                label="This minute"
+                value={`${count(status.rate_limit.used_this_window)} used · ${count(status.rate_limit.in_flight)} in flight`}
+              />
+              <Fact label="Concurrent cap" value={count(status.rate_limit.max_concurrent)} />
+              <Fact
+                label="Circuit"
+                value={
+                  circuit == null
+                    ? "—"
+                    : `${breakerWord(circuit.state)}${
+                        circuit.state === "closed" ? "" : ` · ${plural(circuit.failures, "failure")}`
+                      }`
+                }
+                tone={breakerWord(circuit?.state) === "closed" ? "text-ink" : "text-warn"}
+              />
+            </dl>
+          )}
+          {/* Only once the status answered: "No models configured" is a claim
+              about the desk, and a failed read cannot make it. */}
+          {status && (
+            <p className="mt-2 break-words text-xs text-ink-faint">
+              {models.length === 0
+                ? "No models configured."
+                : `${models.length} model${models.length === 1 ? "" : "s"}: ${models.join(", ")}`}
+            </p>
+          )}
+        </Block>
+
+        {/* Both of these are read off the metrics route, so a failed metrics
+            read leaves them with nothing to say. They step aside rather than
+            repeating the one error line the figures already carry — and rather
+            than drawing a card of blank paper where a breakdown should be. */}
+        {!metricsError && (
+          <Block
+            title="By model"
+            aside={
+              perModel.length ? (
+                <span className="tnum text-xs text-ink-faint">{perModel.length}</span>
+              ) : undefined
+            }
+          >
+            {perModel.length === 0 ? (
+              <p className="text-sm text-ink-soft">No calls yet, so there is nothing to break down.</p>
+            ) : (
+              <ul className="divide-y divide-hair">
+                {perModel.map((row) => (
+                  <li key={row.model} className="py-1.5 first:pt-0 last:pb-0">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                      <p className="break-words text-sm font-medium text-ink">{row.model}</p>
+                      <p className="tnum text-xs text-ink-soft">p50 {millis(row.latency_ms.p50)}</p>
+                    </div>
+                    <p className="tnum text-xs text-ink-soft">
+                      {plural(row.calls, "call")}
+                      <span aria-hidden="true"> · </span>
+                      <span className={row.errors ? "text-down" : undefined}>
+                        {plural(row.errors, "error")}
+                      </span>
+                      {row.cache_hits > 0 && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          {count(row.cache_hits)} cached
+                        </>
+                      )}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Block>
+        )}
+
+        {budget && (
+          <Block title="Budget">
+            <BudgetRows budget={budget} />
+          </Block>
+        )}
+
+        <Block
+          title="Recent calls"
+          aside={
+            recent.length ? <span className="text-xs text-ink-faint">newest first</span> : undefined
+          }
+        >
+          {tasksError ? (
+            <p className="text-sm text-down">{tasksError}</p>
+          ) : recent.length === 0 ? (
+            <p className="text-sm text-ink-soft">No calls recorded yet.</p>
+          ) : (
+            <ul className="divide-y divide-hair">
+              {recent.map((task, i) => (
+                <li key={`${task.at}-${i}`} className="py-1.5 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="tnum text-xs text-ink-faint">{clock(task.at)}</span>
+                    <span className={"break-all text-sm font-medium " + (task.ok ? "text-ink" : "text-down")}>
+                      {task.model}
+                    </span>
+                    <span className="tnum text-xs text-ink-soft">{millis(task.latency_ms)}</span>
+                    {task.cache_hit && (
+                      <span className="rounded-full border border-olive px-2 py-0.5 text-[0.6rem] uppercase tracking-wider text-olive">
+                        cached
+                      </span>
+                    )}
+                    {!task.ok && task.error && (
+                      <span className="break-all text-xs font-medium text-down">{task.error}</span>
+                    )}
+                    {!task.ok && !task.error && (
+                      <span className="text-xs font-medium text-down">failed</span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Block>
+
+        <div className="lg:col-span-2">
+          <Block
+            title="Research notes"
+            aside={
+              research && research.notes.length > notes.length ? (
+                <span className="tnum text-xs text-ink-faint">
+                  newest {notes.length} of {research.notes.length}
+                </span>
+              ) : undefined
+            }
+          >
+            {researchError ? (
+              <p className="text-sm text-down">{researchError}</p>
+            ) : notes.length === 0 ? (
+              <p className="text-sm text-ink-soft">The research loop has not written a note yet.</p>
+            ) : (
+              /* A named, focusable scroll box: a note is long, the block stays
+                 short, and a keyboard can still reach every line of it. */
+              <ul
+                aria-label="ScaleDown research notes"
+                tabIndex={0}
+                className="max-h-72 space-y-2 overflow-y-auto"
+              >
+                {notes.map((note, i) => (
+                  <li key={`${note.stamp}-${i}`} className="border-t border-hair pt-2 first:border-0 first:pt-0">
+                    <p className="text-xs text-ink-soft">
+                      <span className="tnum">{note.stamp}</span>
+                      {note.tool && (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span className="font-medium text-ink">{note.tool}</span>
+                        </>
+                      )}
+                    </p>
+                    <p className="mt-0.5 whitespace-pre-line break-words text-sm text-ink-soft">{note.text}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Block>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* The four reads, made together on mount and then once a minute.
+
+   They settle INDEPENDENTLY on purpose: the status route answering must not be
+   blanked by the notes route failing, and the panel's job is to say what each
+   one answered. A read that fails keeps the last value it had and says so — the
+   "read HH:MM" stamp above is what makes a stale figure honest rather than a
+   quiet lie. */
+export function ScaledownPanel() {
+  const [status, setStatus] = useState<ScaleDownStatus | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [metrics, setMetrics] = useState<ScaleDownMetrics | null>(null);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
+  const [tasks, setTasks] = useState<ScaleDownTasks | null>(null);
+  const [tasksError, setTasksError] = useState<string | null>(null);
+  const [research, setResearch] = useState<ScaleDownResearch | null>(null);
+  const [researchError, setResearchError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [at, setAt] = useState<Date | null>(null);
+  // Bumped by the Reload button, which restarts the effect and so the poll from
+  // the press, rather than leaving the reader's answer up to a timer.
+  const [reloads, setReloads] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+
+    async function read(first: boolean) {
+      const [s, m, t, r] = await Promise.allSettled([
+        getScaleDownStatus(),
+        getScaleDownMetrics(),
+        getScaleDownTasks(TASK_LIMIT),
+        getScaleDownResearch(),
+      ]);
+      if (!alive) return;
+      if (s.status === "fulfilled") {
+        setStatus(s.value);
+        setStatusError(null);
+      } else {
+        setStatusError(apiError(s.reason, "Could not load ScaleDown status."));
+      }
+      if (m.status === "fulfilled") {
+        setMetrics(m.value);
+        setMetricsError(null);
+      } else {
+        setMetricsError(apiError(m.reason, "Could not load ScaleDown metrics."));
+      }
+      if (t.status === "fulfilled") {
+        setTasks(t.value);
+        setTasksError(null);
+      } else {
+        setTasksError(apiError(t.reason, "Could not load ScaleDown calls."));
+      }
+      if (r.status === "fulfilled") {
+        setResearch(r.value);
+        setResearchError(null);
+      } else {
+        setResearchError(apiError(r.reason, "Could not load ScaleDown research notes."));
+      }
+      setAt(new Date());
+      if (first) setLoading(false);
+      setBusy(false);
+    }
+
+    void read(true);
+    const id = window.setInterval(() => void read(false), REFRESH_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [reloads]);
+
+  return (
+    <ScaledownView
+      loading={loading}
+      at={at}
+      status={status}
+      statusError={statusError}
+      metrics={metrics}
+      metricsError={metricsError}
+      tasks={tasks}
+      tasksError={tasksError}
+      research={research}
+      researchError={researchError}
+      busy={busy}
+      onReload={() => {
+        setBusy(true);
+        setReloads((n) => n + 1);
+      }}
+    />
+  );
+}

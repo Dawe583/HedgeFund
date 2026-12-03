@@ -22,6 +22,7 @@ import DividendQuestions from "./components/DividendQuestions";
 import { BANNER_FORMATS } from "./components/bannerFormats";
 import { recognisedLine, waitingLine } from "./components/dividendQuestion";
 import Intel from "./components/Intel";
+import { ScaledownPanel } from "./components/ScaledownPanel";
 import { WorkspaceHeading } from "./components/Workspace";
 import type { Focus } from "./nav";
 import PwaStatus from "./components/PwaStatus";
@@ -53,6 +54,7 @@ const TABS = [
   { key: "desk", label: "Desk", wide: true },
   { key: "terminal", label: "Terminal", wide: true },
   { key: "intel", label: "Intel", wide: true },
+  { key: "scaledown", label: "ScaleDown", wide: true },
   { key: "records", label: "Records", wide: true },
   { key: "profile", label: "Profile", wide: false },
 ] as const;
@@ -316,9 +318,9 @@ export default function App() {
   else if (tab === "records" && recordsPage === "debts" && debt !== null)
     page = { kind: "debt", liability_id: debt.id };
   else if (tab === "records") page = { kind: "records", section: recordsPage };
-  // Trading and Intel have no wealth object to be about, so a question asked
-  // from them carries no page rather than a wrong one.
-  else if (tab === "trading" || tab === "intel" || tab === "desk" || tab === "terminal" || tab === "fund") page = null;
+  // Trading, Intel and ScaleDown have no wealth object to be about, so a
+  // question asked from them carries no page rather than a wrong one.
+  else if (tab === "trading" || tab === "intel" || tab === "scaledown" || tab === "desk" || tab === "terminal" || tab === "fund") page = null;
   else page = { kind: tab };
 
   // A term in that sentence, pressed. The tab moves, the sub-page moves with
@@ -538,6 +540,16 @@ export default function App() {
                     description="Alerts from both planes and the stream of what the agents said, newest first."
                   />
                   <Intel />
+                </div>
+              )}
+              {tab === "scaledown" && (
+                <div className="space-y-8">
+                  <WorkspaceHeading
+                    eyebrow="Research"
+                    title="ScaleDown"
+                    description="The paper research loop's model calls: whether the models are configured, what they cost in time and errors, what the cache saved, and the notes the loop has written. Read-only."
+                  />
+                  <ScaledownPanel />
                 </div>
               )}
               {tab === "records" && (

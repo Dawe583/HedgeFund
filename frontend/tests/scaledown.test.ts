@@ -25,13 +25,19 @@ import {
   evidenceLines,
   latestEvalRun,
   latestNotes,
+  latestResearchRun,
   newestFirst,
+  researchRunsBehind,
   scoreFraction,
+  searchScaleDownMemory,
   type ScaleDownBudget,
   type ScaleDownEval,
   type ScaleDownEvalRun,
   type ScaleDownNote,
+  type ScaleDownResearchRun,
+  type ScaleDownResearchRuns,
 } from "../src/api/scaledown.ts";
+import { api } from "../src/api/client.ts";
 import { NOTE_LIMIT, latestNotes as latestNotesForPanel } from "../src/components/scaledownNotes.ts";
 
 /* ------------------------------------------------- the tab's pure decisions */
@@ -108,7 +114,9 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const { ScaledownNotesViewForTest } = await import("../src/components/ScaledownNotesPanel.tsx");
-const { ScaledownAskView, ScaledownView } = await import("../src/components/ScaledownPanel.tsx");
+const { ScaledownAskView, ScaledownMemory, ScaledownMemoryView, ScaledownView } = await import(
+  "../src/components/ScaledownPanel.tsx"
+);
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -404,6 +412,9 @@ function viewProps(over: Record<string, unknown> = {}) {
     events: noFeed,
     postmortems: noFeed,
     evaluation: noFeed,
+    alerts: noFeed,
+    filings: noFeed,
+    researchRuns: noFeed,
     busy: false,
     onReload: () => {},
     ...over,
@@ -639,4 +650,434 @@ test("an answer with no evidence says so once, and no answer is not an error", a
   assert.match(text, /The desk returned no answer\./);
   assert.doesNotMatch(text, /No evidence was cited\./, "an answer that was never written has nothing to cite");
   assert.equal(silent.querySelector('[role="alert"]'), null, "an empty answer is not a failure");
+});
+
+/* ------------------------------------------- P2: what the desk is watching
+
+   Four more read surfaces — alerts, research runs, filings, and a search of
+   the notes it keeps — under the same rule as every half above: a section
+   either has this minute's answer or says why it does not, an empty list is a
+   sentence and not an empty list, and no fact is carried by a colour alone. */
+
+/** Stand a fake `api.get` up for the length of one call, and put the real one
+    back however the call ends. These routes are read through axios, so the
+    URL the panel builds is what can be watched from here. */
+async function withGet<T>(
+  urls: string[],
+  reply: (url: string) => unknown,
+  run: () => Promise<T>,
+): Promise<T> {
+  const stub = api as unknown as { get: (url: string) => Promise<{ data: unknown }> };
+  const original = stub.get;
+  stub.get = async (url: string) => {
+    urls.push(url);
+    return { data: reply(url) };
+  };
+  try {
+    return await run();
+  } finally {
+    stub.get = original;
+  }
+}
+
+test("a memory search encodes the keyword and asks for the page's own bound", async () => {
+  const urls: string[] = [];
+  const found = await withGet(
+    urls,
+    () => ({
+      query: "basis & trade",
+      results: [{ path: "notes/basis.md", title: "Basis", score: 0.5, snippet: "a line" }],
+    }),
+    () => searchScaleDownMemory("  basis & trade  ", 10),
+  );
+  assert.deepEqual(urls, ["/api/scaledown/memory?q=basis%20%26%20trade&limit=10"]);
+  assert.equal(found.query, "basis & trade");
+  assert.equal(found.results[0].path, "notes/basis.md");
+});
+
+test("the research block headlines the route's latest run and leaves it out of the history", () => {
+  const newest: ScaleDownResearchRun = {
+    at: "2026-01-02T10:00:00Z",
+    question: "newest question",
+    status: "done",
+    steps: 4,
+    summary: "",
+  };
+  const older: ScaleDownResearchRun = {
+    at: "2026-01-01T10:00:00Z",
+    question: "older question",
+    status: "done",
+    steps: 2,
+    summary: "",
+  };
+  const payload: ScaleDownResearchRuns = { runs: [older, newest], latest: newest };
+  assert.equal(latestResearchRun(payload), newest);
+  assert.deepEqual(researchRunsBehind(payload), [older], "the headlined run is not printed twice");
+
+  // A `latest` that is not a run — a stamp, an id — falls back to the newest
+  // run the payload actually carries rather than printing a run of blanks.
+  const odd = { runs: [older, newest], latest: "2026-01-02" } as unknown as ScaleDownResearchRuns;
+  assert.equal(latestResearchRun(odd), newest);
+  assert.equal(latestResearchRun({ runs: [], latest: null }), null);
+  assert.deepEqual(researchRunsBehind({ runs: [], latest: null }), []);
+});
+
+test("an alert's severity is a chip whose text is the backend's word, never the colour alone", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({
+        alerts: {
+          data: {
+            alerts: [
+              {
+                at: "2026-01-01T09:00:00Z",
+                severity: "high",
+                kind: "risk",
+                symbol: "BTC",
+                title: "Position over the cap",
+                summary: "",
+              },
+              {
+                at: "2026-01-01T09:10:00Z",
+                severity: "info",
+                kind: "news",
+                symbol: "ETH",
+                title: "Venue notice",
+                summary: "",
+              },
+              {
+                at: "2026-01-01T09:20:00Z",
+                severity: "spike",
+                kind: "odd",
+                symbol: "SOL",
+                title: "Word the page has not met",
+                summary: "",
+              },
+            ],
+          },
+          error: null,
+        },
+      }),
+    ),
+  );
+  const chips = [...host.querySelectorAll('ul[aria-label="ScaleDown alerts"] li span')];
+  const chip = (word: string) => chips.find((span) => span.textContent === word);
+
+  const high = chip("high");
+  assert.ok(high, "the severity word is printed");
+  assert.match(high.className, /text-down/, "and it wears the tone the fall wears");
+
+  const info = chip("info");
+  assert.match(info?.className ?? "", /text-ink-faint/, "a notice is quiet, not a fall");
+
+  const odd = chip("spike");
+  assert.match(
+    odd?.className ?? "",
+    /text-ink-soft/,
+    "a severity the page has not met keeps the neutral ink — painting it would rank it",
+  );
+  assert.match(host.textContent ?? "", /Position over the cap/, "the alert's own words are printed");
+});
+
+test("no alerts yet is a sentence, not an empty list", async () => {
+  const [host] = await render(
+    React.createElement(ScaledownView, viewProps({ alerts: { data: { alerts: [] }, error: null } })),
+  );
+  assert.match(host.textContent ?? "", /raised no alerts/);
+  assert.equal(host.querySelector('ul[aria-label="ScaleDown alerts"]'), null);
+});
+
+test("a failed alerts read is the backend's words, and cannot claim there are none", async () => {
+  const [host] = await render(
+    React.createElement(ScaledownView, viewProps({ alerts: { data: null, error: "Alerts are down." } })),
+  );
+  const text = host.textContent ?? "";
+  assert.match(text, /Alerts are down\./);
+  assert.doesNotMatch(text, /raised no alerts/);
+});
+
+test("a filing is a link only when its address is a web one, and says where it goes", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({
+        filings: {
+          data: {
+            items: [
+              {
+                at: "2026-01-01T09:00:00Z",
+                symbol: "AAPL",
+                kind: "8-K",
+                title: "Acme Q3",
+                summary: "",
+                url: "https://www.sec.example/acme-8k.htm",
+              },
+              {
+                at: "2026-01-01T08:00:00Z",
+                symbol: "MSFT",
+                kind: "10-Q",
+                title: "No address stored",
+                summary: "",
+                url: null,
+              },
+              {
+                at: "2026-01-01T07:00:00Z",
+                symbol: "TSLA",
+                kind: "10-K",
+                title: "Not a web address",
+                summary: "",
+                url: "javascript:alert(1)",
+              },
+            ],
+          },
+          error: null,
+        },
+      }),
+    ),
+  );
+  const links = [...host.querySelectorAll('ul[aria-label="ScaleDown filings"] a')];
+  assert.equal(links.length, 1, "only the filing with a web address becomes a link");
+  assert.equal(links[0].getAttribute("href"), "https://www.sec.example/acme-8k.htm");
+  assert.equal(links[0].getAttribute("rel"), "noreferrer", "a press that leaves the page opens a stranger's tab");
+  assert.match(host.textContent ?? "", /sec\.example/, "the site it goes to is named beside it");
+
+  const text = host.textContent ?? "";
+  assert.match(text, /No address stored/, "a filing without an address is still printed");
+  assert.match(text, /Not a web address/);
+  assert.equal(
+    [...host.querySelectorAll('ul[aria-label="ScaleDown filings"] a')].some((a) =>
+      (a.getAttribute("href") ?? "").startsWith("javascript:"),
+    ),
+    false,
+    "a javascript: address is text, never a link",
+  );
+});
+
+test("no filings yet is a sentence, not an empty list", async () => {
+  const [host] = await render(
+    React.createElement(ScaledownView, viewProps({ filings: { data: { items: [] }, error: null } })),
+  );
+  assert.match(host.textContent ?? "", /no filings or earnings yet/i);
+  assert.equal(host.querySelector('ul[aria-label="ScaleDown filings"]'), null);
+});
+
+test("a research run prints its status and how many steps it took", async () => {
+  const newest = {
+    at: "2026-01-02T10:00:00Z",
+    question: "Does the basis hold?",
+    status: "done",
+    steps: 4,
+    summary: "four notes",
+  };
+  const older = {
+    at: "2026-01-01T10:00:00Z",
+    question: "What did the filings say?",
+    status: "failed",
+    steps: null,
+    summary: "",
+  };
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({ researchRuns: { data: { runs: [older, newest], latest: newest }, error: null } }),
+    ),
+  );
+  const text = host.textContent ?? "";
+  assert.match(text, /Does the basis hold\?/, "the question the run was asked");
+  assert.match(text, /done/, "the status is a word");
+  assert.match(text, /4 steps/, "the step count is printed");
+  assert.match(text, /four notes/);
+
+  const history = host.querySelector('ul[aria-label="Earlier research runs"]');
+  assert.equal(history?.querySelectorAll("li").length, 1, "the headlined run is not printed twice");
+  assert.match(history?.textContent ?? "", /What did the filings say\?/);
+  assert.match(history?.textContent ?? "", /— steps/, "a run that recorded no step count prints a dash");
+  assert.match(history?.textContent ?? "", /failed/);
+});
+
+test("no research runs yet is a sentence, not an empty block", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({ researchRuns: { data: { runs: [], latest: null }, error: null } }),
+    ),
+  );
+  assert.match(host.textContent ?? "", /run nothing yet/);
+  assert.equal(host.querySelector('ul[aria-label="Earlier research runs"]'), null);
+});
+
+test("the four watched sections settle independently: one failing leaves the others answering", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({
+        alerts: { data: null, error: "Alerts are down." },
+        filings: {
+          data: {
+            items: [
+              { at: "2026-01-01T09:00:00Z", symbol: "AAPL", kind: "8-K", title: "Acme Q3", summary: "", url: null },
+            ],
+          },
+          error: null,
+        },
+        researchRuns: {
+          data: {
+            runs: [
+              { at: "2026-01-02T10:00:00Z", question: "Does the basis hold?", status: "done", steps: 4, summary: "" },
+            ],
+            latest: null,
+          },
+          error: null,
+        },
+      }),
+    ),
+  );
+  const text = host.textContent ?? "";
+  assert.match(text, /Alerts are down\./);
+  assert.match(text, /Acme Q3/, "a failed alerts read does not blank the filings");
+  assert.match(text, /Does the basis hold\?/, "nor the research runs");
+});
+
+test("the tab carries all four sections, and the memory search is a form of its own", async () => {
+  const [host] = await render(React.createElement(ScaledownView, viewProps()));
+  const headings = [...host.querySelectorAll("h2")].map((h) => h.textContent);
+  for (const title of ["Alerts", "Research runs", "Filings & earnings", "Memory search"]) {
+    assert.ok(headings.includes(title), `the tab has a ${title} section`);
+  }
+  assert.ok(host.querySelector('form[role="search"]'), "the memory search is a search form");
+});
+
+/* ------------------------------------------------------ the memory search */
+
+const memoryFeed = (over: Record<string, unknown> = {}) => ({
+  query: "",
+  feed: { data: null, error: null },
+  busy: false,
+  onQuery: () => {},
+  onSearch: () => {},
+  ...over,
+});
+
+test("the memory box reads nothing until it is asked, and cannot send an empty search", async () => {
+  const [host] = await render(React.createElement(ScaledownMemoryView, memoryFeed()));
+  assert.match(host.textContent ?? "", /Nothing is read until you ask\./);
+  assert.equal(host.querySelector('ul[aria-label="ScaleDown memory results"]'), null);
+
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+  assert.equal(submit?.disabled, true, "an empty box has nothing to search for");
+  assert.equal(submit?.textContent, "Search");
+
+  const [blank] = await render(React.createElement(ScaledownMemoryView, memoryFeed({ query: "   " })));
+  assert.equal(blank.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
+});
+
+test("a search in flight says so, and cannot be sent twice", async () => {
+  const [host] = await render(React.createElement(ScaledownMemoryView, memoryFeed({ busy: true })));
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+  assert.equal(submit?.disabled, true);
+  assert.equal(submit?.textContent, "Searching…");
+});
+
+test("memory hits print their title, path, score and the lines around the match", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownMemoryView,
+      memoryFeed({
+        feed: {
+          data: {
+            query: "basis trade",
+            results: [
+              { path: "notes/basis.md", title: "Basis note", score: 0.5, snippet: "the spread widened" },
+              { path: "notes/carry.md", title: "Carry note", score: 0.25, snippet: "" },
+            ],
+          },
+          error: null,
+        },
+      }),
+    ),
+  );
+  const list = host.querySelector('ul[aria-label="ScaleDown memory results"]');
+  assert.equal(list?.querySelectorAll("li").length, 2, "a list a screen reader can count");
+  const text = host.textContent ?? "";
+  assert.match(text, /Basis note/);
+  assert.match(text, /notes\/basis\.md/);
+  assert.match(text, /50/, "the score prints as the share it is scored on");
+  assert.match(text, /the spread widened/);
+  assert.doesNotMatch(text, /Nothing in memory matched/);
+});
+
+test("a search that matched nothing is one sentence, not an empty list", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownMemoryView,
+      memoryFeed({ feed: { data: { query: "basis trade", results: [] }, error: null } }),
+    ),
+  );
+  const text = host.textContent ?? "";
+  assert.match(text, /Nothing in memory matched “basis trade”\./);
+  assert.equal(host.querySelector('ul[aria-label="ScaleDown memory results"]'), null);
+  assert.equal(text.match(/basis trade/g)?.length, 1, "the query is named once, not in every line");
+  assert.doesNotMatch(text, /Nothing is read until you ask/, "a search that ran is not a search that has not");
+});
+
+test("a failed search is the backend's words, and Retry resends it", async () => {
+  let searched = 0;
+  const [host] = await render(
+    React.createElement(
+      ScaledownMemoryView,
+      memoryFeed({ feed: { data: null, error: "The index is down." }, query: "basis trade", onSearch: () => (searched += 1) }),
+    ),
+  );
+  const alert = host.querySelector('[role="alert"]');
+  assert.ok(alert, "a failed search is announced, not whispered");
+  assert.match(alert.textContent ?? "", /The index is down\./);
+  assert.equal(host.querySelector("input")?.value, "basis trade", "the words stay in the box");
+
+  const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Retry");
+  assert.ok(retry, "Retry resends the search that failed");
+  await act(async () => {
+    retry.click();
+  });
+  assert.equal(searched, 1);
+});
+
+/** Type into a controlled input the way a browser does: set the value through
+    the native setter, then fire the event React listens for. Assigning
+    `input.value` directly is swallowed by React's own value tracker, and the
+    change never reaches the component. The event is jsdom's own, not Node's:
+    an Event from the other realm is refused by `dispatchEvent`. */
+async function type(input: HTMLInputElement, value: string): Promise<void> {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    setter?.call(input, value);
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+}
+
+test("typing a keyword and pressing Search asks the route and prints what it found", async () => {
+  const urls: string[] = [];
+  const [host] = await render(React.createElement(ScaledownMemory));
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]');
+  assert.ok(input);
+
+  await withGet(
+    urls,
+    () => ({
+      query: "basis trade",
+      results: [{ path: "notes/basis.md", title: "Basis note", score: 0.5, snippet: "the spread widened" }],
+    }),
+    async () => {
+      await type(input, "  basis trade ");
+      await act(async () => {
+        host.querySelector("form")?.requestSubmit();
+      });
+    },
+  );
+
+  assert.deepEqual(urls, ["/api/scaledown/memory?q=basis%20trade&limit=10"], "the query is trimmed and encoded");
+  const text = host.textContent ?? "";
+  assert.match(text, /Basis note/, "what the route found is printed");
+  assert.doesNotMatch(text, /Nothing is read until you ask/, "the box is no longer waiting for a search");
+  assert.equal(host.querySelector('[role="alert"]'), null);
 });

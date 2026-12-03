@@ -4,41 +4,55 @@ import {
   budgetShare,
   cacheHitRate,
   evalHistory,
+  getScaleDownAlerts,
   getScaleDownDigest,
   getScaleDownEval,
   getScaleDownEvents,
+  getScaleDownFilings,
   getScaleDownMetrics,
   getScaleDownPostmortems,
   getScaleDownResearch,
+  getScaleDownResearchRuns,
   getScaleDownStatus,
   getScaleDownTasks,
   latestEvalRun,
   latestNotes,
+  latestResearchRun,
   newestFirst,
+  researchRunsBehind,
   scoreFraction,
+  searchScaleDownMemory,
+  type ScaleDownAlerts,
   type ScaleDownAsk,
   type ScaleDownBudget,
   type ScaleDownDigest,
   type ScaleDownEval,
   type ScaleDownEvents,
+  type ScaleDownFilings,
+  type ScaleDownMemory,
   type ScaleDownMetrics,
   type ScaleDownPostmortems,
   type ScaleDownResearch,
+  type ScaleDownResearchRuns,
   type ScaleDownStatus,
   type ScaleDownTasks,
 } from "../api/scaledown";
 import { apiError } from "./apiError";
 import { tone } from "./desk/common";
 import { btnClass, cardClass, inputClass, locale, statLabelClass } from "./ui";
+import { linkOf } from "./webSources";
 
 /* ScaleDown's paper research, on its own page: whether its task models are
    configured, what the calls cost in time and errors, what the cache saved,
    the tail of what it called, and the notes its loop has written. Above those
    rails sit the desk's own record — the day's digest, the events it logged,
    the post-mortems it wrote and the eval it scored — and one question box that
-   asks it to explain itself. Read-only apart from that box: the calls leave
-   from the backend's gateway, and the only control here re-reads the page or
-   sends a question to a route that writes nothing.
+   asks it to explain itself. Under the digest sit the four things it watches:
+   the alerts it raised, the runs of its research loop, the filings and
+   earnings it read, and a search of the notes it keeps. Read-only apart from
+   two boxes: the calls leave from the backend's gateway, and the only controls
+   here re-read the page, send a question to a route that writes nothing, or
+   search an index.
 
    Laid out for the Pi's 480×320 kiosk as well as a desk monitor: figures in a
    wrapping band, everything else in stacked rows. There is no table anywhere
@@ -47,8 +61,9 @@ import { btnClass, cardClass, inputClass, locale, statLabelClass } from "./ui";
    cannot tell which.
 
    Nothing on this page is ever a zero the backend did not measure. A
-   percentile over no calls, a spend cap nobody configured and a post-mortem's
-   unrecorded PnL are all null upstream, and all print as "—". */
+   percentile over no calls, a spend cap nobody configured, a post-mortem's
+   unrecorded PnL and a run's unrecorded step count are all null upstream, and
+   all print as "—". */
 
 /** The loop moves on its own schedule, but a kiosk left on all day must not
     show the morning's call count at midnight: one quiet re-read a minute
@@ -61,12 +76,19 @@ const REFRESH_MS = 60_000;
    page never received is not one it can honestly print. */
 const TASK_LIMIT = 8;
 
-/* The two lists whose length is the route's to decide. Twenty events is more
-   than a screenful and ten post-mortems is a week's writing; both blocks
-   scroll rather than clip, so the ask is the page's bound and not a guess at
-   how much of the record matters. */
+/* The lists whose length is the route's to decide. Twenty events is more than
+   a screenful, ten post-mortems is a week's writing, and ten of each of the
+   watched lists is a glance; all of them scroll rather than clip, so the ask
+   is the page's bound and not a guess at how much of the record matters. */
 const EVENT_LIMIT = 20;
 const POSTMORTEM_LIMIT = 10;
+const ALERT_LIMIT = 20;
+const FILING_LIMIT = 10;
+const RESEARCH_RUN_LIMIT = 10;
+
+/* A search of the desk's notes returns ten at most: the tail of a keyword
+   search is not what a reader on a 480px screen came for. */
+const MEMORY_LIMIT = 10;
 
 /* How many notes fit before the block stops being a glance. The rest stay in
    the notes file, where a full read belongs. */
@@ -180,6 +202,45 @@ function Chip({ label, tone: chipTone }: { label: string; tone: string }) {
       {label}
     </span>
   );
+}
+
+/* A severity, in the page's own tones. `tone()` reads a SIGN — a positive
+   figure is good news and a negative one is a fall — so a severity is handed
+   the negative of its rank: the worse the word, the lower the figure. "medium"
+   lands on warn, because a middle band is neither a fall nor a calm.
+
+   The chip's TEXT is always the backend's own word, so the colour is never the
+   only signal: a reader who cannot separate two colours still reads "high" or
+   "info". And a word the panel has not met keeps the neutral ink — painting it
+   would rank it, and the backend never said where it stands. */
+const SEVERITY_RANK: Record<string, number> = {
+  critical: 3,
+  severe: 3,
+  high: 3,
+  error: 3,
+  medium: 2,
+  warn: 2,
+  warning: 2,
+  low: 1,
+  info: 1,
+  notice: 1,
+};
+
+function severityChip(severity: string | null | undefined): { label: string; tone: string } {
+  const word = (severity ?? "").trim();
+  const rank = SEVERITY_RANK[word.toLowerCase()];
+  const chipTone =
+    rank === undefined ? "text-ink-soft" : rank >= 3 ? tone(-1) : rank === 2 ? "text-warn" : tone(0);
+  return { label: word || "—", tone: chipTone };
+}
+
+/** A research run's status as the page paints it: the backend's word, and a
+    tone only where the word itself says the run did not finish. Anything else
+    keeps the neutral ink — "running" is not a warning and "done" is not a
+    gain, so neither is coloured as one. */
+function statusTone(status: string | null | undefined): string {
+  const word = (status ?? "").trim().toLowerCase();
+  return word === "failed" || word === "error" || word === "aborted" ? tone(-1) : "text-ink-soft";
 }
 
 /** What one section's read came to: its answer, or the words it failed with.
@@ -453,6 +514,275 @@ function EvalRows({ evaluation }: { evaluation: ScaleDownEval }) {
   );
 }
 
+/** What the desk flagged, each with its severity as a chip. The chip's label
+    is the backend's word and the tone only agrees with it, so nothing here is
+    told by colour alone. */
+function AlertRows({ alerts }: { alerts: ScaleDownAlerts }) {
+  const rows = alerts.alerts ?? [];
+  if (rows.length === 0) {
+    return <p className="text-sm text-ink-soft">The desk has raised no alerts.</p>;
+  }
+  return (
+    <ul aria-label="ScaleDown alerts" tabIndex={0} className="max-h-64 space-y-2 overflow-y-auto">
+      {rows.map((alert, i) => {
+        const chip = severityChip(alert.severity);
+        return (
+          <li key={`${alert.at}-${i}`} className="border-t border-hair pt-2 first:border-0 first:pt-0">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="tnum text-xs text-ink-faint">{clock(alert.at)}</span>
+              <Chip label={chip.label} tone={chip.tone} />
+              {alert.kind && (
+                <span className="text-[0.6rem] uppercase tracking-[0.14em] text-ink-soft">{alert.kind}</span>
+              )}
+              {alert.symbol && <span className="break-all text-sm font-medium text-ink">{alert.symbol}</span>}
+            </div>
+            {alert.title && <p className="mt-0.5 break-words text-sm text-ink">{alert.title}</p>}
+            {alert.summary && (
+              <p className="mt-0.5 whitespace-pre-line break-words text-xs text-ink-soft">{alert.summary}</p>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The filings and earnings the desk has read. A title is a link only when the
+    address behind it is a web one — `linkOf` refuses everything else, so a
+    `javascript:` address prints as plain text — and the site it goes to is
+    named beside it, because a press that leaves the page should say where to. */
+function FilingRows({ filings }: { filings: ScaleDownFilings }) {
+  const rows = filings.items ?? [];
+  if (rows.length === 0) {
+    return <p className="text-sm text-ink-soft">The desk has read no filings or earnings yet.</p>;
+  }
+  return (
+    <ul aria-label="ScaleDown filings" tabIndex={0} className="max-h-64 space-y-2 overflow-y-auto">
+      {rows.map((filing, i) => {
+        const link = filing.url ? linkOf({ url: filing.url, title: filing.title ?? "" }) : null;
+        return (
+          <li key={`${filing.at}-${i}`} className="border-t border-hair pt-2 first:border-0 first:pt-0">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="tnum text-xs text-ink-faint">{clock(filing.at)}</span>
+              {filing.kind && (
+                <span className="text-[0.6rem] uppercase tracking-[0.14em] text-ink-soft">{filing.kind}</span>
+              )}
+              {filing.symbol && <span className="break-all text-sm font-medium text-ink">{filing.symbol}</span>}
+            </div>
+            {link ? (
+              <p className="mt-0.5 break-words text-sm">
+                <a
+                  href={link.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-olive underline underline-offset-2 hover:text-olive-deep"
+                >
+                  {link.label}
+                </a>{" "}
+                <span className="text-xs text-ink-faint">{link.host}</span>
+              </p>
+            ) : (
+              filing.title && <p className="mt-0.5 break-words text-sm text-ink">{filing.title}</p>
+            )}
+            {filing.summary && (
+              <p className="mt-0.5 whitespace-pre-line break-words text-xs text-ink-soft">{filing.summary}</p>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The research loop's runs: the newest as a headline with its status and how
+    many steps it took, then the ones behind it. The headlined run is left out
+    of the list below, so the same run is never printed twice in one block. */
+function ResearchRunRows({ research }: { research: ScaleDownResearchRuns }) {
+  const latest = latestResearchRun(research);
+  const behind = researchRunsBehind(research);
+  if (!latest) {
+    return <p className="text-sm text-ink-soft">The research loop has run nothing yet.</p>;
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className="tnum text-xs text-ink-faint">{clock(latest.at)}</span>
+        <Chip label={latest.status || "—"} tone={statusTone(latest.status)} />
+        <span className="tnum text-xs text-ink-soft">{plural(latest.steps, "step")}</span>
+      </div>
+      <p className="mt-1 break-words text-sm text-ink">{latest.question || "—"}</p>
+      {latest.summary && (
+        <p className="mt-0.5 whitespace-pre-line break-words text-xs text-ink-soft">{latest.summary}</p>
+      )}
+      {behind.length > 0 && (
+        <ul aria-label="Earlier research runs" tabIndex={0} className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+          {behind.map((run, i) => (
+            <li
+              key={`${run.at}-${i}`}
+              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t border-hair py-1 first:border-0 first:pt-0"
+            >
+              <span className="min-w-0 break-words text-xs text-ink-soft">
+                <span className="tnum text-ink-faint">{clock(run.at)}</span>
+                <span aria-hidden="true"> · </span>
+                {run.question || "—"}
+              </span>
+              <span className="tnum text-xs text-ink-soft">
+                <span className={statusTone(run.status)}>{run.status || "—"}</span>
+                <span aria-hidden="true"> · </span>
+                {plural(run.steps, "step")}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** One memory hit: what the file is called, where it lives, how well it scored
+    and the lines around the match. The score prints as the share it is scored
+    on when it is one, and as the number it is when it is not — the same rule
+    the eval's score follows, so two figures of the same name read alike. */
+function MemoryRows({ memory }: { memory: ScaleDownMemory }) {
+  const rows = memory.results ?? [];
+  if (rows.length === 0) {
+    // One quiet sentence, not an empty list: a search that matched nothing has
+    // nothing to count, and saying it twice is the only spam on this page.
+    return (
+      <p className="break-words text-sm text-ink-soft">
+        Nothing in memory matched “{memory.query?.trim() || "that"}”.
+      </p>
+    );
+  }
+  return (
+    <ul aria-label="ScaleDown memory results" tabIndex={0} className="max-h-64 space-y-2 overflow-y-auto">
+      {rows.map((hit, i) => (
+        <li key={`${hit.path}-${i}`} className="border-t border-hair pt-2 first:border-0 first:pt-0">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <span className="min-w-0 break-words text-sm font-medium text-ink">{hit.title || hit.path || "—"}</span>
+            <span className="tnum text-xs text-ink-soft">{scoreWords(hit.score)}</span>
+          </div>
+          {hit.path && <p className="mt-0.5 break-all text-xs text-ink-faint">{hit.path}</p>}
+          {hit.snippet && (
+            <p className="mt-0.5 whitespace-pre-line break-words text-xs text-ink-soft">{hit.snippet}</p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The memory search: one line to type in, one word to send it, and the hits
+    under the same card. Nothing is read until the reader asks, and nothing is
+    optimistic — the button is disabled while a search is in flight and while
+    the box is empty. A failed search keeps the words in the box, so Retry
+    resends that search rather than asking the reader to type it again. */
+export function ScaledownMemoryView({
+  query,
+  feed,
+  busy,
+  onQuery,
+  onSearch,
+}: {
+  query: string;
+  /** The last search's answer or the words it failed with; null data with no
+      error means no search has been sent yet. */
+  feed: Feed<ScaleDownMemory>;
+  busy: boolean;
+  onQuery: (query: string) => void;
+  onSearch: () => void;
+}) {
+  const id = useId();
+  const blank = query.trim().length === 0;
+  return (
+    <form
+      role="search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy && !blank) onSearch();
+      }}
+      className="space-y-2"
+    >
+      {/* The card's heading names the section, so the field's label is only
+          for a screen reader. */}
+      <label htmlFor={id} className="sr-only">
+        Search the desk's memory
+      </label>
+      <div className="flex items-center gap-x-2">
+        <input
+          id={id}
+          type="search"
+          value={query}
+          onChange={(event) => onQuery(event.target.value)}
+          autoComplete="off"
+          placeholder="e.g. basis trade"
+          className={inputClass + " min-w-0 flex-1"}
+        />
+        <button type="submit" disabled={busy || blank} className={btnClass + " shrink-0"}>
+          {busy ? "Searching…" : "Search"}
+        </button>
+      </div>
+
+      {feed.error ? (
+        <div className="space-y-1">
+          <p role="alert" className="text-sm text-down">
+            {feed.error}
+          </p>
+          <button
+            type="button"
+            onClick={onSearch}
+            disabled={busy || blank}
+            className="rounded-sm border border-rule px-3 py-1 text-xs font-medium text-ink-soft transition hover:border-olive hover:text-olive disabled:opacity-50"
+          >
+            Retry
+          </button>
+        </div>
+      ) : feed.data ? (
+        <MemoryRows memory={feed.data} />
+      ) : busy ? null : (
+        <p className="text-sm text-ink-soft">Search the notes the desk keeps. Nothing is read until you ask.</p>
+      )}
+    </form>
+  );
+}
+
+/** The memory search with its own state: the reader's words survive a failed
+    search, and a new search clears the old hits rather than leaving the last
+    answer standing under a different question.
+
+    Exported so the render test can type into it and press Search, the way a
+    reader does — the box's wiring to its route is the thing worth pinning, and
+    only the whole box has it. */
+export function ScaledownMemory() {
+  const [query, setQuery] = useState("");
+  const [feed, setFeed] = useState<Feed<ScaleDownMemory>>({ data: null, error: null });
+  const [busy, setBusy] = useState(false);
+
+  async function search() {
+    const asked = query.trim();
+    if (!asked || busy) return;
+    setBusy(true);
+    setFeed({ data: null, error: null });
+    try {
+      setFeed({ data: await searchScaleDownMemory(asked, MEMORY_LIMIT), error: null });
+    } catch (failure) {
+      setFeed({ data: null, error: apiError(failure, "The desk did not answer the search.") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ScaledownMemoryView
+      query={query}
+      feed={feed}
+      busy={busy}
+      onQuery={setQuery}
+      onSearch={() => void search()}
+    />
+  );
+}
+
 /** The question box, the answer and the evidence it stands on.
 
     Its own small form rather than a section of prose: one line to type in, one
@@ -622,6 +952,9 @@ export function ScaledownView({
   events,
   postmortems,
   evaluation,
+  alerts,
+  filings,
+  researchRuns,
   busy,
   onReload,
 }: {
@@ -643,6 +976,12 @@ export function ScaledownView({
   events: Feed<ScaleDownEvents>;
   postmortems: Feed<ScaleDownPostmortems>;
   evaluation: Feed<ScaleDownEval>;
+  /* What the desk is watching, polled with the rest of the page. The memory
+     search is the one thing here that is not a feed: it is the reader's
+     question, so it holds its own state and is asked only when they ask. */
+  alerts: Feed<ScaleDownAlerts>;
+  filings: Feed<ScaleDownFilings>;
+  researchRuns: Feed<ScaleDownResearchRuns>;
   busy: boolean;
   onReload: () => void;
 }) {
@@ -741,9 +1080,9 @@ export function ScaledownView({
           card of blank paper beside a full one. */}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         {/* The desk's own record first: what it did today, what it saw, what it
-            learned, how it scores — and the one box a reader can ask it a
-            question in. The gateway's rails follow, because a rail is read once
-            and a digest is read daily. */}
+            learned, how it scores — and the boxes a reader can ask it
+            something in. The gateway's rails follow, because a rail is read
+            once and a digest is read daily. */}
         <div className="lg:col-span-2">
           <Block
             title="Daily digest"
@@ -760,6 +1099,57 @@ export function ScaledownView({
             ))}
           </Block>
         </div>
+
+        {/* What the desk is watching, under the day's digest: what it flagged,
+            what the research loop has run, what the filers said, and a search
+            of the notes it keeps. Each is its own read, so one route failing
+            leaves the other three answering. */}
+        <Block
+          title="Alerts"
+          aside={
+            alerts.data?.alerts?.length ? (
+              <span className="tnum text-xs text-ink-faint">{alerts.data.alerts.length}</span>
+            ) : undefined
+          }
+        >
+          {feedBody(alerts, (data) => (
+            <AlertRows alerts={data} />
+          ))}
+        </Block>
+
+        <Block
+          title="Research runs"
+          aside={
+            researchRuns.data?.runs?.length ? (
+              <span className="tnum text-xs text-ink-faint">
+                {plural(researchRuns.data.runs.length, "run")}
+              </span>
+            ) : undefined
+          }
+        >
+          {feedBody(researchRuns, (data) => (
+            <ResearchRunRows research={data} />
+          ))}
+        </Block>
+
+        <Block
+          title="Filings & earnings"
+          aside={
+            filings.data?.items?.length ? (
+              <span className="tnum text-xs text-ink-faint">{filings.data.items.length}</span>
+            ) : undefined
+          }
+        >
+          {feedBody(filings, (data) => (
+            <FilingRows filings={data} />
+          ))}
+        </Block>
+
+        {/* The one box here that reads only when asked. Its state is its own,
+            so a minute's poll never re-runs a search under the reader. */}
+        <Block title="Memory search">
+          <ScaledownMemory />
+        </Block>
 
         <Block
           title="Events"
@@ -999,8 +1389,8 @@ function feed<T>(result: PromiseSettledResult<T>, fallback: string): Feed<T> {
     : { data: null, error: apiError(result.reason, fallback) };
 }
 
-/* The four reads of the desk's own record, made with the three above and then
-   once a minute.
+/* The reads of the desk's own record and of what it is watching, made with the
+   three above and then once a minute.
 
    They settle INDEPENDENTLY on purpose: the digest route answering must not be
    blanked by the events route failing, and the panel's job is to say what each
@@ -1008,9 +1398,12 @@ function feed<T>(result: PromiseSettledResult<T>, fallback: string): Feed<T> {
    says what failed instead of drawing the last answer it saw as if it were
    this minute's, which is the difference between a stale page and a wrong one.
 
-   The five reads are made in one round rather than five, so a kiosk left on
-   all day asks the backend seven times a minute and not seven times per
-   section. */
+   The reads are made in one round rather than eleven, so a kiosk left on all
+   day asks the backend eleven times a minute and not eleven times per section.
+
+   The memory search is deliberately NOT in this round: it is the reader's
+   question, and re-running it every minute would answer a question nobody
+   asked again. It holds its own state, below. */
 export function ScaledownPanel() {
   const [status, setStatus] = useState<ScaleDownStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -1024,6 +1417,9 @@ export function ScaledownPanel() {
   const [events, setEvents] = useState<Feed<ScaleDownEvents>>({ data: null, error: null });
   const [postmortems, setPostmortems] = useState<Feed<ScaleDownPostmortems>>({ data: null, error: null });
   const [evaluation, setEvaluation] = useState<Feed<ScaleDownEval>>({ data: null, error: null });
+  const [alerts, setAlerts] = useState<Feed<ScaleDownAlerts>>({ data: null, error: null });
+  const [filings, setFilings] = useState<Feed<ScaleDownFilings>>({ data: null, error: null });
+  const [researchRuns, setResearchRuns] = useState<Feed<ScaleDownResearchRuns>>({ data: null, error: null });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [at, setAt] = useState<Date | null>(null);
@@ -1035,7 +1431,7 @@ export function ScaledownPanel() {
     let alive = true;
 
     async function read(first: boolean) {
-      const [s, m, t, r, d, e, p, v] = await Promise.allSettled([
+      const [s, m, t, r, d, e, p, v, a, f, u] = await Promise.allSettled([
         getScaleDownStatus(),
         getScaleDownMetrics(),
         getScaleDownTasks(TASK_LIMIT),
@@ -1044,6 +1440,9 @@ export function ScaledownPanel() {
         getScaleDownEvents(EVENT_LIMIT),
         getScaleDownPostmortems(POSTMORTEM_LIMIT),
         getScaleDownEval(),
+        getScaleDownAlerts(ALERT_LIMIT),
+        getScaleDownFilings(FILING_LIMIT),
+        getScaleDownResearchRuns(RESEARCH_RUN_LIMIT),
       ]);
       if (!alive) return;
       if (s.status === "fulfilled") {
@@ -1074,6 +1473,9 @@ export function ScaledownPanel() {
       setEvents(feed(e, "Could not load ScaleDown events."));
       setPostmortems(feed(p, "Could not load ScaleDown post-mortems."));
       setEvaluation(feed(v, "Could not load the ScaleDown eval."));
+      setAlerts(feed(a, "Could not load ScaleDown alerts."));
+      setFilings(feed(f, "Could not load ScaleDown filings."));
+      setResearchRuns(feed(u, "Could not load ScaleDown research runs."));
       setAt(new Date());
       if (first) setLoading(false);
       setBusy(false);
@@ -1103,6 +1505,9 @@ export function ScaledownPanel() {
       events={events}
       postmortems={postmortems}
       evaluation={evaluation}
+      alerts={alerts}
+      filings={filings}
+      researchRuns={researchRuns}
       busy={busy}
       onReload={() => {
         setBusy(true);

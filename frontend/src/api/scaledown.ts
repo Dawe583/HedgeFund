@@ -430,3 +430,142 @@ export function evalHistory(evaluation: ScaleDownEval | null | undefined): Scale
   if (!latest) return runs;
   return runs.filter((run) => run !== latest && !(run.at === latest.at && run.model === latest.model));
 }
+
+/* ------------------------------------------------ what the desk is watching
+|
+|   Four more read routes, printed under the digest: what the desk flagged,
+|   what the filers said, what the research loop has run, and a search of the
+|   notes it keeps. Same rule as everything above — a field that could not be
+|   measured prints "—", an empty list is "nothing written yet", and a failed
+|   read is the backend's own words rather than an empty page that reads as
+|   calm.
+|
+|   Three of the four are polled with the rest of the tab; the memory search
+|   is not, because a search is the reader's question and not the desk's
+|   state — re-running it under them every minute would answer a question
+|   nobody asked again. */
+
+/** One hit in the desk's own notes: the file it lives in, what that file is
+    called, how well it scored, and the lines around the match. */
+export interface ScaleDownMemoryHit {
+  path: string;
+  title: string;
+  score: number;
+  snippet: string;
+}
+
+/** GET /api/scaledown/memory — the query as the route echoed it, and what it
+    found. `results` empty is "nothing matched", never a failure. */
+export interface ScaleDownMemory {
+  query: string;
+  results: ScaleDownMemoryHit[];
+}
+
+/** One thing the desk flagged. `severity` is the backend's own word ("high",
+    "info"); the panel prints it as text and only lets the colour agree. */
+export interface ScaleDownAlert {
+  at: string;
+  severity: string;
+  kind: string;
+  symbol: string;
+  title: string;
+  summary: string;
+}
+
+/** GET /api/scaledown/alerts — the desk's recent alerts. */
+export interface ScaleDownAlerts {
+  alerts: ScaleDownAlert[];
+}
+
+/** One filing or earnings item. `url` is null when the backend stored no
+    address, and the panel then prints the title as text: a link is something
+    the reader presses, so it is only drawn for an address that is one. */
+export interface ScaleDownFiling {
+  at: string;
+  symbol: string;
+  kind: string;
+  title: string;
+  summary: string;
+  url: string | null;
+}
+
+/** GET /api/scaledown/filings — the filings and earnings the desk has read. */
+export interface ScaleDownFilings {
+  items: ScaleDownFiling[];
+}
+
+/** One run of the research loop: what it was asked, where it got to, and how
+    many steps it took. `steps` is null when the run recorded none — a run
+    that took no step and one that did not say are different facts. */
+export interface ScaleDownResearchRun {
+  at: string;
+  question: string;
+  status: string;
+  steps: number | null;
+  summary: string;
+}
+
+/** GET /api/scaledown/research-runs — the runs, and the newest of them. Read
+    the same defensive way as the eval's `latest`: the route's answer is
+    checked for shape before it is trusted as a run. */
+export interface ScaleDownResearchRuns {
+  runs: ScaleDownResearchRun[];
+  latest: ScaleDownResearchRun | null;
+}
+
+// GET /api/scaledown/memory — a search of the desk's own notes. The query is
+// encoded rather than pasted: a keyword can hold a `&` or a `#`, and an
+// unencoded one would silently become a different search.
+export async function searchScaleDownMemory(query: string, limit = 10): Promise<ScaleDownMemory> {
+  const asked = encodeURIComponent(query.trim());
+  return (
+    await api.get<ScaleDownMemory>(`/api/scaledown/memory?q=${asked}&limit=${boundedLimit(limit, 50)}`)
+  ).data;
+}
+
+// GET /api/scaledown/alerts — what the desk has flagged, newest first.
+export async function getScaleDownAlerts(limit = 20): Promise<ScaleDownAlerts> {
+  return (await api.get<ScaleDownAlerts>(`/api/scaledown/alerts?limit=${boundedLimit(limit, 200)}`)).data;
+}
+
+// GET /api/scaledown/filings — the filings and earnings the desk has read.
+export async function getScaleDownFilings(limit = 10): Promise<ScaleDownFilings> {
+  return (await api.get<ScaleDownFilings>(`/api/scaledown/filings?limit=${boundedLimit(limit, 50)}`)).data;
+}
+
+// GET /api/scaledown/research-runs — the research loop's runs, and the newest.
+export async function getScaleDownResearchRuns(limit = 10): Promise<ScaleDownResearchRuns> {
+  return (
+    await api.get<ScaleDownResearchRuns>(
+      `/api/scaledown/research-runs?limit=${boundedLimit(limit, 50)}`,
+    )
+  ).data;
+}
+
+/** The run the research block headlines: the route's `latest` when it really
+    is a run, else the newest run in the list, else null. Checked by shape for
+    the same reason as the eval's — the route's `latest` is read off the wire,
+    where a stamp or an id would otherwise print as a run of blanks. */
+export function latestResearchRun(
+  research: ScaleDownResearchRuns | null | undefined,
+): ScaleDownResearchRun | null {
+  const latest: unknown = research?.latest ?? null;
+  if (latest && typeof latest === "object" && typeof (latest as { at?: unknown }).at === "string") {
+    return latest as ScaleDownResearchRun;
+  }
+  const runs = research?.runs ?? [];
+  return runs.length ? newestFirst(runs)[0] : null;
+}
+
+/** Every run but the headlined one, newest first — so the block does not print
+    the same run twice, once as the headline and once as history. */
+export function researchRunsBehind(
+  research: ScaleDownResearchRuns | null | undefined,
+): ScaleDownResearchRun[] {
+  const latest = latestResearchRun(research);
+  const runs = newestFirst(research?.runs ?? []);
+  if (!latest) return runs;
+  return runs.filter(
+    (run) => run !== latest && !(run.at === latest.at && run.question === latest.question),
+  );
+}

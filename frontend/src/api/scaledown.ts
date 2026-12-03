@@ -569,3 +569,197 @@ export function researchRunsBehind(
     (run) => run !== latest && !(run.at === latest.at && run.question === latest.question),
   );
 }
+
+/* ---------------------------------------------- what the desk would do next
+|
+|   Three surfaces from P3, printed above the day's record: the two briefs the
+|   desk writes about the book, one scenario priced against it under a shock,
+|   and the experiments it has scored.
+|
+|   Two of the three are QUESTIONS, not orders. A scenario prices the book as
+|   it stands under one assumed shock and writes nothing; a run asks the
+|   backend to score one more variant, and the row it writes is a score.
+|   Neither can place an order, and the panel draws no control that could.
+|
+|   Same rule as every block above: a figure the route did not send is null
+|   and prints "—", an empty list is "nothing yet" rather than an empty page,
+|   and a failed read is the backend's own words. */
+
+/** One brief: what the desk made of the book, when, and the lines it stands
+    on. `kind` is the route's own word for which brief this is. */
+export interface ScaleDownBrief {
+  at: string;
+  kind: string;
+  summary: string;
+  evidence: string[];
+}
+
+/** The two briefs, named as the routes name them. */
+export type ScaleDownBriefKind = "portfolio" | "risk";
+
+/** One position under the shock. `notional` and `pnl` are null when the route
+    priced neither — a position the shock left untouched and one the route
+    could not price are different facts, and only the first is $0.00. */
+export interface ScaleDownScenarioPosition {
+  symbol: string;
+  side: string;
+  notional: number | null;
+  pnl: number | null;
+}
+
+/** POST /api/scaledown/scenario — the book priced under one shock: the total,
+    the positions it moved, and what the pricing assumed. `total_pnl` is null
+    when the route recorded no figure. */
+export interface ScaleDownScenario {
+  at: string;
+  shock_pct: number;
+  total_pnl: number | null;
+  positions: ScaleDownScenarioPosition[];
+  assumptions: string[];
+}
+
+/** One experiment run: the variant it tried, the model behind it, and the
+    score it earned over how many cases. Both figures are null when the run
+    recorded neither. */
+export interface ScaleDownExperimentRun {
+  at: string;
+  variant: string;
+  model: string;
+  score: number | null;
+  cases: number | null;
+}
+
+/** GET /api/scaledown/experiments — the runs, and the newest of them. Read
+    the same defensive way as the eval's `latest`: a stamp or an id where a run
+    belongs is not a run. */
+export interface ScaleDownExperiments {
+  runs: ScaleDownExperimentRun[];
+  latest: ScaleDownExperimentRun | null;
+}
+
+/** The span a shock may be asked for, in percent. The route refuses anything
+    outside it, so the box refuses it first — a press that cannot be answered
+    is worse than one that is disabled with a reason. */
+export const SHOCK_MIN = -50;
+export const SHOCK_MAX = 50;
+
+/** The shock in the box as a number, or null when it is not one in range: an
+    empty box, a word, a NaN and a figure outside ±50 are all "not a shock
+    yet". Null disables the button; it is never sent as zero, because zero is
+    a shock somebody might really ask for. */
+export function shockPct(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null;
+  const text = typeof raw === "string" ? raw.trim() : raw;
+  if (typeof text === "string" && text === "") return null;
+  // `Number("")` is 0 and `Number(" ")` is 0, which is why the box is trimmed
+  // and refused above rather than parsed here.
+  const value = typeof text === "number" ? text : Number(text);
+  if (!Number.isFinite(value)) return null;
+  return value < SHOCK_MIN || value > SHOCK_MAX ? null : value;
+}
+
+/** A finite figure the route sent, or null — a string, a NaN and a missing
+    key are all "not measured", and none of them prints as zero. */
+function numberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** A run as the wire sent it, or null when it is not one. Checked by shape for
+    the same reason as the eval's `latest`: a stamp alone would otherwise print
+    as a run of blanks. */
+export function experimentRun(raw: unknown): ScaleDownExperimentRun | null {
+  if (!raw || typeof raw !== "object") return null;
+  const run = raw as Record<string, unknown>;
+  if (typeof run.at !== "string") return null;
+  return {
+    at: run.at,
+    variant: typeof run.variant === "string" ? run.variant : "",
+    model: typeof run.model === "string" ? run.model : "",
+    score: numberOrNull(run.score),
+    cases: numberOrNull(run.cases),
+  };
+}
+
+/** The experiments the block lists, newest first. A payload that carries only
+    a `latest` still shows that one run rather than an empty page. */
+export function experimentRuns(
+  experiments: ScaleDownExperiments | null | undefined,
+): ScaleDownExperimentRun[] {
+  const runs = experiments?.runs ?? [];
+  if (runs.length) return newestFirst(runs);
+  return experiments?.latest ? [experiments.latest] : [];
+}
+
+/** One position as the wire sent it. A row with no symbol is kept and printed
+    as "—" rather than dropped: a position the list cannot name is still a
+    position the shock moved, and hiding it would shrink the total's evidence. */
+function scenarioPosition(raw: unknown): ScaleDownScenarioPosition | null {
+  if (!raw || typeof raw !== "object") return null;
+  const position = raw as Record<string, unknown>;
+  return {
+    symbol: typeof position.symbol === "string" ? position.symbol : "",
+    side: typeof position.side === "string" ? position.side : "",
+    notional: numberOrNull(position.notional),
+    pnl: numberOrNull(position.pnl),
+  };
+}
+
+// GET /api/scaledown/portfolio-brief and /risk-brief — what the desk made of
+// the book, and the lines it stands on. Evidence is read through the same
+// reader as an answer's: a line is a string, or an object that names one.
+export async function getScaleDownBrief(kind: ScaleDownBriefKind): Promise<ScaleDownBrief> {
+  const body = (await api.get<Partial<ScaleDownBrief>>(`/api/scaledown/${kind}-brief`)).data ?? {};
+  return {
+    at: typeof body.at === "string" ? body.at : "",
+    kind: typeof body.kind === "string" && body.kind.trim() ? body.kind : kind,
+    summary: typeof body.summary === "string" ? body.summary : "",
+    evidence: evidenceLines(body.evidence),
+  };
+}
+
+// POST /api/scaledown/scenario — the book priced under one shock. A POST
+// because the route takes a body, not because it writes: nothing here reaches
+// the order path, and the reply is a projection the reader may read and drop.
+export async function runScenario(shock: number): Promise<ScaleDownScenario> {
+  const body =
+    (await api.post<Partial<ScaleDownScenario>>("/api/scaledown/scenario", { shock_pct: shock }))
+      .data ?? {};
+  const positions = Array.isArray(body.positions) ? body.positions : [];
+  return {
+    at: typeof body.at === "string" ? body.at : "",
+    // The route echoes the shock it priced; the one asked for stands in when it
+    // does not, because that is the shock the reader is reading the figures as.
+    shock_pct: numberOrNull(body.shock_pct) ?? shock,
+    total_pnl: numberOrNull(body.total_pnl),
+    positions: positions
+      .map(scenarioPosition)
+      .filter((position): position is ScaleDownScenarioPosition => position !== null),
+    assumptions: evidenceLines(body.assumptions),
+  };
+}
+
+// GET /api/scaledown/experiments — the runs, newest first, and the newest of
+// them. The ceiling is the page's bound, like every list route above.
+export async function getScaleDownExperiments(limit = 10): Promise<ScaleDownExperiments> {
+  const body =
+    (
+      await api.get<{ runs?: unknown; latest?: unknown }>(
+        `/api/scaledown/experiments?limit=${boundedLimit(limit, 100)}`,
+      )
+    ).data ?? {};
+  const runs = Array.isArray(body.runs) ? body.runs : [];
+  return {
+    runs: runs
+      .map(experimentRun)
+      .filter((run): run is ScaleDownExperimentRun => run !== null),
+    latest: experimentRun(body.latest),
+  };
+}
+
+// POST /api/scaledown/experiment — score one more variant. Bounded on purpose:
+// no variant is named here, so one press runs the desk's own next experiment
+// rather than whatever a text box happened to hold. The block re-reads the
+// list afterwards, which is where the new run is printed from.
+export async function runExperiment(): Promise<void> {
+  await api.post("/api/scaledown/experiment", {});
+}

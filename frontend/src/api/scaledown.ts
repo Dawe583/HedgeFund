@@ -212,3 +212,221 @@ export function budgetShare(budget: ScaleDownBudget | null | undefined): number 
 export function latestNotes(notes: readonly ScaleDownNote[], limit: number): ScaleDownNote[] {
   return notes.slice(-Math.max(0, limit)).reverse();
 }
+
+/* --------------------------------------------------- the desk's own record
+
+   Four read routes and one question route, which the ScaleDown tab prints
+   above the gateway's rails: what the desk did today, what it saw, what it
+   learned when a trade closed, and how the model scores.
+
+   These payloads are transcribed from the routes' contract rather than from a
+   generated schema — the same reason as the rest of this file, and the same
+   rule: a field that could not be measured is null, and null is printed as
+   "—". An empty list is "nothing written yet", never a failure; a failed read
+   is the backend's own words, never an empty page that reads as calm. */
+
+/** One line of the daily digest, as the desk wrote it. */
+export interface ScaleDownDigestItem {
+  at: string;
+  title: string;
+  summary: string;
+}
+
+/** GET /api/scaledown/digest — the day's lines and the stamp of the newest.
+    `updated_at` is null when the digest has not been written. */
+export interface ScaleDownDigest {
+  items: ScaleDownDigestItem[];
+  updated_at: string | null;
+}
+
+/** One event the desk logged. `impact` is what the backend measured about it:
+    a signed number where it measured one, its own word where it did not. Both
+    are printed as they arrived — the chip's label IS the value, and the colour
+    only agrees with it, so nothing here is told by colour alone. */
+export interface ScaleDownEvent {
+  at: string;
+  kind: string;
+  symbol: string;
+  impact: number | string | null;
+  title: string;
+  summary: string;
+}
+
+/** GET /api/scaledown/events — the desk's recent events. */
+export interface ScaleDownEvents {
+  events: ScaleDownEvent[];
+}
+
+/** One closed paper trade and what it taught. `pnl` is null when the backend
+    recorded no figure: a break-even trade and an unrecorded one are different
+    facts, and only the first prints as $0.00. */
+export interface ScaleDownPostmortem {
+  at: string;
+  bot: string;
+  symbol: string;
+  pnl: number | null;
+  summary: string;
+  lessons: string;
+}
+
+/** GET /api/scaledown/postmortems — the write-ups, newest first. */
+export interface ScaleDownPostmortems {
+  items: ScaleDownPostmortem[];
+}
+
+/** One eval run: the model, the score it earned, and the cases it was scored
+    on. Both figures are null when the run recorded neither. */
+export interface ScaleDownEvalRun {
+  at: string;
+  model: string;
+  score: number | null;
+  cases: number | null;
+}
+
+/** GET /api/scaledown/eval — every run, and the newest of them. `latest` is
+    read as a run; when the route answers something else, `latestEvalRun` falls
+    back to the newest run it can actually read rather than inventing one. */
+export interface ScaleDownEval {
+  runs: ScaleDownEvalRun[];
+  latest: ScaleDownEvalRun | null;
+}
+
+/** POST /api/scaledown/ask — the answer and the lines it stands on. `answer`
+    null is "the desk answered nothing" (which is what the route says while the
+    gateway is off); an empty `evidence` is "nothing was cited". Neither is an
+    error, and neither is printed as one. */
+export interface ScaleDownAsk {
+  answer: string | null;
+  evidence: string[];
+}
+
+// GET /api/scaledown/digest — the day's digest, newest line first.
+export async function getScaleDownDigest(): Promise<ScaleDownDigest> {
+  return (await api.get<ScaleDownDigest>("/api/scaledown/digest")).data;
+}
+
+/* The ceiling each list route is asked within. It is the PAGE's bound, not a
+   claim about the backend's: the tab asks for twenty events and ten
+   post-mortems, and the clamp only keeps a caller from sending a limit the
+   route would have to refuse. */
+function boundedLimit(limit: number, ceiling: number): number {
+  return Math.min(ceiling, Math.max(1, Math.round(limit)));
+}
+
+// GET /api/scaledown/events — the desk's recent events.
+export async function getScaleDownEvents(limit = 20): Promise<ScaleDownEvents> {
+  return (await api.get<ScaleDownEvents>(`/api/scaledown/events?limit=${boundedLimit(limit, 200)}`)).data;
+}
+
+// GET /api/scaledown/postmortems — the write-ups of closed paper trades.
+export async function getScaleDownPostmortems(limit = 10): Promise<ScaleDownPostmortems> {
+  return (
+    await api.get<ScaleDownPostmortems>(`/api/scaledown/postmortems?limit=${boundedLimit(limit, 100)}`)
+  ).data;
+}
+
+// GET /api/scaledown/eval — the eval runs, and the newest of them.
+export async function getScaleDownEval(): Promise<ScaleDownEval> {
+  return (await api.get<ScaleDownEval>("/api/scaledown/eval")).data;
+}
+
+/** The evidence lines, read off whatever the route sent: a string is a line as
+    it stands, an object contributes the first text it names, and anything else
+    contributes nothing — an evidence list that invented an entry would be
+    worse than a short one. */
+export function evidenceLines(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const lines: string[] = [];
+  for (const item of raw) {
+    if (typeof item === "string") {
+      if (item.trim()) lines.push(item.trim());
+      continue;
+    }
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    for (const key of ["text", "title", "summary", "source"]) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim()) {
+        lines.push(value.trim());
+        break;
+      }
+    }
+  }
+  return lines;
+}
+
+/** POST /api/scaledown/ask — one question, and what the desk answered.
+    Thrown rather than returned when the route refuses: the panel has to tell
+    a refusal (with a reason and a Retry) from an answer that came back empty,
+    and only one of those two is an error. */
+export async function askScaleDown(question: string): Promise<ScaleDownAsk> {
+  const response = await fetch("/api/scaledown/ask", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ question }),
+  });
+  if (!response.ok) {
+    // The backend writes its refusals to be read by a person. A body that is
+    // not one leaves the status as the only thing that can honestly be said.
+    let detail = "";
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") detail = body.detail.trim();
+    } catch {
+      /* not JSON — the status is all there is */
+    }
+    throw new Error(detail || `The desk refused the question (HTTP ${response.status}).`);
+  }
+  const body = (await response.json()) as { answer?: unknown; evidence?: unknown };
+  return {
+    answer: typeof body.answer === "string" && body.answer.trim() ? body.answer : null,
+    evidence: evidenceLines(body.evidence),
+  };
+}
+
+/** Items newest first, by `at`. A stamp that is not a date cannot be ordered,
+    so it keeps the route's order at the end rather than jumping to the front,
+    and equal stamps keep theirs. */
+export function newestFirst<T extends { at: string }>(items: readonly T[]): T[] {
+  return items
+    // An unreadable stamp becomes the oldest thing there is, so it sorts to
+    // the end instead of dragging its neighbours out of order; the index then
+    // settles the ties the arithmetic cannot.
+    .map((item, i) => {
+      const at = new Date(item.at).getTime();
+      return { item, i, at: Number.isNaN(at) ? -Infinity : at };
+    })
+    .sort((a, b) => b.at - a.at || a.i - b.i)
+    .map((entry) => entry.item);
+}
+
+/** A score as the share it is scored on, or null when it is not one. The eval
+    harness scores accuracy and F1 as fractions of the cases; a number outside
+    0..1 is something else, and the panel prints it as it stands rather than
+    turning it into a percentage it never was. */
+export function scoreFraction(score: number | null | undefined): number | null {
+  if (typeof score !== "number" || !Number.isFinite(score)) return null;
+  return score < 0 || score > 1 ? null : score;
+}
+
+/** The run the eval block headlines: the route's `latest` when it really is a
+    run, else the newest run in the list, else null. The check is by shape
+    because the route's `latest` is read off the wire, where a stamp or an id
+    would otherwise print as a run of blanks. */
+export function latestEvalRun(evaluation: ScaleDownEval | null | undefined): ScaleDownEvalRun | null {
+  const latest: unknown = evaluation?.latest ?? null;
+  if (latest && typeof latest === "object" && typeof (latest as { at?: unknown }).at === "string") {
+    return latest as ScaleDownEvalRun;
+  }
+  const runs = evaluation?.runs ?? [];
+  return runs.length ? newestFirst(runs)[0] : null;
+}
+
+/** Every run but the headlined one, newest first — so the block does not print
+    the same run twice, once as the headline and once as history. */
+export function evalHistory(evaluation: ScaleDownEval | null | undefined): ScaleDownEvalRun[] {
+  const latest = latestEvalRun(evaluation);
+  const runs = newestFirst(evaluation?.runs ?? []);
+  if (!latest) return runs;
+  return runs.filter((run) => run !== latest && !(run.at === latest.at && run.model === latest.model));
+}

@@ -150,7 +150,7 @@ def record_run(started: str, status: str, rows: int = 0, error: str | None = Non
 
 def latest_mark(symbol: str, path: Path | str | None = None) -> float | None:
     """A mark for a desk symbol, trying the common venue spellings."""
-    names = [symbol, symbol.replace("-USD", ""), symbol.replace("-USD", "USDT"), symbol.upper(), symbol.upper().replace("USDT", "")]
+    names = [symbol, symbol.upper(), symbol + "-USD", symbol + "USDT", symbol.replace("-USD", ""), symbol.replace("-USD", "USDT"), symbol.upper().replace("USDT", "")]
     with closing(connect(path)) as con:
         for name in dict.fromkeys(names):
             row = con.execute(

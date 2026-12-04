@@ -62,9 +62,25 @@ def _paper_books() -> schemas.OverviewPaper:
         except sqlite3.Error:
             continue
         if latest is None:
-            continue
+            # Some books write fills before their first equity point. Mark the
+            # open book from its own ledger instead of dropping it to zero.
+            try:
+                con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+                realized = con.execute("select coalesce(sum(pnl), 0) from trades").fetchone()[0]
+                rows = con.execute("select symbol, side, qty, entry_price from open_positions").fetchall()
+                unrealized = 0.0
+                for symbol, side, qty, entry in rows:
+                    mark = con.execute("select close from candles where symbol=? order by open_time desc limit 1", (symbol,)).fetchone()
+                    px = float(mark[0]) if mark else float(entry)
+                    unrealized += (float(px) - float(entry)) * float(qty) * (1 if str(side).lower() == "long" else -1)
+                con.close()
+                value = float(os.getenv("TRADING_PAPER_EQUITY_START", "15000")) + float(realized) + unrealized
+                stamp = "marked-from-fills"
+                first = None
+            except sqlite3.Error:
+                continue
         seen = True
-        value, stamp = latest
+        value, stamp = latest if latest is not None else (value, stamp)
         total += float(value)
         if first is not None:
             day += float(value) - float(first[0])

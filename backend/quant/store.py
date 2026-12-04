@@ -66,6 +66,21 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     return con
 
 
+def upsert_instruments(rows: Iterable[dict[str, Any]], path: Path | str | None = None) -> int:
+    rows = list(rows)
+    if not rows:
+        return 0
+    with closing(connect(path)) as con, con:
+        con.executemany(
+            """insert into instruments(venue,symbol,asset_class,base,quote,updated_at)
+               values(:venue,:symbol,:asset_class,:base,:quote,:updated_at)
+               on conflict(venue,symbol) do update set asset_class=excluded.asset_class,
+                 base=excluded.base, quote=excluded.quote, updated_at=excluded.updated_at""",
+            rows,
+        )
+    return len(rows)
+
+
 def upsert_bars(rows: Iterable[dict[str, Any]], path: Path | str | None = None) -> int:
     rows = list(rows)
     if not rows:

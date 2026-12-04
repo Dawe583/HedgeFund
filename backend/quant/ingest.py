@@ -22,6 +22,7 @@ UNIVERSE = [s.strip() for s in os.getenv(
     "QUANT_UNIVERSE", "BTC-USD,ETH-USD,SOL-USD,NVDA,MSFT,AAPL,SPY,GLD"
 ).split(",") if s.strip()]
 MACRO = ["DGS10", "DGS2", "VIXCLS", "CPIAUCSL"]
+MACRO_YAHOO = {"^VIX": "VIX", "^TNX": "US10Y", "EURUSD=X": "EURUSD"}
 
 
 def _now() -> str:
@@ -49,6 +50,19 @@ def _bars(symbol: str, range_key: str) -> list[dict[str, Any]]:
             "source": "market", "ingested_at": _now(),
         })
     return out
+
+
+def ingest_instruments() -> int:
+    now = _now()
+    rows = []
+    for symbol in UNIVERSE:
+        crypto = symbol.upper().endswith("-USD")
+        rows.append({
+            "venue": "hyperliquid" if crypto else "yahoo", "symbol": symbol,
+            "asset_class": "crypto" if crypto else "equity",
+            "base": symbol.replace("-USD", ""), "quote": "USD", "updated_at": now,
+        })
+    return store.upsert_instruments(rows)
 
 
 def ingest_bars() -> int:
@@ -111,6 +125,17 @@ def ingest_macro() -> int:
         point = None
     if point:
         rows.append({"series": "EURUSD", "ts": point["date"], "value": point["value"], "source": "ecb"})
+    # FRED can be unreachable from a residential Pi. Yahoo is a second,
+    # independent read for the same macro facts; a missing series stays missing.
+    for symbol, series in MACRO_YAHOO.items():
+        try:
+            history = market.get_history(symbol, "1M")
+            if history:
+                rows.append({"series": series, "ts": dt.datetime.fromtimestamp(
+                    int(history[-1]["time"]), dt.UTC).date().isoformat(),
+                    "value": float(history[-1]["close"]), "source": "yahoo"})
+        except Exception as exc:  # noqa: BLE001
+            log.warning("macro yahoo %s: %s", symbol, exc)
     return store.upsert_macro(rows)
 
 
@@ -138,8 +163,8 @@ def run_once() -> dict[str, Any]:
     # Marks and funding are small and must land even when an equity provider
     # is slow; features use whatever bars already exist, then bars refresh.
     for name, fn in (
-        ("marks", ingest_marks), ("funding", ingest_funding), ("macro", ingest_macro),
-        ("features", ingest_features), ("bars", ingest_bars),
+        ("instruments", ingest_instruments), ("marks", ingest_marks), ("funding", ingest_funding),
+        ("macro", ingest_macro), ("features", ingest_features), ("bars", ingest_bars),
     ):
         try:
             total += fn()

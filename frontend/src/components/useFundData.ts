@@ -67,7 +67,7 @@ export function useFundData(venue: TradingVenue) {
   useEffect(() => {
     const reconnect = () => refresh();
     window.addEventListener("online", reconnect);
-    const interval = setInterval(() => { if (document.visibilityState === "visible" && navigator.onLine) refresh(); }, 60000);
+    const interval = setInterval(() => { if (document.visibilityState === "visible" && navigator.onLine) refresh(); }, 30000);
     return () => { window.removeEventListener("online", reconnect); clearInterval(interval); };
   }, [refresh]);
 

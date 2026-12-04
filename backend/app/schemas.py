@@ -3534,6 +3534,21 @@ class OverviewReconciliation(BaseModel):
     )
 
 
+class OverviewPaper(BaseModel):
+    """Marked paper-book equity across both desks, separate from ledger wealth."""
+
+    model_config = API_OUT
+
+    available: bool = False
+    total_equity: float | None = None
+    main_equity: float | None = None
+    crypto_equity: float | None = None
+    day_pnl: float | None = None
+    open_positions: int = 0
+    currency: str = "EUR"
+    as_of: str | None = None
+
+
 class OverviewFund(BaseModel):
     """The consolidated fund overview (design §8): ledger wealth beside the
     engine's own figure, and the reconciliation between the two statements
@@ -3548,6 +3563,7 @@ class OverviewFund(BaseModel):
     total_wealth: DashboardSummary
     trading_equity: OverviewTradingEquity
     reconciliation: OverviewReconciliation
+    paper: OverviewPaper = OverviewPaper()
 
 
 class TradingAccountMapping(BaseModel):

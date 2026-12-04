@@ -6761,9 +6761,48 @@ export interface components {
          *     summed in.
          */
         OverviewFund: {
+            /**
+             * @default {
+             *       "available": false,
+             *       "currency": "EUR",
+             *       "open_positions": 0
+             *     }
+             */
+            paper: components["schemas"]["OverviewPaper"];
             reconciliation: components["schemas"]["OverviewReconciliation"];
             total_wealth: components["schemas"]["DashboardSummary"];
             trading_equity: components["schemas"]["OverviewTradingEquity"];
+        };
+        /**
+         * OverviewPaper
+         * @description Marked paper-book equity across both desks, separate from ledger wealth.
+         */
+        OverviewPaper: {
+            /** As Of */
+            as_of: string | null;
+            /**
+             * Available
+             * @default false
+             */
+            available: boolean;
+            /** Crypto Equity */
+            crypto_equity: number | null;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** Day Pnl */
+            day_pnl: number | null;
+            /** Main Equity */
+            main_equity: number | null;
+            /**
+             * Open Positions
+             * @default 0
+             */
+            open_positions: number;
+            /** Total Equity */
+            total_equity: number | null;
         };
         /**
          * OverviewReconciliation

@@ -34,6 +34,54 @@ router = APIRouter(prefix="/api/overview", tags=["overview"])
 MAPPING_KEY = "trading_institution_id"
 
 
+def _paper_books() -> schemas.OverviewPaper:
+    """Latest marked equity and today's change from both paper desk books.
+
+    The engine writes `equity_points` on every status cycle, after marking open
+    positions. Reading that row is the same number the desk itself uses; the
+    ledger's cash-only figure is deliberately not substituted for it."""
+    import sqlite3
+    from pathlib import Path
+
+    base = Path(os.getenv("TRADING_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data")))
+    books = {"main": base / "hyperliquid-paper" / "desk.db", "crypto": base.parent / "data-crypto" / "hyperliquid-paper" / "desk.db"}
+    out = schemas.OverviewPaper(currency=os.getenv("TRADING_PAPER_EQUITY_CURRENCY", "USD"))
+    total = 0.0
+    day = 0.0
+    seen = False
+    stamps = []
+    for name, path in books.items():
+        if not path.exists():
+            continue
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            latest = con.execute("select equity, ts from equity_points where bot='portfolio' order by ts desc, id desc limit 1").fetchone()
+            first = con.execute("select equity from equity_points where bot='portfolio' and date(ts)=date('now') order by ts asc, id asc limit 1").fetchone()
+            positions = con.execute("select count(*) from open_positions").fetchone()[0]
+            con.close()
+        except sqlite3.Error:
+            continue
+        if latest is None:
+            continue
+        seen = True
+        value, stamp = latest
+        total += float(value)
+        if first is not None:
+            day += float(value) - float(first[0])
+        stamps.append(str(stamp))
+        if name == "main":
+            out.main_equity = float(value)
+        else:
+            out.crypto_equity = float(value)
+        out.open_positions += int(positions)
+    if seen:
+        out.available = True
+        out.total_equity = total
+        out.day_pnl = day
+        out.as_of = max(stamps) if stamps else None
+    return out
+
+
 def _engine_equity(db: Session, on: str | None = None) -> schemas.OverviewTradingEquity:
     """The latest portfolio equity overall or on the specified UTC day.
 
@@ -161,6 +209,7 @@ def get_fund_overview(db: Session = Depends(get_db)) -> schemas.OverviewFund:
         total_wealth=analytics.compute_summary(db),
         trading_equity=equity,
         reconciliation=_reconciliation(db, equity),
+        paper=_paper_books(),
     )
 
 

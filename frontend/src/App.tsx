@@ -34,6 +34,7 @@ import PwaStatus from "./components/PwaStatus";
 const Trading = lazy(() => import("./components/Trading"));
 const Desk = lazy(() => import("./components/Desk"));
 const TerminalWorkspace = lazy(() => import("./components/TerminalWorkspace"));
+const Quant = lazy(() => import("./components/Quant"));
 const FundWorkspace = lazy(() => import("./components/FundWorkspace"));
 
 // Four voices, grouped by what you are DOING rather than by database table:
@@ -53,6 +54,7 @@ const TABS = [
   { key: "trading", label: "Trading", wide: true },
   { key: "desk", label: "Desk", wide: true },
   { key: "terminal", label: "Terminal", wide: true },
+  { key: "quant", label: "Quant", wide: true },
   { key: "intel", label: "Intel", wide: true },
   { key: "scaledown", label: "ScaleDown", wide: true },
   { key: "records", label: "Records", wide: true },
@@ -320,7 +322,7 @@ export default function App() {
   else if (tab === "records") page = { kind: "records", section: recordsPage };
   // Trading, Intel and ScaleDown have no wealth object to be about, so a
   // question asked from them carries no page rather than a wrong one.
-  else if (tab === "trading" || tab === "intel" || tab === "scaledown" || tab === "desk" || tab === "terminal" || tab === "fund") page = null;
+  else if (tab === "trading" || tab === "intel" || tab === "scaledown" || tab === "desk" || tab === "terminal" || tab === "quant" || tab === "fund") page = null;
   else page = { kind: tab };
 
   // A term in that sentence, pressed. The tab moves, the sub-page moves with
@@ -530,6 +532,14 @@ export default function App() {
               {tab === "terminal" && (
                 <Suspense fallback={<p className="text-ink-soft">Loading the terminal…</p>}>
                   <TerminalWorkspace />
+                </Suspense>
+              )}
+              {tab === "quant" && (
+                <Suspense fallback={<p className="text-ink-soft">Loading quant data…</p>}>
+                  <div className="space-y-8">
+                    <WorkspaceHeading eyebrow="Data plane" title="Quant" description="Normalized bars, funding, marks, macro and deterministic features from keyless providers. Point-in-time, read-only, refreshed every 30 seconds." />
+                    <Quant />
+                  </div>
                 </Suspense>
               )}
               {tab === "intel" && (

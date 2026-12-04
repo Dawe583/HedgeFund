@@ -34,6 +34,7 @@ from app.routers import (
     market,
     overview,
     prices,
+    quant,
     real_assets,
     scaledown,
     settings,
@@ -131,6 +132,7 @@ app.include_router(intelligence.router)
 app.include_router(market.router)
 app.include_router(ledger_router)
 app.include_router(scaledown.router)
+app.include_router(quant.router)
 
 
 @app.get("/api/health")

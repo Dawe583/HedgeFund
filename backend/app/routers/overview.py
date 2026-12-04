@@ -71,7 +71,15 @@ def _paper_books() -> schemas.OverviewPaper:
                 unrealized = 0.0
                 for symbol, side, qty, entry in rows:
                     mark = con.execute("select close from candles where symbol=? order by open_time desc limit 1", (symbol,)).fetchone()
-                    px = float(mark[0]) if mark else float(entry)
+                    px = float(mark[0]) if mark else None
+                    if px is None:
+                        try:
+                            from quant import store as quant_store
+                            if quant_store.DB_PATH.exists():
+                                px = quant_store.latest_mark(symbol)
+                        except Exception:
+                            px = None
+                    px = float(entry) if px is None else float(px)
                     unrealized += (float(px) - float(entry)) * float(qty) * (1 if str(side).lower() == "long" else -1)
                 con.close()
                 value = float(os.getenv("TRADING_PAPER_EQUITY_START", "15000")) + float(realized) + unrealized

@@ -285,10 +285,11 @@ def test_run_once_survives_a_dead_feed(db, monkeypatch):
 # --- the API: bounded, read-only, no paths ----------------------------------
 
 
-def test_every_quant_route_is_a_read(db):
+def test_quant_data_routes_are_reads_except_backtest(db):
     routes = [r for r in app.routes if getattr(r, "path", "").startswith("/api/quant")]
     assert routes
-    assert all(set(r.methods) == {"GET"} for r in routes)
+    for route in routes:
+        assert set(route.methods) == {"GET"} or route.path == "/api/quant/backtests"
 
 
 def test_status_reports_counts_and_unavailable_without_a_path(db):

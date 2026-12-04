@@ -99,7 +99,7 @@ def _oi_change(derivatives: list[Mapping[str, Any]],
 
 def _spread(orderbook: list[Mapping[str, Any]]) -> float | None:
     for row in reversed(orderbook):
-        bid, ask = row.get("bid_price"), row.get("ask_price")
+        bid, ask = row.get("bid", row.get("bid_price")), row.get("ask", row.get("ask_price"))
         if bid is None or ask is None:
             continue
         mid = (float(bid) + float(ask)) / 2
@@ -115,13 +115,13 @@ def _atm_iv(options: list[Mapping[str, Any]], spot: float) -> float | None:
         return None
     latest = max(int(row["ts"]) for row in stamped)
     rows = [row for row in stamped
-            if int(row["ts"]) == latest and row.get("implied_vol") is not None]
+            if int(row["ts"]) == latest and (row.get("iv", row.get("implied_vol")) is not None)]
     if not rows:
         return None
     strikes = [row for row in rows if row.get("strike") is not None]
     row = (min(strikes, key=lambda r: abs(float(r["strike"]) - spot))
            if spot and strikes else rows[-1])
-    return float(row["implied_vol"])
+    return float(row.get("iv", row.get("implied_vol")))
 
 
 def _returns_by_ts(bars: Iterable[Mapping[str, Any]]) -> dict[int, float]:

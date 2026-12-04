@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getQuantCoverage, getQuantFeatures, getQuantStatus, type QuantCoverage, type QuantFeature, type QuantStatus } from "../api/quant";
+import { getQuantBacktests, getQuantCoverage, getQuantDerivatives, getQuantFeatures, getQuantFilings, getQuantOnchain, getQuantOptions, getQuantOrderbook, getQuantStatus, type QuantCoverage, type QuantFeature, type QuantRow, type QuantStatus } from "../api/quant";
 
 const age = (ts: number | string | null | undefined) => {
   if (ts == null) return "—";
@@ -20,17 +20,27 @@ export default function Quant() {
   const [status, setStatus] = useState<QuantStatus | null>(null);
   const [coverage, setCoverage] = useState<QuantCoverage | null>(null);
   const [features, setFeatures] = useState<QuantFeature[] | null>(null);
+  const [extras, setExtras] = useState<{ derivatives: QuantRow[]; orderbook: QuantRow[]; options: QuantRow[]; onchain: QuantRow[]; filings: QuantRow[]; backtests: QuantRow[] }>({ derivatives: [], orderbook: [], options: [], onchain: [], filings: [], backtests: [] });
   const [errors, setErrors] = useState<string[]>([]);
 
   useEffect(() => {
     let active = true;
     const load = () => {
-      void Promise.allSettled([getQuantStatus(), getQuantCoverage(), getQuantFeatures(80)]).then(results => {
+      void Promise.allSettled([getQuantStatus(), getQuantCoverage(), getQuantFeatures(80), getQuantDerivatives(), getQuantOrderbook(), getQuantOptions(), getQuantOnchain(), getQuantFilings(), getQuantBacktests()]).then(results => {
         if (!active) return;
         const failed: string[] = [];
-        if (results[0].status === "fulfilled") setStatus(results[0].value); else failed.push("status");
-        if (results[1].status === "fulfilled") setCoverage(results[1].value); else failed.push("coverage");
-        if (results[2].status === "fulfilled") setFeatures(results[2].value); else failed.push("features");
+        const value = <T,>(i: number, name: string, fallback: T): T => {
+          if (results[i].status === "fulfilled") return (results[i] as PromiseFulfilledResult<T>).value;
+          failed.push(name); return fallback;
+        };
+        setStatus(value(0, "status", null));
+        setCoverage(value(1, "coverage", null));
+        setFeatures(value(2, "features", []));
+        setExtras({
+          derivatives: value(3, "derivatives", []), orderbook: value(4, "orderbook", []),
+          options: value(5, "options", []), onchain: value(6, "onchain", []),
+          filings: value(7, "filings", []), backtests: value(8, "backtests", []),
+        });
         setErrors(failed);
       });
     };
@@ -52,6 +62,18 @@ export default function Quant() {
       <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="font-display text-xl">Coverage</h2><span className="text-xs text-ink-soft">{status?.last_run ? `Last ingest ${status.last_run.status} · ${status.last_run.rows} rows · ${age(status.last_run.finished_at ?? status.last_run.started_at)}` : "No ingest recorded"}</span></div>
       <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-rule text-[11px] uppercase tracking-widest text-ink-faint"><th className="py-2 pr-4">Symbol</th><th className="py-2 pr-4">TF</th><th className="py-2 pr-4">Bars</th><th className="py-2 pr-4">Sources</th><th className="py-2">Latest</th></tr></thead><tbody>{coverage?.bars.map(row => <tr key={`${row.symbol}-${row.timeframe}`} className="border-b border-rule/60"><td className="py-2 pr-4 font-medium">{row.symbol}</td><td className="py-2 pr-4">{row.timeframe}</td><td className="py-2 pr-4 tabular-nums">{n(row.bars)}</td><td className="py-2 pr-4 tabular-nums">{row.sources}</td><td className="py-2 text-ink-soft">{age(row.last_ts)}</td></tr>)}</tbody></table></div>
       {coverage && coverage.bars.length === 0 && <p className="mt-3 text-sm text-ink-soft">No bars yet. The quant ingest has not run or every provider was unavailable.</p>}
+    </section>
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <Figure label="Derivatives" value={n(extras.derivatives.length)} note="Funding, OI, basis" />
+      <Figure label="Order books" value={n(extras.orderbook.length)} note="Top-of-book depth" />
+      <Figure label="Options" value={n(extras.options.length)} note="Deribit IV and OI" />
+      <Figure label="On-chain" value={n(extras.onchain.length)} note="Stablecoins and TVL" />
+      <Figure label="Filings" value={n(extras.filings.length)} note="SEC and earnings" />
+    </div>
+    <section className="rounded border border-rule bg-surface p-4">
+      <h2 className="font-display text-xl">Walk-forward backtests</h2>
+      <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-rule text-[11px] uppercase tracking-widest text-ink-faint"><th className="py-2 pr-4">Symbol</th><th className="py-2 pr-4">TF</th><th className="py-2 pr-4">Return</th><th className="py-2 pr-4">Sharpe</th><th className="py-2 pr-4">Max DD</th><th className="py-2">Trades</th></tr></thead><tbody>{extras.backtests.map((row, i) => <tr key={String(row.id ?? i)} className="border-b border-rule/60"><td className="py-2 pr-4 font-medium">{String(row.symbol ?? "—")}</td><td className="py-2 pr-4">{String(row.timeframe ?? "—")}</td><td className="py-2 pr-4 tabular-nums">{typeof row.total_return === "number" ? `${(row.total_return * 100).toFixed(2)}%` : "—"}</td><td className="py-2 pr-4 tabular-nums">{typeof row.sharpe === "number" ? row.sharpe.toFixed(2) : "—"}</td><td className="py-2 pr-4 tabular-nums">{typeof row.max_drawdown === "number" ? `${(row.max_drawdown * 100).toFixed(2)}%` : "—"}</td><td className="py-2 tabular-nums">{String(row.trades ?? "—")}</td></tr>)}</tbody></table></div>
+      {extras.backtests.length === 0 && <p className="mt-3 text-sm text-ink-soft">No backtests yet. Run one from the API or the next research loop.</p>}
     </section>
     <section className="rounded border border-rule bg-surface p-4">
       <h2 className="font-display text-xl">Latest features</h2>

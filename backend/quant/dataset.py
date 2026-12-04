@@ -30,8 +30,8 @@ MAX_PEERS = 3
 
 OPTIONAL_TABLES: dict[str, tuple[str, ...]] = {
     "funding": ("ts", "rate", "mark_price", "oracle_price", "open_interest"),
-    "orderbook": ("ts", "bid_price", "ask_price"),
-    "options": ("ts", "strike", "implied_vol"),
+    "orderbook": ("ts", "bid", "ask"),
+    "options": ("ts", "strike", "iv"),
 }
 
 _ANY_TS = 2 ** 62

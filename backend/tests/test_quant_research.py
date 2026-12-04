@@ -69,26 +69,13 @@ def _funding_rows(bars: list[dict], venue: str = "hyperliquid") -> list[dict]:
 
 
 def _optional_tables(path) -> None:
-    """The two optional tables the store schema does not own."""
-    with closing(sqlite3.connect(path)) as con, con:
-        con.executescript("""
-        create table if not exists orderbook (
-          venue text not null, symbol text not null, ts integer not null,
-          bid_price real, ask_price real, bid_size real, ask_size real,
-          primary key (venue, symbol, ts)
-        );
-        create table if not exists options (
-          venue text not null, symbol text not null, ts integer not null,
-          expiry text not null, strike real not null, implied_vol real,
-          primary key (venue, symbol, ts, expiry, strike)
-        );
-        """)
+    store.connect(path).close()
 
 
 def _orderbook_rows(bars: list[dict], venue: str = "hyperliquid") -> list[dict]:
     return [{"venue": venue, "symbol": SYMBOL, "ts": b["ts"],
-             "bid_price": b["close"] * 0.999, "ask_price": b["close"] * 1.001,
-             "bid_size": 10.0, "ask_size": 12.0} for b in bars]
+             "bid": b["close"] * 0.999, "ask": b["close"] * 1.001,
+             "bid_depth": 10.0, "ask_depth": 12.0, "source": "test"} for b in bars]
 
 
 def _option_rows(bars: list[dict], venue: str = "deribit") -> list[dict]:
@@ -96,8 +83,8 @@ def _option_rows(bars: list[dict], venue: str = "deribit") -> list[dict]:
     for b in bars:
         for strike in (b["close"] * 0.8, b["close"], b["close"] * 1.2):
             rows.append({"venue": venue, "symbol": SYMBOL, "ts": b["ts"],
-                         "expiry": "2027-01-01", "strike": strike,
-                         "implied_vol": 0.4 + 0.1 * abs(strike / b["close"] - 1)})
+                         "expiry": "2027-01-01", "strike": strike, "kind": "call",
+                         "iv": 0.4 + 0.1 * abs(strike / b["close"] - 1), "source": "test"})
     return rows
 
 
@@ -139,10 +126,10 @@ def test_features_read_derivatives_orderbook_and_options(quant_db):
                    for r in con.execute(
                        "select ts,rate,mark_price,oracle_price,open_interest from funding "
                        "where symbol=? order by ts", (SYMBOL,))]
-        book = [dict(zip(("ts", "bid_price", "ask_price"), r))
-                for r in con.execute("select ts,bid_price,ask_price from orderbook order by ts")]
-        options = [dict(zip(("ts", "strike", "implied_vol"), r))
-                   for r in con.execute("select ts,strike,implied_vol from options order by ts")]
+        book = [dict(zip(("ts", "bid", "ask"), r))
+                for r in con.execute("select ts,bid,ask from orderbook order by ts")]
+        options = [dict(zip(("ts", "strike", "iv"), r))
+                   for r in con.execute("select ts,strike,iv from options order by ts")]
 
     values = features.compute(bars, derivatives=funding, orderbook=book, options=options)
 
@@ -219,8 +206,8 @@ def test_dataset_does_not_look_at_later_bars(quant_db):
 def test_dataset_says_which_optional_sources_were_absent(quant_db):
     built = dataset.build(SYMBOL, "1d", limit=2, path=quant_db)
     assert built["sources"]["bars"] > 0
-    assert built["sources"]["orderbook"] == "absent"
-    assert built["sources"]["options"] == "absent"
+    assert built["sources"]["orderbook"] == "empty"
+    assert built["sources"]["options"] == "empty"
     assert built["sources"]["funding"] == "empty"  # the table exists, no prints yet
     assert "spread" not in built["rows"][-1]["features"]
 

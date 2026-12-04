@@ -48,11 +48,60 @@ create table if not exists features (
   value real, version text not null, primary key (symbol, timeframe, ts, feature)
 );
 create index if not exists features_lookup on features(symbol, ts desc);
+create table if not exists derivatives (
+  venue text not null, symbol text not null, ts integer not null,
+  funding_rate real, funding_next integer, mark_price real, index_price real,
+  oracle_price real, open_interest real, open_interest_value real,
+  basis real, basis_pct real, day_volume real, source text not null,
+  primary key (venue, symbol, ts)
+);
+create index if not exists derivatives_lookup on derivatives(symbol, ts desc);
+create table if not exists orderbook (
+  venue text not null, symbol text not null, ts integer not null,
+  bid real, ask real, mid real, spread real, spread_bps real,
+  bid_depth real, ask_depth real, levels integer, source text not null,
+  primary key (venue, symbol, ts)
+);
+create index if not exists orderbook_lookup on orderbook(symbol, ts desc);
+create table if not exists options (
+  venue text not null, symbol text not null, expiry text not null, strike real not null,
+  kind text not null, ts integer not null, iv real, mark_price real,
+  open_interest real, volume real, underlying real, source text not null,
+  primary key (venue, symbol, expiry, strike, kind)
+);
+create index if not exists options_lookup on options(symbol, expiry, strike);
+create table if not exists onchain (
+  metric text not null, entity text not null, ts text not null, value real not null,
+  source text not null, primary key (metric, entity, ts)
+);
+create index if not exists onchain_lookup on onchain(metric, entity, ts desc);
+create table if not exists filings (
+  symbol text not null, source text not null, form text not null, filed text not null,
+  accession text not null default '', cik text, title text, url text,
+  primary key (symbol, source, form, filed, accession)
+);
+create index if not exists filings_lookup on filings(symbol, filed desc);
 create table if not exists ingest_runs (
   id integer primary key autoincrement, started_at text not null, finished_at text,
   status text not null, rows integer not null default 0, error text
 );
 """
+
+# The optional columns of the P0-P4 tables, so a provider that leaves one out
+# lands as NULL instead of failing the whole batch on a missing dict key.
+DERIVATIVE_COLUMNS = ("venue", "symbol", "ts", "funding_rate", "funding_next", "mark_price",
+                      "index_price", "oracle_price", "open_interest", "open_interest_value",
+                      "basis", "basis_pct", "day_volume", "source")
+ORDERBOOK_COLUMNS = ("venue", "symbol", "ts", "bid", "ask", "mid", "spread", "spread_bps",
+                     "bid_depth", "ask_depth", "levels", "source")
+OPTION_COLUMNS = ("venue", "symbol", "expiry", "strike", "kind", "ts", "iv", "mark_price",
+                  "open_interest", "volume", "underlying", "source")
+ONCHAIN_COLUMNS = ("metric", "entity", "ts", "value", "source")
+FILING_COLUMNS = ("symbol", "source", "form", "filed", "accession", "cik", "title", "url")
+
+
+def _complete(rows: list[dict[str, Any]], columns: tuple[str, ...]) -> list[dict[str, Any]]:
+    return [{column: row.get(column) for column in columns} for row in rows]
 
 
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
@@ -154,6 +203,98 @@ def upsert_features(rows: Iterable[dict[str, Any]], path: Path | str | None = No
     return len(rows)
 
 
+def upsert_derivatives(rows: Iterable[dict[str, Any]], path: Path | str | None = None) -> int:
+    rows = _complete(list(rows), DERIVATIVE_COLUMNS)
+    if not rows:
+        return 0
+    with closing(connect(path)) as con, con:
+        con.executemany(
+            """insert into derivatives(venue,symbol,ts,funding_rate,funding_next,mark_price,
+                 index_price,oracle_price,open_interest,open_interest_value,basis,basis_pct,
+                 day_volume,source)
+               values(:venue,:symbol,:ts,:funding_rate,:funding_next,:mark_price,:index_price,
+                 :oracle_price,:open_interest,:open_interest_value,:basis,:basis_pct,
+                 :day_volume,:source)
+               on conflict(venue,symbol,ts) do update set
+                 funding_rate=excluded.funding_rate, funding_next=excluded.funding_next,
+                 mark_price=excluded.mark_price, index_price=excluded.index_price,
+                 oracle_price=excluded.oracle_price, open_interest=excluded.open_interest,
+                 open_interest_value=excluded.open_interest_value, basis=excluded.basis,
+                 basis_pct=excluded.basis_pct, day_volume=excluded.day_volume,
+                 source=excluded.source""",
+            rows,
+        )
+    return len(rows)
+
+
+def upsert_orderbook(rows: Iterable[dict[str, Any]], path: Path | str | None = None) -> int:
+    rows = _complete(list(rows), ORDERBOOK_COLUMNS)
+    if not rows:
+        return 0
+    with closing(connect(path)) as con, con:
+        con.executemany(
+            """insert into orderbook(venue,symbol,ts,bid,ask,mid,spread,spread_bps,
+                 bid_depth,ask_depth,levels,source)
+               values(:venue,:symbol,:ts,:bid,:ask,:mid,:spread,:spread_bps,
+                 :bid_depth,:ask_depth,:levels,:source)
+               on conflict(venue,symbol,ts) do update set
+                 bid=excluded.bid, ask=excluded.ask, mid=excluded.mid, spread=excluded.spread,
+                 spread_bps=excluded.spread_bps, bid_depth=excluded.bid_depth,
+                 ask_depth=excluded.ask_depth, levels=excluded.levels, source=excluded.source""",
+            rows,
+        )
+    return len(rows)
+
+
+def upsert_options(rows: Iterable[dict[str, Any]], path: Path | str | None = None) -> int:
+    rows = _complete(list(rows), OPTION_COLUMNS)
+    if not rows:
+        return 0
+    with closing(connect(path)) as con, con:
+        con.executemany(
+            """insert into options(venue,symbol,expiry,strike,kind,ts,iv,mark_price,
+                 open_interest,volume,underlying,source)
+               values(:venue,:symbol,:expiry,:strike,:kind,:ts,:iv,:mark_price,
+                 :open_interest,:volume,:underlying,:source)
+               on conflict(venue,symbol,expiry,strike,kind) do update set
+                 ts=excluded.ts, iv=excluded.iv, mark_price=excluded.mark_price,
+                 open_interest=excluded.open_interest, volume=excluded.volume,
+                 underlying=excluded.underlying, source=excluded.source""",
+            rows,
+        )
+    return len(rows)
+
+
+def upsert_onchain(rows: Iterable[dict[str, Any]], path: Path | str | None = None) -> int:
+    rows = _complete(list(rows), ONCHAIN_COLUMNS)
+    if not rows:
+        return 0
+    with closing(connect(path)) as con, con:
+        con.executemany(
+            """insert into onchain(metric,entity,ts,value,source)
+               values(:metric,:entity,:ts,:value,:source)
+               on conflict(metric,entity,ts) do update set value=excluded.value,
+                 source=excluded.source""",
+            rows,
+        )
+    return len(rows)
+
+
+def upsert_filings(rows: Iterable[dict[str, Any]], path: Path | str | None = None) -> int:
+    rows = _complete(list(rows), FILING_COLUMNS)
+    if not rows:
+        return 0
+    with closing(connect(path)) as con, con:
+        con.executemany(
+            """insert into filings(symbol,source,form,filed,accession,cik,title,url)
+               values(:symbol,:source,:form,:filed,:accession,:cik,:title,:url)
+               on conflict(symbol,source,form,filed,accession) do update set
+                 cik=excluded.cik, title=excluded.title, url=excluded.url""",
+            rows,
+        )
+    return len(rows)
+
+
 def record_run(started: str, status: str, rows: int = 0, error: str | None = None,
                finished: str | None = None, path: Path | str | None = None) -> None:
     with closing(connect(path)) as con, con:
@@ -189,7 +330,8 @@ def coverage(path: Path | str | None = None) -> dict[str, Any]:
                order by symbol,timeframe"""
         )]
         counts = {table: con.execute(f"select count(*) from {table}").fetchone()[0]
-                  for table in ("instruments", "bars", "funding", "marks", "macro", "features")}
+                  for table in ("instruments", "bars", "funding", "marks", "macro", "features",
+                                "derivatives", "orderbook", "options", "onchain", "filings")}
         last = con.execute(
             "select started_at,finished_at,status,rows,error from ingest_runs order by id desc limit 1"
         ).fetchone()
@@ -208,5 +350,104 @@ def latest_features(symbol: str | None = None, limit: int = 100,
             rows = con.execute(
                 "select symbol,timeframe,ts,feature,value,version from features "
                 "order by ts desc, symbol, feature limit ?", (limit,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def latest_macro(series: str, limit: int = 100,
+                 path: Path | str | None = None) -> list[dict[str, Any]]:
+    with closing(connect(path)) as con:
+        rows = con.execute(
+            "select series,ts,value,source from macro where series=? order by ts desc limit ?",
+            (series, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def latest_derivatives(symbol: str | None = None, venue: str | None = None, limit: int = 200,
+                       path: Path | str | None = None) -> list[dict[str, Any]]:
+    where, args = [], []
+    if symbol:
+        where.append("symbol=?")
+        args.append(symbol)
+    if venue:
+        where.append("venue=?")
+        args.append(venue)
+    clause = f" where {' and '.join(where)}" if where else ""
+    with closing(connect(path)) as con:
+        rows = con.execute(
+            "select venue,symbol,ts,funding_rate,funding_next,mark_price,index_price,"
+            "oracle_price,open_interest,open_interest_value,basis,basis_pct,day_volume,source "
+            f"from derivatives{clause} order by ts desc, venue limit ?", (*args, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def latest_orderbook(symbol: str | None = None, limit: int = 200,
+                     path: Path | str | None = None) -> list[dict[str, Any]]:
+    with closing(connect(path)) as con:
+        if symbol:
+            rows = con.execute(
+                "select venue,symbol,ts,bid,ask,mid,spread,spread_bps,bid_depth,ask_depth,"
+                "levels,source from orderbook where symbol=? order by ts desc, venue limit ?",
+                (symbol, limit),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "select venue,symbol,ts,bid,ask,mid,spread,spread_bps,bid_depth,ask_depth,"
+                "levels,source from orderbook order by ts desc, venue limit ?", (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def latest_options(symbol: str | None = None, expiry: str | None = None, limit: int = 200,
+                   path: Path | str | None = None) -> list[dict[str, Any]]:
+    where, args = [], []
+    if symbol:
+        where.append("symbol=?")
+        args.append(symbol)
+    if expiry:
+        where.append("expiry=?")
+        args.append(expiry)
+    clause = f" where {' and '.join(where)}" if where else ""
+    with closing(connect(path)) as con:
+        rows = con.execute(
+            "select venue,symbol,expiry,strike,kind,ts,iv,mark_price,open_interest,volume,"
+            f"underlying,source from options{clause} order by ts desc, expiry, strike limit ?",
+            (*args, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def latest_onchain(metric: str | None = None, entity: str | None = None, limit: int = 200,
+                   path: Path | str | None = None) -> list[dict[str, Any]]:
+    where, args = [], []
+    if metric:
+        where.append("metric=?")
+        args.append(metric)
+    if entity:
+        where.append("entity=?")
+        args.append(entity)
+    clause = f" where {' and '.join(where)}" if where else ""
+    with closing(connect(path)) as con:
+        rows = con.execute(
+            "select metric,entity,ts,value,source from onchain"
+            f"{clause} order by ts desc, metric, entity limit ?", (*args, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def latest_filings(symbol: str | None = None, limit: int = 100,
+                   path: Path | str | None = None) -> list[dict[str, Any]]:
+    with closing(connect(path)) as con:
+        if symbol:
+            rows = con.execute(
+                "select symbol,source,form,filed,accession,cik,title,url from filings "
+                "where symbol=? order by filed desc limit ?", (symbol, limit),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "select symbol,source,form,filed,accession,cik,title,url from filings "
+                "order by filed desc limit ?", (limit,),
             ).fetchall()
         return [dict(r) for r in rows]

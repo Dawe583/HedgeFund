@@ -1,10 +1,14 @@
-"""Read-only API over the quant store."""
+"""Read-only API over the quant store.
+
+Every handler answers from SQLite and nothing else: no provider is called, no
+path or key leaves the process, and each list is capped by its own `limit`.
+"""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Query
 
-from quant import store
+from quant import providers, store
 
 router = APIRouter(prefix="/api/quant", tags=["quant"])
 
@@ -14,9 +18,11 @@ def status() -> dict:
     data = store.coverage()
     return {
         "available": data["counts"]["bars"] > 0,
-        "db": str(store.DB_PATH),
         "counts": data["counts"],
         "last_run": data["last_run"],
+        # A closed feed is said to be closed, so an empty table is not read
+        # as "nothing happened".
+        "unavailable": providers.unavailable_features(),
     }
 
 
@@ -64,3 +70,36 @@ def macro(series: str | None = Query(None, max_length=32),
                 "select series,ts,value,source from macro order by ts desc limit ?", (limit,)
             ).fetchall()
     return {"macro": [dict(r) for r in rows]}
+
+
+@router.get("/derivatives")
+def derivatives(symbol: str | None = Query(None, max_length=32),
+                venue: str | None = Query(None, max_length=16),
+                limit: int = Query(200, ge=1, le=1000)) -> dict:
+    return {"derivatives": store.latest_derivatives(symbol, venue, limit)}
+
+
+@router.get("/orderbook")
+def orderbook(symbol: str | None = Query(None, max_length=32),
+              limit: int = Query(200, ge=1, le=1000)) -> dict:
+    return {"orderbook": store.latest_orderbook(symbol, limit)}
+
+
+@router.get("/options")
+def options(symbol: str | None = Query(None, max_length=32),
+            expiry: str | None = Query(None, max_length=10),
+            limit: int = Query(200, ge=1, le=1000)) -> dict:
+    return {"options": store.latest_options(symbol, expiry, limit)}
+
+
+@router.get("/onchain")
+def onchain(metric: str | None = Query(None, max_length=32),
+            entity: str | None = Query(None, max_length=64),
+            limit: int = Query(200, ge=1, le=1000)) -> dict:
+    return {"onchain": store.latest_onchain(metric, entity, limit)}
+
+
+@router.get("/filings")
+def filings(symbol: str | None = Query(None, max_length=32),
+            limit: int = Query(100, ge=1, le=500)) -> dict:
+    return {"filings": store.latest_filings(symbol, limit)}

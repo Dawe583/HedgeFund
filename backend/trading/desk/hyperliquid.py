@@ -196,6 +196,7 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs
         seed_history=seed_history,
         venue=VENUE,
         instrument_ids=instrument_ids,
+        venue_symbols=hl_symbols,
         frame_backfills={spec.bot: make_backfill(hl_symbols[spec.bot], spec.timeframe) for spec in specs},
         funding_feeds={spec.bot: make_funding_feed(hl_symbols[spec.bot]) for spec in specs},
         **desk_kwargs,

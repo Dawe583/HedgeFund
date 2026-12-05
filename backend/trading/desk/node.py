@@ -104,6 +104,7 @@ class DeskNode:
         feed_stale_after_s: float | None = None,
         venue: str = PAPER_VENUE,
         instrument_ids: dict[str, str] | None = None,
+        venue_symbols: dict[str, str] | None = None,
         frame_backfills: dict[str, object] | None = None,
         halt_sentinel_path: Path | None = None,
         control_session_factory=None,
@@ -128,6 +129,7 @@ class DeskNode:
         self.trader_id = trader_id
         self.venue = venue
         self.instrument_ids = instrument_ids or {}
+        self.venue_symbols = venue_symbols or {}
         self.frame_backfills = frame_backfills or {}
         # per-bot factory(start_ns) -> kernel funding_feed; absent means no funding
         self.funding_feeds = funding_feeds or {}
@@ -849,6 +851,14 @@ class DeskNode:
         node.add_exec_client_factory(self.venue, SandboxLiveExecClientFactory)
         for name, factory in (data_factories or {}).items():
             node.add_data_client_factory(name, factory)
+        # The data client subscribes during node.build(), before the per-spec
+        # cache loop below runs. Pre-register the same sim ids so a provider
+        # outage cannot turn every subscription into "instrument not found".
+        for spec in self.specs:
+            if spec.bot in self.instrument_ids:
+                instrument_id_str = self.instrument_ids[spec.bot]
+                sim_symbol = instrument_id_str.removesuffix(f".{self.venue}").removesuffix("-PERP")
+                node.cache.add_instrument(make_sim_instrument(sim_symbol, venue=self.venue))
         node.build()
 
         # The vendor sandbox subscribes `data.*.{venue}.*`, which matches tick
@@ -891,7 +901,7 @@ class DeskNode:
                 interval_ns=TIMEFRAME_NS[spec.timeframe],
                 backfill=self.frame_backfills.get(spec.bot),
             )
-            history = self.seed_history(spec.symbol, spec.timeframe)
+            history = self.seed_history(self.venue_symbols.get(spec.bot, spec.symbol), spec.timeframe)
             if history:
                 frame.seed(history)
             self.frames[spec.bot] = frame

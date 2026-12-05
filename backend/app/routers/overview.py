@@ -57,6 +57,8 @@ def _paper_books() -> schemas.OverviewPaper:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             latest = con.execute("select equity, ts from equity_points where bot='portfolio' order by ts desc, id desc limit 1").fetchone()
             first = con.execute("select equity from equity_points where bot='portfolio' and date(ts)=date('now') order by ts asc, id asc limit 1").fetchone()
+            if first is None:
+                first = con.execute("select equity from equity_points where bot='portfolio' and date(ts)=date('now','-1 day') order by ts desc, id desc limit 1").fetchone()
             positions = con.execute("select count(*) from open_positions").fetchone()[0]
             con.close()
         except sqlite3.Error:

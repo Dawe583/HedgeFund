@@ -21,9 +21,9 @@ from trading.bots.base import BaseStrategy
 
 _QUANT_SYMBOL = {
     "BTCUSDT": "BTC-USD", "ETHUSDT": "ETH-USD", "SOLUSDT": "SOL-USD",
-    "xyz:NVDA": "NVDA", "xyz:SP500": "SPY", "xyz:GOLD": "GLD",
 }
-_QUANT_TIMEFRAME = {"BTC-USD": "1h", "ETH-USD": "1h", "SOL-USD": "1h"}
+_QUANT_TIMEFRAME = {"BTC-USD": "1h", "ETH-USD": "1h", "SOL-USD": "1h",
+                    "xyz:GOLD": "1h", "xyz:NVDA": "1h", "xyz:SP500": "1h"}
 _USAGE = Path(os.getenv("QUANT_USAGE_LOG", str(Path(__file__).resolve().parents[2] / "data" / "quant_usage.jsonl")))
 
 

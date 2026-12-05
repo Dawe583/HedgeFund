@@ -94,6 +94,7 @@ def _paper_books() -> schemas.OverviewPaper:
                 continue
         else:
             value, stamp = float(latest[0]) + unrealized, latest[1]
+        seen = True
         total += float(value)
         if first is not None:
             day += float(value) - float(first[0])

@@ -388,3 +388,27 @@ def test_desk_budget_verdict_measures_gross_and_asset_class_against_desk_equity(
     # a desk that lost money gets proportionally less room
     assert budget.verdict(book, "ETHUSDT-PERP.SIM", 700.0, 900.0)["reason"] == "desk_gross_budget"
     assert budget.verdict(book, "ETHUSDT-PERP.SIM", 1.0, 0.0)["reason"] == "desk_equity_nonpositive"
+
+
+def test_desk_budget_vetoes_correlated_crowding(monkeypatch):
+    from trading.kernel import ExposureBook
+    from trading.risk_policy import DeskRiskBudget
+
+    budget = DeskRiskBudget(
+        max_gross_exposure=10.0,
+        asset_class_caps=(("crypto", 10.0),),
+        max_correlated_exposure=0.5,
+    )
+    book = ExposureBook()
+    book.add("BTC-USD-PERP.SIM", "o1", 1_000.0)
+
+    class FakeCorrelation:
+        @staticmethod
+        def matrix(timeframe="1h", limit=30):
+            return {"matrix": {"BTC-USD": {"ETH-USD": 0.95}, "ETH-USD": {"BTC-USD": 0.95}}}
+
+    import quant.correlation as correlation
+    monkeypatch.setattr(correlation, "matrix", FakeCorrelation.matrix)
+    veto = budget.verdict(book, "ETH-USD-PERP.SIM", 600.0, 1_000.0)
+    assert veto["reason"] == "correlated_exposure_budget"
+    assert veto["correlated_cap"] == 0.5

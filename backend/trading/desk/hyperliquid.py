@@ -43,8 +43,14 @@ class QuoteFillModel(FillModel):
         return book
 
 
+def _hl_symbol(symbol: str) -> str:
+    """The venue calls the native coin BTC, not the Binance pair BTCUSDT."""
+    return symbol[:-4] if symbol.endswith("USDT") else symbol
+
+
 def instrument_id(symbol: str) -> str:
     # XYZ and native perps settle in USDC. Other HIP-3 dexes may not.
+    symbol = _hl_symbol(symbol)
     if not re.fullmatch(r"(xyz:)?[A-Za-z0-9]+", symbol):
         raise ValueError(f"expected a native Hyperliquid coin or an exact xyz:COIN, got {symbol!r}")
     return f"{symbol}-USD-PERP.{VENUE}"
@@ -177,6 +183,7 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs
     from nautilus_trader.model.identifiers import InstrumentId
 
     instrument_ids = {spec.bot: instrument_id(spec.symbol) for spec in specs}
+    hl_symbols = {spec.bot: _hl_symbol(spec.symbol) for spec in specs}
     data_config = HyperliquidDataClientConfig(
         instrument_provider=InstrumentProviderConfig(
             load_ids=frozenset(InstrumentId.from_str(value) for value in instrument_ids.values()),
@@ -189,8 +196,8 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs
         seed_history=seed_history,
         venue=VENUE,
         instrument_ids=instrument_ids,
-        frame_backfills={spec.bot: make_backfill(spec.symbol, spec.timeframe) for spec in specs},
-        funding_feeds={spec.bot: make_funding_feed(spec.symbol) for spec in specs},
+        frame_backfills={spec.bot: make_backfill(hl_symbols[spec.bot], spec.timeframe) for spec in specs},
+        funding_feeds={spec.bot: make_funding_feed(hl_symbols[spec.bot]) for spec in specs},
         **desk_kwargs,
     )
     desk.build(

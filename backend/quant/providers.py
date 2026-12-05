@@ -273,3 +273,62 @@ def unavailable_features() -> dict[str, dict]:
                       "now needs a key; skipped",
         },
     }
+
+
+# --- HIP-3 xyz perps (the main paper desk's GOLD/NVDA/SP500) -----------------
+
+def _hip3_contexts() -> dict[str, dict]:
+    data = market._http_post_json(market._HL_INFO, {"type": "metaAndAssetCtxs", "dex": "xyz"})
+    if not isinstance(data, list) or len(data) != 2:
+        raise ProviderError("hyperliquid xyz: malformed metaAndAssetCtxs")
+    return {row["name"]: ctx for row, ctx in zip(data[0].get("universe", []), data[1])}
+
+
+def hyperliquid_hip3_derivatives(symbols: list[str]) -> list[dict]:
+    wanted = {s for s in symbols if s.startswith("xyz:")}
+    rows = []
+    for coin, ctx in _hip3_contexts().items():
+        if coin not in wanted:
+            continue
+        rows.append({
+            "venue": "hyperliquid", "symbol": coin,
+            "funding_rate": _num(ctx.get("funding")),
+            "mark_price": _num(ctx.get("markPx")),
+            "index_price": _num(ctx.get("oraclePx")),
+            "oracle_price": _num(ctx.get("oraclePx")),
+            "open_interest": _num(ctx.get("openInterest")),
+            "day_volume": _num(ctx.get("dayNtlVlm")),
+        })
+    return rows
+
+
+def hyperliquid_hip3_marks(symbols: list[str]) -> list[dict]:
+    wanted = {s for s in symbols if s.startswith("xyz:")}
+    rows = []
+    for coin, ctx in _hip3_contexts().items():
+        if coin in wanted and _num(ctx.get("markPx")) is not None:
+            rows.append({"symbol": coin, "price": _num(ctx.get("markPx")), "source": "hyperliquid"})
+    return rows
+
+
+def hyperliquid_hip3_bars(symbol: str, range_key: str) -> list[dict]:
+    interval = "1h" if range_key in ("1D", "5D", "1M") else "1d"
+    days = {"1D": 2, "5D": 7, "1M": 35, "6M": 190, "YTD": 370, "1Y": 370, "5Y": 1900, "MAX": 4000}.get(range_key, 190)
+    start = int((dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).timestamp() * 1000)
+    data = market._http_post_json(market._HL_INFO, {"type": "candleSnapshot", "req": {
+        "coin": symbol, "interval": interval, "startTime": start,
+    }})
+    if not isinstance(data, list) or not data:
+        raise ProviderError(f"hyperliquid xyz returned no candles for {symbol}")
+    return [
+        {"time": int(row["t"] / 1000), "open": float(row["o"]), "high": float(row["h"]),
+         "low": float(row["l"]), "close": float(row["c"]), "volume": float(row.get("v") or 0)}
+        for row in data
+    ]
+
+
+def hyperliquid_hip3_book(symbol: str, limit: int = 20) -> dict:
+    data = market._http_post_json(market._HL_INFO, {"type": "l2Book", "coin": symbol})
+    levels = data.get("levels") or []
+    return {"bids": levels[0] if len(levels) > 0 else [],
+            "asks": levels[1] if len(levels) > 1 else []}

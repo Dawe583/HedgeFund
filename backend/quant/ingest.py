@@ -23,12 +23,13 @@ from quant import features, providers, store
 log = logging.getLogger("quant.ingest")
 
 UNIVERSE = [s.strip() for s in os.getenv(
-    "QUANT_UNIVERSE", "BTC-USD,ETH-USD,SOL-USD,NVDA,MSFT,AAPL,SPY,GLD"
+    "QUANT_UNIVERSE", "BTC-USD,ETH-USD,SOL-USD,NVDA,MSFT,AAPL,SPY,GLD,xyz:GOLD,xyz:NVDA,xyz:SP500"
 ).split(",") if s.strip()]
 MACRO = ["DGS10", "DGS2", "VIXCLS", "CPIAUCSL"]
 MACRO_YAHOO = {"^VIX": "VIX", "^TNX": "US10Y", "EURUSD=X": "EURUSD"}
 CRYPTO = [s for s in UNIVERSE if s.upper().endswith("-USD")]
-EQUITY = [s for s in UNIVERSE if not s.upper().endswith("-USD")]
+XYZ = [s for s in UNIVERSE if s.startswith("xyz:")]
+EQUITY = [s for s in UNIVERSE if not s.upper().endswith("-USD") and not s.startswith("xyz:")]
 # Deribit quotes options and DVOL per underlying currency.
 OPTION_CURRENCIES = [s.replace("-USD", "") for s in CRYPTO] or ["BTC"]
 ORDERBOOK_LEVELS = 20
@@ -47,10 +48,13 @@ def _stamp(value: Any) -> int:
 
 def _bars(symbol: str, range_key: str) -> list[dict[str, Any]]:
     crypto = symbol.upper().endswith("-USD")
-    timeframe = "1h" if crypto and range_key == "1M" else "1d"
-    venue = "hyperliquid" if crypto else "yahoo"
+    hip3 = symbol.startswith("xyz:")
+    timeframe = "1h" if (crypto or hip3) and range_key == "1M" else "1d"
+    venue = "hyperliquid" if crypto or hip3 else "yahoo"
+    history = (providers.hyperliquid_hip3_bars(symbol, range_key)
+               if hip3 else market.get_history(symbol, range_key))
     out = []
-    for row in market.get_history(symbol, range_key):
+    for row in history:
         ts = _stamp(row.get("time"))
         out.append({
             "venue": venue, "symbol": symbol, "timeframe": timeframe, "ts": ts,
@@ -67,9 +71,10 @@ def ingest_instruments(path: Path | str | None = None) -> int:
     rows = []
     for symbol in UNIVERSE:
         crypto = symbol.upper().endswith("-USD")
+        hip3 = symbol.startswith("xyz:")
         rows.append({
-            "venue": "hyperliquid" if crypto else "yahoo", "symbol": symbol,
-            "asset_class": "crypto" if crypto else "equity",
+            "venue": "hyperliquid" if crypto or hip3 else "yahoo", "symbol": symbol,
+            "asset_class": "crypto" if crypto else "perp" if hip3 else "equity",
             "base": symbol.replace("-USD", ""), "quote": "USD", "updated_at": now,
         })
     return store.upsert_instruments(rows, path)
@@ -80,7 +85,7 @@ def ingest_bars(path: Path | str | None = None) -> int:
     for symbol in UNIVERSE:
         # Crypto gets the 1h month and the 1d year; an equity's 1M is the same
         # daily series as its 1Y, so one call is enough and one less timeout.
-        ranges = ("1M", "1Y") if symbol.upper().endswith("-USD") else ("1Y",)
+        ranges = ("1M", "1Y") if symbol.upper().endswith("-USD") or symbol.startswith("xyz:") else ("1Y",)
         for range_key in ranges:
             try:
                 rows.extend(_bars(symbol, range_key))
@@ -93,12 +98,20 @@ def ingest_funding(path: Path | str | None = None) -> int:
     now = int(dt.datetime.now(dt.UTC).timestamp())
     rows = []
     for row in market.get_funding():
+        raw = str(row["symbol"])
         rows.append({
-            "venue": "hyperliquid", "symbol": str(row["symbol"]), "ts": now,
-            "rate": row.get("funding"), "mark_price": row.get("markPrice"),
+            "venue": "hyperliquid", "symbol": raw if raw.startswith("xyz:") else providers.desk_symbol(raw),
+            "ts": now, "rate": row.get("funding"), "mark_price": row.get("markPrice"),
             "oracle_price": row.get("oraclePrice"), "open_interest": row.get("openInterest"),
             "day_volume": row.get("dayVolume"), "premium": row.get("premium"),
             "source": "hyperliquid",
+        })
+    for row in providers.hyperliquid_hip3_derivatives(XYZ):
+        rows.append({
+            "venue": "hyperliquid", "symbol": row["symbol"], "ts": now,
+            "rate": row.get("funding_rate"), "mark_price": row.get("mark_price"),
+            "oracle_price": row.get("oracle_price"), "open_interest": row.get("open_interest"),
+            "day_volume": row.get("day_volume"), "premium": None, "source": "hyperliquid",
         })
     return store.upsert_funding(rows, path)
 
@@ -106,7 +119,8 @@ def ingest_funding(path: Path | str | None = None) -> int:
 def ingest_marks(path: Path | str | None = None) -> int:
     now = int(dt.datetime.now(dt.UTC).timestamp())
     rows = []
-    for row in market.get_quotes(UNIVERSE):
+    native = [s for s in UNIVERSE if not s.startswith("xyz:")]
+    for row in market.get_quotes(native):
         price = row.get("price")
         if price is None:
             continue
@@ -115,6 +129,9 @@ def ingest_marks(path: Path | str | None = None) -> int:
             "symbol": str(row["symbol"]), "ts": now, "price": float(price),
             "source": str(row.get("source") or "market"),
         })
+    for row in providers.hyperliquid_hip3_marks(XYZ):
+        rows.append({"venue": "hyperliquid", "symbol": row["symbol"], "ts": now,
+                     "price": float(row["price"]), "source": row["source"]})
     return store.upsert_marks(rows, path)
 
 
@@ -180,6 +197,14 @@ def ingest_derivatives(fetch: dict[str, Callable[[list[str]], list[dict]]] | Non
                 row["basis"] = mark - index
                 row["basis_pct"] = (mark - index) / index * 100
             rows.append(row)
+    if fetch is None:
+        for row in providers.hyperliquid_hip3_derivatives(XYZ):
+            row = {"venue": "hyperliquid", **row, "ts": now, "source": "hyperliquid"}
+            mark, index = row.get("mark_price"), row.get("index_price")
+            if mark is not None and index:
+                row["basis"] = mark - index
+                row["basis_pct"] = (mark - index) / index * 100
+            rows.append(row)
     return store.upsert_derivatives(rows, path)
 
 
@@ -236,6 +261,15 @@ def ingest_orderbook(fetch: dict[str, Callable[[str, int], dict]] | None = None,
                 log.warning("orderbook %s/%s: %s", venue, symbol, exc)
                 continue
             row = _book_row(venue, symbol, book, now)
+            if row:
+                rows.append(row)
+    if fetch is None:
+        for symbol in XYZ:
+            try:
+                row = _book_row("hyperliquid", symbol, providers.hyperliquid_hip3_book(symbol, ORDERBOOK_LEVELS), now)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("orderbook hyperliquid/%s: %s", symbol, exc)
+                continue
             if row:
                 rows.append(row)
     return store.upsert_orderbook(rows, path)
@@ -351,7 +385,18 @@ def ingest_features(path: Path | str | None = None) -> int:
                 "order by ts desc limit 120", (symbol, timeframe)
             ).fetchall()
             bars = [dict(row) for row in reversed(rows)]
-            values = features.compute(bars)
+            cutoff = bars[-1]["ts"] if bars else 0
+            d_rows = con.execute(
+                "select * from derivatives where symbol=? and ts<=? order by ts desc limit 120",
+                (symbol, cutoff)).fetchall()
+            derivatives = [{**dict(r), "rate": r["funding_rate"]} for r in d_rows]
+            ob_rows = con.execute(
+                "select * from orderbook where symbol=? and ts<=? order by ts desc limit 120",
+                (symbol, cutoff)).fetchall()
+            opt_rows = con.execute(
+                "select * from options where symbol=? and ts<=? order by ts desc limit 500",
+                (symbol, cutoff)).fetchall()
+            values = features.compute(bars, derivatives=derivatives, orderbook=ob_rows, options=opt_rows)
             if bars and values:
                 total += store.upsert_features(features.rows(symbol, timeframe, bars[-1]["ts"], values),
                                                path)

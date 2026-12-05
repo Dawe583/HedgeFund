@@ -198,6 +198,10 @@ class ExposureBook:
     def gross_notional(self) -> float:
         return sum(sum(bucket.values()) for bucket in self._by_instrument.values())
 
+    def open_instruments(self) -> list[str]:
+        return [instrument_id for instrument_id, bucket in self._by_instrument.items()
+                if any(value > 0 for value in bucket.values())]
+
     def asset_class_notional(self, asset_class: str) -> float:
         from trading.risk_policy import classify_asset_class
 

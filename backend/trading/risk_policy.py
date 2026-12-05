@@ -21,6 +21,7 @@ Design contract:
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -319,6 +320,7 @@ class DeskRiskBudget:
 
     max_gross_exposure: float
     asset_class_caps: tuple[tuple[str, float], ...]
+    max_correlated_exposure: float = float(os.getenv("TRADING_MAX_CORRELATED_EXPOSURE", "0"))
 
     def __post_init__(self):
         caps = dict(self.asset_class_caps)
@@ -347,6 +349,23 @@ class DeskRiskBudget:
             reason = "desk_gross_budget"
         elif notional + class_open > desk_equity * self.cap_for(asset_class):
             reason = "asset_class_budget"
+        elif self.max_correlated_exposure > 0:
+            try:
+                from quant import correlation
+                from trading.risk_policy import classify_asset_class as _classify
+                def _symbol(iid: str) -> str:
+                    raw = iid.split("-PERP", 1)[0]
+                    return raw if raw.startswith("xyz:") else raw.replace("-USD", "-USD")
+                candidate = _symbol(instrument_id)
+                matrix = correlation.matrix(timeframe="1h", limit=30).get("matrix", {})
+                correlated = [iid for iid in book.open_instruments()
+                              if abs(float(matrix.get(candidate, {}).get(_symbol(iid), 0) or 0)) >= 0.8]
+                if correlated:
+                    combined = notional + sum(book.instrument_notional(iid) for iid in correlated)
+                    if combined > desk_equity * self.max_correlated_exposure:
+                        reason = "correlated_exposure_budget"
+            except Exception:
+                pass
         if reason is None:
             return None
         return {
@@ -359,6 +378,7 @@ class DeskRiskBudget:
             "asset_class_open": class_open,
             "desk_gross_cap": self.max_gross_exposure,
             "asset_class_cap": self.cap_for(asset_class),
+            "correlated_cap": self.max_correlated_exposure,
         }
 
     def to_spec_dict(self) -> dict:
@@ -368,6 +388,7 @@ class DeskRiskBudget:
                 {"asset_class": asset_class, "max_gross_exposure": cap}
                 for asset_class, cap in self.asset_class_caps
             ],
+            "max_correlated_exposure": self.max_correlated_exposure,
             "applies_to": "declared risk profiles on the paper desk",
         }
 

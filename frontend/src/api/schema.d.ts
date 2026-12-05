@@ -7058,7 +7058,8 @@ export interface components {
              * @default {
              *       "available": false,
              *       "currency": "EUR",
-             *       "open_positions": 0
+             *       "open_positions": 0,
+             *       "unpriced_positions": 0
              *     }
              */
             paper: components["schemas"]["OverviewPaper"];
@@ -7096,6 +7097,11 @@ export interface components {
             open_positions: number;
             /** Total Equity */
             total_equity: number | null;
+            /**
+             * Unpriced Positions
+             * @default 0
+             */
+            unpriced_positions: number;
         };
         /**
          * OverviewReconciliation

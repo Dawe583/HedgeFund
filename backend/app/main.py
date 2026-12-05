@@ -26,6 +26,7 @@ from app.routers import (
     expenses,
     goals,
     holdings,
+    hosted,
     instruments,
     income_sources,
     institutions,
@@ -135,6 +136,7 @@ app.include_router(ledger_router)
 app.include_router(scaledown.router)
 app.include_router(quant.router)
 app.include_router(quant_research.router)
+app.include_router(hosted.router)
 
 
 @app.get("/api/health")

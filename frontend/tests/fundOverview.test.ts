@@ -95,6 +95,7 @@ function overview(over: {
       crypto_equity: null,
       day_pnl: null,
       open_positions: 0,
+      unpriced_positions: 0,
       currency: "EUR",
       as_of: null,
     },

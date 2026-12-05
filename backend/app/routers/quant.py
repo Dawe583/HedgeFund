@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query
 
-from quant import providers, store
+from quant import correlation, providers, store
 
 router = APIRouter(prefix="/api/quant", tags=["quant"])
 
@@ -47,6 +47,13 @@ def bars(symbol: str = Query(..., min_length=1, max_length=32),
             (symbol, timeframe, limit),
         ).fetchall()
     return {"symbol": symbol, "timeframe": timeframe, "bars": [dict(r) for r in reversed(rows)]}
+
+
+@router.get("/correlation")
+def correlation_matrix(timeframe: str = Query("1h", pattern="^(1m|5m|15m|1h|1d)$"),
+                       window: int = Query(168, ge=20, le=1000),
+                       limit: int = Query(20, ge=2, le=50)) -> dict:
+    return correlation.matrix(timeframe=timeframe, window=window, limit=limit)
 
 
 @router.get("/cross-section")

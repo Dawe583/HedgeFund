@@ -292,7 +292,7 @@ def write_heartbeats(desk, running: bool) -> None:
     to log, not a failure to propagate."""
     import datetime as dt
 
-    from trading.models import BotStatus
+    from trading.models import BotStatus, OpenPosition
 
     factories = [desk.session_factory]
     control_factory = getattr(desk, "control_session_factory", None)
@@ -311,7 +311,7 @@ def write_heartbeats(desk, running: bool) -> None:
                 row.last_heartbeat = dt.datetime.now(dt.UTC)
                 strategy = desk._strategy_for(spec.bot)
                 pure = getattr(getattr(strategy, "config", None), "pure_strategy", None) or strategy
-                open_now = 1 if getattr(pure, "_open_pos", None) is not None else 0
+                open_now = session.query(OpenPosition).filter(OpenPosition.bot == spec.bot).count()
                 row.note = f"desk kernel | {open_now} positions | quant {getattr(pure, 'quant_reads', 0)}"
             session.commit()
         except Exception:

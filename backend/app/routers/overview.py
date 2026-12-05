@@ -60,6 +60,23 @@ def _paper_books() -> schemas.OverviewPaper:
             if first is None:
                 first = con.execute("select equity from equity_points where bot='portfolio' and date(ts)=date('now','-1 day') order by ts desc, id desc limit 1").fetchone()
             positions = con.execute("select count(*) from open_positions").fetchone()[0]
+            rows = con.execute("select symbol, side, qty, entry_price from open_positions").fetchall()
+            unrealized = 0.0
+            unpriced = 0
+            for symbol, side, qty, entry in rows:
+                mark = con.execute("select close from candles where symbol=? order by open_time desc limit 1", (symbol,)).fetchone()
+                px = float(mark[0]) if mark else None
+                if px is None:
+                    try:
+                        from quant import store as quant_store
+                        if quant_store.DB_PATH.exists():
+                            px = quant_store.latest_mark(symbol)
+                    except Exception:
+                        px = None
+                if px is None:
+                    unpriced += 1
+                    continue
+                unrealized += (float(px) - float(entry)) * float(qty) * (1 if str(side).lower() == "long" else -1)
             con.close()
         except sqlite3.Error:
             continue
@@ -69,31 +86,14 @@ def _paper_books() -> schemas.OverviewPaper:
             try:
                 con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
                 realized = con.execute("select coalesce(sum(pnl), 0) from trades").fetchone()[0]
-                rows = con.execute("select symbol, side, qty, entry_price from open_positions").fetchall()
-                unrealized = 0.0
-                unpriced = 0
-                for symbol, side, qty, entry in rows:
-                    mark = con.execute("select close from candles where symbol=? order by open_time desc limit 1", (symbol,)).fetchone()
-                    px = float(mark[0]) if mark else None
-                    if px is None:
-                        try:
-                            from quant import store as quant_store
-                            if quant_store.DB_PATH.exists():
-                                px = quant_store.latest_mark(symbol)
-                        except Exception:
-                            px = None
-                    if px is None:
-                        unpriced += 1
-                        continue
-                    unrealized += (float(px) - float(entry)) * float(qty) * (1 if str(side).lower() == "long" else -1)
                 con.close()
                 value = float(os.getenv("TRADING_PAPER_EQUITY_START", "15000")) + float(realized) + unrealized
                 stamp = "marked-from-fills"
                 first = None
             except sqlite3.Error:
                 continue
-        seen = True
-        value, stamp = latest if latest is not None else (value, stamp)
+        else:
+            value, stamp = float(latest[0]) + unrealized, latest[1]
         total += float(value)
         if first is not None:
             day += float(value) - float(first[0])
@@ -103,8 +103,7 @@ def _paper_books() -> schemas.OverviewPaper:
         else:
             out.crypto_equity = float(value)
         out.open_positions += int(positions)
-        if latest is None:
-            out.unpriced_positions += unpriced
+        out.unpriced_positions += unpriced
     if seen:
         out.available = True
         out.total_equity = total

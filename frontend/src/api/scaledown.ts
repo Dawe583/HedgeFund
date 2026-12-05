@@ -174,7 +174,7 @@ export interface CardFields {
     or the extractor's answer is not one valid card, so null is "no proposal",
     not "the request failed": nothing here can tell the two apart, and nothing
     here needs to. */
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || "";
+const API_BASE = (import.meta.env?.VITE_API_BASE_URL as string | undefined) || "";
 
 export async function extractCardFields(text: string): Promise<CardFields | null> {
   const response = await fetch(`${API_BASE}/api/scaledown/card-fields`, {

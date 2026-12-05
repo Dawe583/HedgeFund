@@ -174,8 +174,10 @@ export interface CardFields {
     or the extractor's answer is not one valid card, so null is "no proposal",
     not "the request failed": nothing here can tell the two apart, and nothing
     here needs to. */
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || "";
+
 export async function extractCardFields(text: string): Promise<CardFields | null> {
-  const response = await fetch("/api/scaledown/card-fields", {
+  const response = await fetch(`${API_BASE}/api/scaledown/card-fields`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text }),
@@ -360,7 +362,7 @@ export function evidenceLines(raw: unknown): string[] {
     a refusal (with a reason and a Retry) from an answer that came back empty,
     and only one of those two is an error. */
 export async function askScaleDown(question: string): Promise<ScaleDownAsk> {
-  const response = await fetch("/api/scaledown/ask", {
+  const response = await fetch(`${API_BASE}/api/scaledown/ask`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ question }),

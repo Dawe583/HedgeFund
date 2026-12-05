@@ -235,3 +235,26 @@ def test_funding_feed_retries_a_failed_window_and_never_repeats(monkeypatch):
     assert feed(2_000 * 1_000_000) == [(2_000 * 1_000_000, 0.0001, 1.0)]
     feed(3_000 * 1_000_000)
     assert calls == [1_000, 1_000, 2_000]
+
+
+def test_paper_instrument_reaches_the_data_engine_cache(tmp_path):
+    from nautilus_trader.model.identifiers import InstrumentId
+
+    from trading.backtest.engine import BTConfig
+    from trading.desk.node import DeskSpec
+    from trading.models import init_schema, make_engine, make_session_factory
+    from trading.research import STRATEGIES
+
+    engine = make_engine(f"sqlite:///{tmp_path}/desk.db")
+    init_schema(engine)
+    spec = DeskSpec(
+        bot="datamom-test", symbol="BTC", timeframe="1h",
+        strategy_cls=STRATEGIES["scalp"]["cls"], bt_config=BTConfig(initial_equity=15_000),
+        strategy_params={},
+    )
+    desk = hl.build_hyperliquid_desk([spec], make_session_factory(engine))
+    try:
+        cache = desk.node.kernel.data_engine._cache
+        assert cache.instrument(InstrumentId.from_str(hl.instrument_id("BTC"))) is not None
+    finally:
+        desk.node.dispose()

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import logging
 import signal
 import sys
@@ -109,6 +110,8 @@ def resolve_roster_specs(session_factory) -> list:
             params = dict(entry["params"] or {})
             if entry["key"] == "datamom":
                 params.setdefault("symbol", symbol)
+            if os.getenv("TRADING_MAX_PARTICIPATION"):
+                entry["bt_config"].max_participation = float(os.environ["TRADING_MAX_PARTICIPATION"])
             specs.append(
                 DeskSpec(
                     bot=f"{entry['bot']}-{symbol.lower()}" if len(entry["universe"]) > 1 else entry["bot"],

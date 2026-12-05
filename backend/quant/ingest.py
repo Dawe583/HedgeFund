@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app import market
-from quant import features, providers, store, universe
+from quant import cross_section, features, providers, store, universe
 
 log = logging.getLogger("quant.ingest")
 
@@ -98,7 +98,14 @@ def ingest_instruments(path: Path | str | None = None) -> int:
 
 def ingest_bars(path: Path | str | None = None) -> int:
     rows = []
-    for symbol in UNIVERSE:
+    targets = list(UNIVERSE)
+    if os.getenv("QUANT_DYNAMIC_BARS") == "1":
+        try:
+            extra = [row["symbol"] for row in universe.discover()[:int(os.getenv("QUANT_BAR_UNIVERSE", "12"))]]
+            targets += [symbol for symbol in extra if symbol not in targets]
+        except Exception as exc:  # noqa: BLE001 — fixed universe still works
+            log.warning("dynamic bars: %s", exc)
+    for symbol in targets:
         # Crypto gets the 1h month and the 1d year; an equity's 1M is the same
         # daily series as its 1Y, so one call is enough and one less timeout.
         ranges = ("1M", "1Y") if symbol.upper().endswith("-USD") or symbol.startswith("xyz:") else ("1Y",)
@@ -397,10 +404,18 @@ def ingest_intraday(include_5m: bool = True, path: Path | str | None = None) -> 
     frames = [("1m", "1m", 2)]
     if include_5m:
         frames.append(("5m", "5m", 7))
-    for symbol in TRADED:
+    targets = list(TRADED)
+    if include_5m:
+        targets.extend(EQUITY)
+    for symbol in targets:
         for timeframe, interval, days in frames:
             try:
-                history = providers.hyperliquid_bars(symbol, interval, days)
+                if symbol in EQUITY:
+                    history = providers.yahoo_intraday_bars(symbol, interval, days)
+                    venue = "yahoo"
+                else:
+                    history = providers.hyperliquid_bars(symbol, interval, days)
+                    venue = "hyperliquid"
             except Exception as exc:  # noqa: BLE001 — one symbol must not stop the rest
                 log.warning("intraday %s/%s: %s", symbol, timeframe, exc)
                 continue
@@ -409,11 +424,11 @@ def ingest_intraday(include_5m: bool = True, path: Path | str | None = None) -> 
                 if ts is None:
                     continue
                 rows.append({
-                    "venue": "hyperliquid", "symbol": symbol, "timeframe": timeframe,
+                    "venue": venue, "symbol": symbol, "timeframe": timeframe,
                     "ts": ts, "open": float(row["open"]), "high": float(row["high"]),
                     "low": float(row["low"]), "close": float(row["close"]),
                     "volume": float(row.get("volume") or 0), "trades": None,
-                    "source": "hyperliquid", "ingested_at": now,
+                    "source": venue, "ingested_at": now,
                 })
     return store.upsert_bars(rows, path)
 
@@ -424,7 +439,7 @@ def run_fast(path: Path | str | None = None) -> dict[str, Any]:
     errors = []
     for name, fn in (("marks", ingest_marks), ("funding", ingest_funding),
                      ("intraday", lambda path=None: ingest_intraday(False, path=path)),
-                     ("features", ingest_features)):
+                     ("features", ingest_features), ("cross_section", ingest_cross_section)):
         try:
             total += fn(path=path)
         except Exception as exc:  # noqa: BLE001
@@ -465,6 +480,10 @@ def ingest_features(path: Path | str | None = None) -> int:
     return total
 
 
+def ingest_cross_section(path: Path | str | None = None) -> int:
+    return store.upsert_features(cross_section.compute(path), path)
+
+
 def run_once(path: Path | str | None = None) -> dict[str, Any]:
     started = _now()
     total = 0
@@ -475,7 +494,8 @@ def run_once(path: Path | str | None = None) -> dict[str, Any]:
         ("instruments", ingest_instruments), ("marks", ingest_marks), ("funding", ingest_funding),
         ("derivatives", ingest_derivatives), ("macro", ingest_macro), ("onchain", ingest_onchain),
         ("options", ingest_options), ("orderbook", ingest_orderbook),
-        ("intraday", ingest_intraday), ("features", ingest_features), ("filings", ingest_filings),
+        ("intraday", ingest_intraday), ("features", ingest_features),
+        ("cross_section", ingest_cross_section), ("filings", ingest_filings),
         ("earnings", ingest_earnings), ("bars", ingest_bars),
     ):
         try:

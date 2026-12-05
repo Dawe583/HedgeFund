@@ -126,6 +126,12 @@ class DataMomentum(BaseStrategy):
                 ):
                     self._record(quant, False)
                     return None
+                xs_rank = quant.get("xs_momentum_rank")
+                if xs_rank is not None and (
+                    (side == "long" and xs_rank < 0.4) or (side == "short" and xs_rank > 0.6)
+                ):
+                    self._record(quant, False)
+                    return None
                 confidence = min(0.95, confidence + 0.05)
             self._record(quant, quant is not None)
             return Signal(side=side, confidence=round(confidence, 3),

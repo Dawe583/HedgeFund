@@ -27,7 +27,7 @@ def status() -> dict:
 
 
 @router.get("/health")
-def health(stale_seconds: int = Query(7200, ge=60, le=86400)) -> dict:
+def health(stale_seconds: int = Query(0, ge=0, le=86400)) -> dict:
     return store.health(stale_seconds=stale_seconds)
 
 
@@ -47,6 +47,20 @@ def bars(symbol: str = Query(..., min_length=1, max_length=32),
             (symbol, timeframe, limit),
         ).fetchall()
     return {"symbol": symbol, "timeframe": timeframe, "bars": [dict(r) for r in reversed(rows)]}
+
+
+@router.get("/cross-section")
+def cross_section(timeframe: str = Query("1h", pattern="^(1m|5m|15m|1h|1d)$")) -> dict:
+    with store.connect() as con:
+        rows = con.execute(
+            """select f.symbol,f.ts,f.feature,f.value from features f
+               join (select symbol,max(ts) as ts from features
+                     where timeframe=? and feature like 'xs_%' group by symbol) x
+                 on f.symbol=x.symbol and f.ts=x.ts
+               where f.timeframe=? and f.feature like 'xs_%' order by f.feature,f.value desc""",
+            (timeframe, timeframe),
+        ).fetchall()
+    return {"timeframe": timeframe, "rows": [dict(row) for row in rows]}
 
 
 @router.get("/features")

@@ -52,6 +52,9 @@ class BTConfig:
     # exist to refuse the extremes (tight stops, high approved leverage).
     max_symbol_exposure: float = 5.0
     max_gross_exposure: float = 8.0
+    # Fraction of the signal bar's notional a single entry may consume.
+    # Zero disables the cap; the paper desk enables it from the environment.
+    max_participation: float = 0.0
     # Layer-0 hard rails (design §6, trading/rails.py) — per-strategy
     # configuration, evaluated in the harness BEFORE sizing. The 12% drawdown
     # kill-switch and the 5% daily loss limit default from settings; the
@@ -73,6 +76,8 @@ class BTConfig:
             raise ValueError(f"leverage {self.leverage} exceeds approved ceiling {MAX_APPROVED_LEVERAGE}")
         if not (self.max_symbol_exposure > 0) or not (self.max_gross_exposure > 0):
             raise ValueError("exposure caps must be positive")
+        if not (0.0 <= self.max_participation <= 1.0):
+            raise ValueError("max_participation must be between 0 and 1")
         if self.max_symbol_exposure > self.max_gross_exposure:
             raise ValueError("symbol cap above gross cap is never satisfiable netting")
 

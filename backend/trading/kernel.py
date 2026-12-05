@@ -487,6 +487,7 @@ def _make_strategy_class():
             self._cfg: BTConfig = config.bt_config
             self._open_pos: dict | None = None
             self._last_close = 0.0
+            self._last_bar_volume = 0.0
             # epoch seconds of the last bar CLOSE (test bars stamp ts_event at
             # the open, binance bars at the close — max() is the close in both,
             # see _on_bar); the rails measure cooldowns and UTC days on it, so
@@ -569,6 +570,7 @@ def _make_strategy_class():
             # derive from the frame; in paper it is the live close. One
             # definition, both contexts.
             self._last_close = float(bar.close)
+            self._last_bar_volume = float(bar.volume)
             # bar-close epoch seconds: test/replay bars stamp ts_event at the
             # open and ts_init at the close, binance kline bars stamp both at
             # the close — max() is the close in every context, one clock for
@@ -912,6 +914,11 @@ def _make_strategy_class():
             #     hard, never a quiet resize.
             risk_amount = self._state.realized_net * self._cfg.risk_per_trade
             qty_raw = self._cfg.leverage * risk_amount / stop_dist
+            liquidity_cap = None
+            if self._cfg.max_participation > 0 and self._last_bar_volume > 0 and close_k > 0:
+                cap_notional = close_k * self._last_bar_volume * self._cfg.max_participation
+                liquidity_cap = cap_notional
+                qty_raw = min(qty_raw, cap_notional / close_k)
             instrument = self.cache.instrument(self.instrument_id)
             try:
                 qty = float(instrument.make_qty(qty_raw).as_decimal())
@@ -921,7 +928,8 @@ def _make_strategy_class():
                 # vocabulary is closed and every entry answers in its words
                 qty = 0.0
             if qty <= 0:
-                return {"outcome": "qty_zero", "details": {"qty_raw": qty_raw, "risk_amount": risk_amount, "stop_dist": stop_dist}}
+                return {"outcome": "qty_zero", "details": {"qty_raw": qty_raw, "risk_amount": risk_amount,
+                                                             "stop_dist": stop_dist, "liquidity_cap": liquidity_cap}}
 
             equity = self._state.realized_net
             notional = qty * close_k

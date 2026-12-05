@@ -348,3 +348,9 @@ def hyperliquid_bars(symbol: str, interval: str, days: int) -> list[dict]:
          "low": float(row["l"]), "close": float(row["c"]), "volume": float(row.get("v") or 0)}
         for row in data
     ]
+
+
+def yahoo_intraday_bars(symbol: str, interval: str = "1m", days: int = 5) -> list[dict]:
+    """Yahoo intraday bars for equities/ETFs; no synthetic resampling."""
+    range_key = "5d" if interval == "1m" else "1mo"
+    return market._fetch_yahoo_history(symbol, range_key, interval)

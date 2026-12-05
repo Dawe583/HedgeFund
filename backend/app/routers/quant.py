@@ -26,6 +26,11 @@ def status() -> dict:
     }
 
 
+@router.get("/health")
+def health(stale_seconds: int = Query(7200, ge=60, le=86400)) -> dict:
+    return store.health(stale_seconds=stale_seconds)
+
+
 @router.get("/coverage")
 def coverage() -> dict:
     return store.coverage()

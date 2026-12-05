@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app import market
-from quant import features, providers, store
+from quant import features, providers, store, universe
 
 log = logging.getLogger("quant.ingest")
 
@@ -69,8 +69,23 @@ def _bars(symbol: str, range_key: str) -> list[dict[str, Any]]:
 
 def ingest_instruments(path: Path | str | None = None) -> int:
     now = _now()
+    try:
+        discovered = universe.discover()
+    except Exception as exc:  # noqa: BLE001 — the fixed core still boots
+        log.warning("universe discovery: %s", exc)
+        discovered = []
     rows = []
+    for item in discovered:
+        symbol = item["symbol"]
+        rows.append({
+            "venue": item["venue"], "symbol": symbol,
+            "asset_class": item["asset_class"],
+            "base": symbol.replace("-USD", ""), "quote": "USD", "updated_at": now,
+        })
+    seen = {row["symbol"] for row in rows}
     for symbol in UNIVERSE:
+        if symbol in seen:
+            continue
         crypto = symbol.upper().endswith("-USD")
         hip3 = symbol.startswith("xyz:")
         rows.append({

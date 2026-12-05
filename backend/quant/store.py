@@ -325,6 +325,21 @@ def latest_mark(symbol: str, path: Path | str | None = None) -> float | None:
     return None
 
 
+def health(path: Path | str | None = None, stale_seconds: int = 7200) -> dict[str, Any]:
+    """Per-symbol freshness; stale means the last real bar is older than the feed."""
+    now = int(__import__("time").time())
+    with closing(connect(path)) as con:
+        rows = [dict(r) for r in con.execute(
+            """select symbol,timeframe,count(*) as bars,max(ts) as last_ts
+               from bars group by symbol,timeframe order by symbol,timeframe"""
+        )]
+    for row in rows:
+        row["age_seconds"] = now - int(row["last_ts"] or 0)
+        row["stale"] = row["age_seconds"] > stale_seconds
+    return {"now": now, "stale_seconds": stale_seconds,
+            "stale": sum(1 for row in rows if row["stale"]), "feeds": rows}
+
+
 def coverage(path: Path | str | None = None) -> dict[str, Any]:
     with closing(connect(path)) as con:
         bars = [dict(r) for r in con.execute(

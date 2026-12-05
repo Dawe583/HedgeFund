@@ -5,7 +5,7 @@ import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
 // the built frontend itself — same origin either way, so nothing here has to
 // know which of the two it is running in, and CORS never enters the picture.
 export const api = axios.create({
-  baseURL: "",
+  baseURL: (import.meta.env.VITE_API_BASE_URL as string | undefined) || "",
 });
 
 /* The trading control surface's shared bearer — the browser's half of

@@ -3545,6 +3545,7 @@ class OverviewPaper(BaseModel):
     crypto_equity: float | None = None
     day_pnl: float | None = None
     open_positions: int = 0
+    unpriced_positions: int = 0
     currency: str = "EUR"
     as_of: str | None = None
 

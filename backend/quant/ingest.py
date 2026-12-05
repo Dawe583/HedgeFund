@@ -40,10 +40,8 @@ def _now() -> str:
     return dt.datetime.now(dt.UTC).isoformat()
 
 
-def _stamp(value: Any) -> int:
-    if isinstance(value, (int, float)):
-        return int(value)
-    return int(dt.datetime.now(dt.UTC).timestamp())
+def _stamp(value: Any) -> int | None:
+    return int(value) if isinstance(value, (int, float)) else None
 
 
 def _bars(symbol: str, range_key: str) -> list[dict[str, Any]]:
@@ -56,6 +54,8 @@ def _bars(symbol: str, range_key: str) -> list[dict[str, Any]]:
     out = []
     for row in history:
         ts = _stamp(row.get("time"))
+        if ts is None:
+            continue
         out.append({
             "venue": venue, "symbol": symbol, "timeframe": timeframe, "ts": ts,
             "open": float(row["open"]), "high": float(row["high"]),

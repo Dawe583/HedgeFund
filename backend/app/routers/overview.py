@@ -71,6 +71,7 @@ def _paper_books() -> schemas.OverviewPaper:
                 realized = con.execute("select coalesce(sum(pnl), 0) from trades").fetchone()[0]
                 rows = con.execute("select symbol, side, qty, entry_price from open_positions").fetchall()
                 unrealized = 0.0
+                unpriced = 0
                 for symbol, side, qty, entry in rows:
                     mark = con.execute("select close from candles where symbol=? order by open_time desc limit 1", (symbol,)).fetchone()
                     px = float(mark[0]) if mark else None
@@ -81,7 +82,9 @@ def _paper_books() -> schemas.OverviewPaper:
                                 px = quant_store.latest_mark(symbol)
                         except Exception:
                             px = None
-                    px = float(entry) if px is None else float(px)
+                    if px is None:
+                        unpriced += 1
+                        continue
                     unrealized += (float(px) - float(entry)) * float(qty) * (1 if str(side).lower() == "long" else -1)
                 con.close()
                 value = float(os.getenv("TRADING_PAPER_EQUITY_START", "15000")) + float(realized) + unrealized
@@ -100,6 +103,8 @@ def _paper_books() -> schemas.OverviewPaper:
         else:
             out.crypto_equity = float(value)
         out.open_positions += int(positions)
+        if latest is None:
+            out.unpriced_positions += unpriced
     if seen:
         out.available = True
         out.total_equity = total

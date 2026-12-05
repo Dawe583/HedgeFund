@@ -160,21 +160,23 @@ def ingest_marks(path: Path | str | None = None) -> int:
 
 def ingest_macro(path: Path | str | None = None) -> int:
     rows = []
-    for series in MACRO:
+    calls = {series: (lambda s=series: market.fred_latest(s)) for series in MACRO}
+    calls["EURUSD"] = lambda: market.ecb_latest("EXR", "D.USD.EUR.SP00.A")
+    # One dead macro endpoint must not hold the whole ingest cycle for minutes.
+    pool = ThreadPoolExecutor(max_workers=len(calls))
+    futures = {pool.submit(fn): name for name, fn in calls.items()}
+    done, _ = wait(futures, timeout=8)
+    for future in done:
+        name = futures[future]
         try:
-            point = market.fred_latest(series)
+            point = future.result()
         except Exception as exc:  # noqa: BLE001
-            log.warning("macro %s: %s", series, exc)
+            log.warning("macro %s: %s", name, exc)
             continue
         if point:
-            rows.append({"series": series, "ts": point["date"], "value": point["value"], "source": "fred"})
-    try:
-        point = market.ecb_latest("EXR", "D.USD.EUR.SP00.A")
-    except Exception as exc:  # noqa: BLE001
-        log.warning("macro ECB: %s", exc)
-        point = None
-    if point:
-        rows.append({"series": "EURUSD", "ts": point["date"], "value": point["value"], "source": "ecb"})
+            rows.append({"series": name, "ts": point["date"], "value": point["value"],
+                         "source": "ecb" if name == "EURUSD" else "fred"})
+    pool.shutdown(wait=False, cancel_futures=True)
     # FRED can be unreachable from a residential Pi. Yahoo is a second,
     # independent read for the same macro facts; a missing series stays missing.
     for symbol, series in MACRO_YAHOO.items():

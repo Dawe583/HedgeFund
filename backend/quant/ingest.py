@@ -480,6 +480,23 @@ def ingest_features(path: Path | str | None = None) -> int:
     return total
 
 
+def ingest_trades(path: Path | str | None = None) -> int:
+    rows = []
+    targets = list(TRADED)
+    if os.getenv("QUANT_DYNAMIC_BARS") == "1":
+        try:
+            targets += [row["symbol"] for row in universe.discover()[:int(os.getenv("QUANT_BAR_UNIVERSE", "12"))]
+                        if row["symbol"] not in targets]
+        except Exception as exc:  # noqa: BLE001
+            log.warning("trades universe: %s", exc)
+    for symbol in targets:
+        try:
+            rows.extend(providers.hyperliquid_recent_trades(symbol))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("trades %s: %s", symbol, exc)
+    return store.upsert_trades(rows, path)
+
+
 def ingest_cross_section(path: Path | str | None = None) -> int:
     return store.upsert_features(cross_section.compute(path), path)
 
@@ -494,7 +511,7 @@ def run_once(path: Path | str | None = None) -> dict[str, Any]:
         ("instruments", ingest_instruments), ("marks", ingest_marks), ("funding", ingest_funding),
         ("derivatives", ingest_derivatives), ("macro", ingest_macro), ("onchain", ingest_onchain),
         ("options", ingest_options), ("orderbook", ingest_orderbook),
-        ("intraday", ingest_intraday), ("features", ingest_features),
+        ("intraday", ingest_intraday), ("trades", ingest_trades), ("features", ingest_features),
         ("cross_section", ingest_cross_section), ("filings", ingest_filings),
         ("earnings", ingest_earnings), ("bars", ingest_bars),
     ):

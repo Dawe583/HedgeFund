@@ -56,6 +56,12 @@ create table if not exists derivatives (
   primary key (venue, symbol, ts)
 );
 create index if not exists derivatives_lookup on derivatives(symbol, ts desc);
+create table if not exists trades (
+  venue text not null, symbol text not null, ts integer not null, tid text not null,
+  price real not null, size real not null, side text not null, source text not null,
+  primary key (venue, symbol, tid)
+);
+create index if not exists trades_lookup on trades(symbol, ts desc);
 create table if not exists orderbook (
   venue text not null, symbol text not null, ts integer not null,
   bid real, ask real, mid real, spread real, spread_bps real,
@@ -89,6 +95,7 @@ create table if not exists ingest_runs (
 
 # The optional columns of the P0-P4 tables, so a provider that leaves one out
 # lands as NULL instead of failing the whole batch on a missing dict key.
+TRADE_COLUMNS = ("venue", "symbol", "ts", "tid", "price", "size", "side", "source")
 DERIVATIVE_COLUMNS = ("venue", "symbol", "ts", "funding_rate", "funding_next", "mark_price",
                       "index_price", "oracle_price", "open_interest", "open_interest_value",
                       "basis", "basis_pct", "day_volume", "source")
@@ -224,6 +231,18 @@ def upsert_derivatives(rows: Iterable[dict[str, Any]], path: Path | str | None =
                  source=excluded.source""",
             rows,
         )
+    return len(rows)
+
+
+def upsert_trades(rows: Iterable[dict[str, Any]], path: Path | str | None = None) -> int:
+    rows = _complete(list(rows), TRADE_COLUMNS)
+    if not rows:
+        return 0
+    with closing(connect(path)) as con, con:
+        con.executemany(
+            """insert into trades(venue,symbol,ts,tid,price,size,side,source)
+               values(:venue,:symbol,:ts,:tid,:price,:size,:side,:source)
+               on conflict(venue,symbol,tid) do nothing""", rows)
     return len(rows)
 
 

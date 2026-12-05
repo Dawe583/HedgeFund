@@ -354,3 +354,20 @@ def yahoo_intraday_bars(symbol: str, interval: str = "1m", days: int = 5) -> lis
     """Yahoo intraday bars for equities/ETFs; no synthetic resampling."""
     range_key = "5d" if interval == "1m" else "1mo"
     return market._fetch_yahoo_history(symbol, range_key, interval)
+
+
+def hyperliquid_recent_trades(symbol: str, limit: int = 100) -> list[dict]:
+    """Public recent trade prints for one Hyperliquid coin."""
+    coin = symbol if symbol.startswith("xyz:") else market._crypto_base(symbol)
+    data = market._http_post_json(market._HL_INFO, {"type": "recentTrades", "coin": coin})
+    rows = []
+    for row in (data or [])[:max(1, limit)]:
+        try:
+            rows.append({"venue": "hyperliquid", "symbol": symbol,
+                         "ts": int(row["time"]) // 1000, "tid": str(row["tid"]),
+                         "price": float(row["px"]), "size": float(row["sz"]),
+                         "side": "buy" if row["side"] == "B" else "sell",
+                         "source": "hyperliquid"})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return rows

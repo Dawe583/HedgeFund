@@ -105,6 +105,17 @@ def derivatives(symbol: str | None = Query(None, max_length=32),
     return {"derivatives": store.latest_derivatives(symbol, venue, limit)}
 
 
+@router.get("/trades")
+def trades(symbol: str = Query(..., min_length=1, max_length=32),
+           limit: int = Query(100, ge=1, le=1000)) -> dict:
+    with store.connect() as con:
+        rows = con.execute(
+            "select ts,tid,price,size,side,source from trades where symbol=? order by ts desc limit ?",
+            (symbol, limit),
+        ).fetchall()
+    return {"symbol": symbol, "rows": [dict(row) for row in rows]}
+
+
 @router.get("/orderbook")
 def orderbook(symbol: str | None = Query(None, max_length=32),
               limit: int = Query(200, ge=1, le=1000)) -> dict:

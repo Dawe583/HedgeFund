@@ -10,6 +10,8 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
+import httpx
+
 from app import market
 from app.market import ProviderError
 
@@ -25,6 +27,18 @@ __all__ = [
     "defillama_stablecoins", "defillama_chains",
     "parse_option_instrument", "unavailable_features",
 ]
+
+
+def _quick_json(url: str, timeout: float = 8.0) -> Any:
+    """Venue reads must fail fast: one slow venue cannot hold the whole ingest."""
+    try:
+        response = httpx.get(url, timeout=timeout, follow_redirects=True,
+                             headers={"User-Agent": "AurelioQuant/1.0", "Accept": "application/json"})
+    except httpx.HTTPError as exc:
+        raise ProviderError(f"bybit: {exc}") from exc
+    if response.status_code != 200:
+        raise ProviderError(f"http {response.status_code} for {url}")
+    return response.json()
 
 
 def _num(value: Any) -> float | None:
@@ -77,7 +91,7 @@ def binance_derivatives(symbols: list[str]) -> list[dict]:
 
 def bybit_derivatives(symbols: list[str]) -> list[dict]:
     """Linear perpetuals, one batched tickers call for the whole board."""
-    data = market._http_get_json(f"{BYBIT}/v5/market/tickers?category=linear")
+    data = _quick_json(f"{BYBIT}/v5/market/tickers?category=linear")
     wanted = _wanted(symbols)
     rows = []
     for row in (data.get("result") or {}).get("list") or []:
@@ -129,7 +143,7 @@ def binance_book(symbol: str, limit: int = 20) -> dict:
 
 def bybit_book(symbol: str, limit: int = 20) -> dict:
     pair = base_symbol(symbol) + "USDT"
-    data = market._http_get_json(
+    data = _quick_json(
         f"{BYBIT}/v5/market/orderbook?category=linear&symbol={pair}&limit={limit}"
     )
     result = data.get("result") or {}

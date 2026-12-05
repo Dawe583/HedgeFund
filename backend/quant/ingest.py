@@ -387,15 +387,15 @@ def ingest_features(path: Path | str | None = None) -> int:
             bars = [dict(row) for row in reversed(rows)]
             cutoff = bars[-1]["ts"] if bars else 0
             d_rows = con.execute(
-                "select * from derivatives where symbol=? and ts<=? order by ts desc limit 120",
-                (symbol, cutoff)).fetchall()
+                "select * from derivatives where symbol=? order by ts desc limit 120",
+                (symbol,)).fetchall()
             derivatives = [{**dict(r), "rate": r["funding_rate"]} for r in d_rows]
             ob_rows = [dict(r) for r in con.execute(
-                "select * from orderbook where symbol=? and ts<=? order by ts desc limit 120",
-                (symbol, cutoff)).fetchall()]
+                "select * from orderbook where symbol=? order by ts desc limit 120",
+                (symbol,)).fetchall()]
             opt_rows = [dict(r) for r in con.execute(
-                "select * from options where symbol=? and ts<=? order by ts desc limit 500",
-                (symbol, cutoff)).fetchall()]
+                "select * from options where symbol=? order by ts desc limit 500",
+                (symbol,)).fetchall()]
             extra_ts = [int(r["ts"]) for r in derivatives + ob_rows + opt_rows if r.get("ts") is not None]
             asof = max([int(bars[-1]["ts"])] + extra_ts) if bars else None
             values = features.compute(bars, derivatives=derivatives, orderbook=ob_rows,

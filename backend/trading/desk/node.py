@@ -871,7 +871,7 @@ class DeskNode:
                 instrument = make_sim_instrument(sim_symbol, venue=self.venue)
                 node.kernel.cache.add_instrument(instrument)
                 node.kernel.data_engine._cache.add_instrument(instrument)
-        log.warning("desk cache after build: %s", [str(i) for i in node.kernel.data_engine._cache.instruments()])
+        log.warning("desk cache after build: %d instruments", len(node.kernel.data_engine._cache.instruments()))
 
         # The vendor sandbox subscribes `data.*.{venue}.*`, which matches tick
         # topics (data.quotes.PAPER.BTCUSDT-PERP) but never bar topics

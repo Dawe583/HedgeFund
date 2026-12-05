@@ -75,8 +75,10 @@ class DataMomentum(BaseStrategy):
         self.symbol = str(symbol)
         self.quant_reads = 0
         self._last_usage = 0.0
+        self._record(_features(self.symbol, int(time.time())) if self.symbol else None,
+                     bool(self.symbol), phase="init")
 
-    def _record(self, quant: dict[str, float] | None, used: bool) -> None:
+    def _record(self, quant: dict[str, float] | None, used: bool, phase: str = "signal") -> None:
         self.quant_reads += 1
         now = time.time()
         if now - self._last_usage < 60:
@@ -88,7 +90,7 @@ class DataMomentum(BaseStrategy):
                 handle.write(json.dumps({
                     "ts": dt.datetime.now(dt.UTC).isoformat(), "pid": os.getpid(),
                     "engine_symbol": self.symbol, "quant_symbol": _QUANT_SYMBOL.get(self.symbol, self.symbol),
-                    "used": used, "features": quant or {},
+                    "used": used, "phase": phase, "features": quant or {},
                 }, sort_keys=True) + "\n")
         except OSError:
             pass

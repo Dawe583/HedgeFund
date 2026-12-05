@@ -873,10 +873,13 @@ class DeskNode:
                 # Production wiring normally receives the real instrument from
                 # the adapter. If that provider is unavailable during boot, a
                 # matching paper instrument keeps the desk alive; the adapter
-                # still supplies the real definition when it connects.
-                instrument = make_sim_instrument(spec.symbol, venue=self.venue)
-                node.cache.add_instrument(instrument)
+                # still supplies the real definition when it connects. The sim
+                # symbol must include the -USD leg so its id matches the id the
+                # data client subscribes to.
                 instrument_id_str = self.instrument_ids[spec.bot]
+                sim_symbol = instrument_id_str.removesuffix(f".{self.venue}").removesuffix("-PERP")
+                instrument = make_sim_instrument(sim_symbol, venue=self.venue)
+                node.cache.add_instrument(instrument)
             else:
                 instrument = make_sim_instrument(spec.symbol, venue=self.venue)
                 instrument_id_str = str(instrument.id)

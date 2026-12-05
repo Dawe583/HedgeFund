@@ -310,8 +310,9 @@ def write_heartbeats(desk, running: bool) -> None:
                 row.running = running
                 row.last_heartbeat = dt.datetime.now(dt.UTC)
                 strategy = desk._strategy_for(spec.bot)
-                open_now = 1 if getattr(strategy, "_open_pos", None) is not None else 0
-                row.note = f"desk kernel | {open_now} positions | quant {getattr(strategy, 'quant_reads', 0)}"
+                pure = getattr(getattr(strategy, "config", None), "pure_strategy", None) or strategy
+                open_now = 1 if getattr(pure, "_open_pos", None) is not None else 0
+                row.note = f"desk kernel | {open_now} positions | quant {getattr(pure, 'quant_reads', 0)}"
             session.commit()
         except Exception:
             session.rollback()

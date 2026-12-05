@@ -165,6 +165,7 @@ def compute(bars: list[dict[str, Any]], *,
             orderbook: Iterable[Mapping[str, Any]] | None = None,
             options: Iterable[Mapping[str, Any]] | None = None,
             peers: Mapping[str, Iterable[Mapping[str, Any]]] | None = None,
+            asof: int | None = None,
             ) -> dict[str, float]:
     """Features from oldest-to-newest bars; every one is known at the last close.
 
@@ -174,7 +175,8 @@ def compute(bars: list[dict[str, Any]], *,
     """
     if len(bars) < 2:
         return {}
-    cutoff = int(bars[-1]["ts"]) if bars[-1].get("ts") is not None else 2 ** 62
+    cutoff = int(asof) if asof is not None else (
+        int(bars[-1]["ts"]) if bars[-1].get("ts") is not None else 2 ** 62)
     closes = [float(b["close"]) for b in bars]
     volumes = [float(b.get("volume") or 0) for b in bars]
     returns = [closes[i] / closes[i - 1] - 1 for i in range(1, len(closes)) if closes[i - 1]]

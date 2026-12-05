@@ -396,10 +396,12 @@ def ingest_features(path: Path | str | None = None) -> int:
             opt_rows = [dict(r) for r in con.execute(
                 "select * from options where symbol=? and ts<=? order by ts desc limit 500",
                 (symbol, cutoff)).fetchall()]
-            values = features.compute(bars, derivatives=derivatives, orderbook=ob_rows, options=opt_rows)
+            extra_ts = [int(r["ts"]) for r in derivatives + ob_rows + opt_rows if r.get("ts") is not None]
+            asof = max([int(bars[-1]["ts"])] + extra_ts) if bars else None
+            values = features.compute(bars, derivatives=derivatives, orderbook=ob_rows,
+                                      options=opt_rows, asof=asof)
             if bars and values:
-                total += store.upsert_features(features.rows(symbol, timeframe, bars[-1]["ts"], values),
-                                               path)
+                total += store.upsert_features(features.rows(symbol, timeframe, asof, values), path)
     return total
 
 

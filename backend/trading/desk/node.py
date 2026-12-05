@@ -858,7 +858,9 @@ class DeskNode:
             if spec.bot in self.instrument_ids:
                 instrument_id_str = self.instrument_ids[spec.bot]
                 sim_symbol = instrument_id_str.removesuffix(f".{self.venue}").removesuffix("-PERP")
-                node.cache.add_instrument(make_sim_instrument(sim_symbol, venue=self.venue))
+                instrument = make_sim_instrument(sim_symbol, venue=self.venue)
+                node.kernel.cache.add_instrument(instrument)
+                node.kernel.data_engine._cache.add_instrument(instrument)
         node.build()
         # The adapter can reset its provider cache during build; re-assert the
         # paper definitions before the data engine processes subscriptions.
@@ -866,8 +868,10 @@ class DeskNode:
             if spec.bot in self.instrument_ids:
                 instrument_id_str = self.instrument_ids[spec.bot]
                 sim_symbol = instrument_id_str.removesuffix(f".{self.venue}").removesuffix("-PERP")
-                node.cache.add_instrument(make_sim_instrument(sim_symbol, venue=self.venue))
-        log.warning("desk cache after build: %s", [str(i) for i in node.cache.instruments()])
+                instrument = make_sim_instrument(sim_symbol, venue=self.venue)
+                node.kernel.cache.add_instrument(instrument)
+                node.kernel.data_engine._cache.add_instrument(instrument)
+        log.warning("desk cache after build: %s", [str(i) for i in node.kernel.data_engine._cache.instruments()])
 
         # The vendor sandbox subscribes `data.*.{venue}.*`, which matches tick
         # topics (data.quotes.PAPER.BTCUSDT-PERP) but never bar topics

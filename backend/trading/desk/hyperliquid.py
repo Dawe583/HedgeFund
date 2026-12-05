@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 from math import isfinite
@@ -29,8 +31,30 @@ log = logging.getLogger(__name__)
 
 
 class QuoteFillModel(FillModel):
+    def _depth(self, instrument) -> tuple[float, float, float]:
+        """Latest public top-of-book depth and spread from the quant store."""
+        raw = str(instrument.id).split("-PERP", 1)[0].replace("-USD", "-USD")
+        if raw.startswith("xyz:"):
+            symbol = raw
+        elif raw.endswith("-USD"):
+            symbol = raw
+        else:
+            symbol = raw + "-USD"
+        path = Path(os.getenv("QUANT_DB", Path(__file__).resolve().parents[2] / "data" / "quant_data.db"))
+        if not path.exists():
+            return 0.0, 0.0, 0.0
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            row = con.execute(
+                "select bid_depth,ask_depth,spread_bps from orderbook where symbol=? order by ts desc limit 1",
+                (symbol,),
+            ).fetchone()
+            con.close()
+        except sqlite3.Error:
+            return 0.0, 0.0, 0.0
+        return (float(row[0] or 0), float(row[1] or 0), float(row[2] or 0)) if row else (0.0, 0.0, 0.0)
+
     def get_orderbook_for_fill_simulation(self, instrument, order, best_bid, best_ask):
-        # shortcut: assume depth at the touch, until the desk ledger handles partial fills.
         if order.order_type == OrderType.LIMIT and order.liquidity_side == LiquiditySide.MAKER:
             # A resting limit trades at its posted price, not the quote that crosses it.
             if order.side == OrderSide.SELL:
@@ -38,8 +62,23 @@ class QuoteFillModel(FillModel):
             else:
                 best_ask = max(best_ask, order.price)
         book = OrderBook(instrument.id, BookType.L2_MBP)
-        book.add(BookOrder(OrderSide.BUY, best_bid, order.leaves_qty, 1), 0)
-        book.add(BookOrder(OrderSide.SELL, best_ask, order.leaves_qty, 2), 0)
+        bid_depth, ask_depth, spread_bps = self._depth(instrument) if os.getenv("TRADING_DEPTH_FILL") == "1" else (0.0, 0.0, 0.0)
+        qty = float(order.leaves_qty)
+        depth = ask_depth if order.side == OrderSide.BUY else bid_depth
+        # Partial-fill shape: when the public book shows less than the order,
+        # walk three synthetic price levels instead of pretending infinite depth.
+        if depth > 0 and qty > depth:
+            step = max(spread_bps, 1.0) / 10_000
+            slice_qty = qty / 3
+            for level in range(3):
+                if order.side == OrderSide.BUY:
+                    price = best_ask * (1 + step * level)
+                else:
+                    price = best_bid * (1 - step * level)
+                book.add(BookOrder(order.side, price, slice_qty, level + 1), 0)
+        else:
+            book.add(BookOrder(OrderSide.BUY, best_bid, order.leaves_qty, 1), 0)
+            book.add(BookOrder(OrderSide.SELL, best_ask, order.leaves_qty, 2), 0)
         return book
 
 

@@ -390,12 +390,12 @@ def ingest_features(path: Path | str | None = None) -> int:
                 "select * from derivatives where symbol=? and ts<=? order by ts desc limit 120",
                 (symbol, cutoff)).fetchall()
             derivatives = [{**dict(r), "rate": r["funding_rate"]} for r in d_rows]
-            ob_rows = con.execute(
+            ob_rows = [dict(r) for r in con.execute(
                 "select * from orderbook where symbol=? and ts<=? order by ts desc limit 120",
-                (symbol, cutoff)).fetchall()
-            opt_rows = con.execute(
+                (symbol, cutoff)).fetchall()]
+            opt_rows = [dict(r) for r in con.execute(
                 "select * from options where symbol=? and ts<=? order by ts desc limit 500",
-                (symbol, cutoff)).fetchall()
+                (symbol, cutoff)).fetchall()]
             values = features.compute(bars, derivatives=derivatives, orderbook=ob_rows, options=opt_rows)
             if bars and values:
                 total += store.upsert_features(features.rows(symbol, timeframe, bars[-1]["ts"], values),

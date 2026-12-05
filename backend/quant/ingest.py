@@ -29,6 +29,7 @@ MACRO = ["DGS10", "DGS2", "VIXCLS", "CPIAUCSL"]
 MACRO_YAHOO = {"^VIX": "VIX", "^TNX": "US10Y", "EURUSD=X": "EURUSD"}
 CRYPTO = [s for s in UNIVERSE if s.upper().endswith("-USD")]
 XYZ = [s for s in UNIVERSE if s.startswith("xyz:")]
+TRADED = [s for s in UNIVERSE if s.upper().endswith("-USD") or s.startswith("xyz:")]
 EQUITY = [s for s in UNIVERSE if not s.upper().endswith("-USD") and not s.startswith("xyz:")]
 # Deribit quotes options and DVOL per underlying currency.
 OPTION_CURRENCIES = [s.replace("-USD", "") for s in CRYPTO] or ["BTC"]
@@ -374,6 +375,50 @@ def ingest_earnings(fetch: dict[str, Callable[..., Any]] | None = None,
     return store.upsert_filings(rows, path)
 
 
+def ingest_intraday(include_5m: bool = True, path: Path | str | None = None) -> int:
+    """Real 1m/5m Hyperliquid candles for every traded paper symbol."""
+    now = _now()
+    rows = []
+    frames = [("1m", "1m", 2)]
+    if include_5m:
+        frames.append(("5m", "5m", 7))
+    for symbol in TRADED:
+        for timeframe, interval, days in frames:
+            try:
+                history = providers.hyperliquid_bars(symbol, interval, days)
+            except Exception as exc:  # noqa: BLE001 — one symbol must not stop the rest
+                log.warning("intraday %s/%s: %s", symbol, timeframe, exc)
+                continue
+            for row in history:
+                ts = _stamp(row.get("time"))
+                if ts is None:
+                    continue
+                rows.append({
+                    "venue": "hyperliquid", "symbol": symbol, "timeframe": timeframe,
+                    "ts": ts, "open": float(row["open"]), "high": float(row["high"]),
+                    "low": float(row["low"]), "close": float(row["close"]),
+                    "volume": float(row.get("volume") or 0), "trades": None,
+                    "source": "hyperliquid", "ingested_at": now,
+                })
+    return store.upsert_bars(rows, path)
+
+
+def run_fast(path: Path | str | None = None) -> dict[str, Any]:
+    """One-minute data plane: marks, funding, 1m bars and features."""
+    total = 0
+    errors = []
+    for name, fn in (("marks", ingest_marks), ("funding", ingest_funding),
+                     ("intraday", lambda path=None: ingest_intraday(False, path=path)),
+                     ("features", ingest_features)):
+        try:
+            total += fn(path=path)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{name}: {exc}")
+            log.warning("%s failed: %s", name, exc)
+    log.info("quant fast rows=%s errors=%s", total, len(errors))
+    return {"status": "ok" if not errors else "partial", "rows": total, "errors": errors}
+
+
 def ingest_features(path: Path | str | None = None) -> int:
     total = 0
     with store.connect(path) as con:
@@ -415,7 +460,7 @@ def run_once(path: Path | str | None = None) -> dict[str, Any]:
         ("instruments", ingest_instruments), ("marks", ingest_marks), ("funding", ingest_funding),
         ("derivatives", ingest_derivatives), ("macro", ingest_macro), ("onchain", ingest_onchain),
         ("options", ingest_options), ("orderbook", ingest_orderbook),
-        ("features", ingest_features), ("filings", ingest_filings),
+        ("intraday", ingest_intraday), ("features", ingest_features), ("filings", ingest_filings),
         ("earnings", ingest_earnings), ("bars", ingest_bars),
     ):
         try:
@@ -434,12 +479,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--interval", type=int, default=300)
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--fast", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     while True:
         started = time.monotonic()
         try:
-            run_once()
+            run_fast() if args.fast else run_once()
         except Exception:  # noqa: BLE001
             log.exception("quant ingest cycle failed")
         if args.once:

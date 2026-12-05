@@ -332,3 +332,19 @@ def hyperliquid_hip3_book(symbol: str, limit: int = 20) -> dict:
     levels = data.get("levels") or []
     return {"bids": levels[0] if len(levels) > 0 else [],
             "asks": levels[1] if len(levels) > 1 else []}
+
+
+def hyperliquid_bars(symbol: str, interval: str, days: int) -> list[dict]:
+    """Real Hyperliquid candles for a native coin or an xyz HIP-3 symbol."""
+    coin = symbol if symbol.startswith("xyz:") else base_symbol(symbol)
+    start = int((dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).timestamp() * 1000)
+    data = market._http_post_json(market._HL_INFO, {"type": "candleSnapshot", "req": {
+        "coin": coin, "interval": interval, "startTime": start,
+    }})
+    if not isinstance(data, list) or not data:
+        raise ProviderError(f"hyperliquid returned no {interval} candles for {coin}")
+    return [
+        {"time": int(row["t"] / 1000), "open": float(row["o"]), "high": float(row["h"]),
+         "low": float(row["l"]), "close": float(row["c"]), "volume": float(row.get("v") or 0)}
+        for row in data
+    ]

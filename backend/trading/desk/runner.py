@@ -106,6 +106,9 @@ def resolve_roster_specs(session_factory) -> list:
             )
             continue
         for symbol in entry["universe"]:
+            params = dict(entry["params"] or {})
+            if entry["key"] == "datamom":
+                params.setdefault("symbol", symbol)
             specs.append(
                 DeskSpec(
                     bot=f"{entry['bot']}-{symbol.lower()}" if len(entry["universe"]) > 1 else entry["bot"],
@@ -113,7 +116,7 @@ def resolve_roster_specs(session_factory) -> list:
                     timeframe=entry["timeframe"],
                     strategy_cls=catalog["cls"],
                     bt_config=entry["bt_config"],
-                    strategy_params=entry["params"],
+                    strategy_params=params,
                     # the registered version's declared divergence budget —
                     # the roster carries it resolved (defaults when the
                     # version never declared one)
@@ -306,7 +309,9 @@ def write_heartbeats(desk, running: bool) -> None:
                     session.add(row)
                 row.running = running
                 row.last_heartbeat = dt.datetime.now(dt.UTC)
-                row.note = f"desk kernel | {len(desk.states[spec.bot].positions)} positions"
+                strategy = desk._strategy_for(spec.bot)
+                open_now = 1 if getattr(strategy, "_open_pos", None) is not None else 0
+                row.note = f"desk kernel | {open_now} positions | quant {getattr(strategy, 'quant_reads', 0)}"
             session.commit()
         except Exception:
             session.rollback()
@@ -462,6 +467,10 @@ def main(argv=None) -> int:
             print(status_line(desk, started), flush=True)
             write_heartbeats(desk, running=True)
             write_rail_snapshots(desk)
+            try:
+                desk.ledger.equity_point(desk._realized_total())
+            except Exception:
+                log.exception("equity point write failed")
     # any node-thread death the runner did not request is abnormal: a fatal
     # error inside the kernel, or an internal shutdown nothing ordered —
     # either way the desk is no longer trading and the supervisor must know

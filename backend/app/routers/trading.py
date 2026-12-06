@@ -594,6 +594,7 @@ def trading_status(
             "strategies_registered": 0,
             "validations_total": 0,
             "venue": venue,
+            "book": book,
             "available_venues": available,
         }
     try:
@@ -638,6 +639,7 @@ def trading_status(
         "strategies_registered": _strategies_registered(db) if db_ok else 0,
         "validations_total": validations_total,
         "venue": venue,
+        "book": book,
         "available_venues": available,
     }
 

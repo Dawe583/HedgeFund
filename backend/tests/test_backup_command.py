@@ -153,6 +153,9 @@ def test_rotation_keeps_latest_success_and_ignores_other_files(tmp_path, monkeyp
     (old / "complete").touch()
     unrelated = root / "manual"
     unrelated.mkdir()
+    interrupted = root / ".pending-a1234_z9"
+    interrupted.mkdir()
+    (interrupted / "partial.db").touch()
 
     def fail(directory, state_root):
         directory.mkdir()
@@ -161,7 +164,7 @@ def test_rotation_keeps_latest_success_and_ignores_other_files(tmp_path, monkeyp
     monkeypatch.setattr(backup, "copy_paper_books", fail)
     with pytest.raises(OSError, match="disk full"):
         backup.rotate_paper_books(root, tmp_path, keep=1)
-    assert set(root.iterdir()) == {old, unrelated}
+    assert set(root.iterdir()) == {old, unrelated, root / ".rotation.lock"}
 
     def succeed(directory, state_root):
         directory.mkdir()
@@ -172,3 +175,17 @@ def test_rotation_keeps_latest_success_and_ignores_other_files(tmp_path, monkeyp
     assert not old.exists()
     assert unrelated.is_dir()
     assert len(list(root.glob("paper-*/complete"))) == 1
+
+
+def test_second_rotation_cannot_remove_an_active_stage(tmp_path):
+    import fcntl
+
+    root = tmp_path / "snapshots"
+    root.mkdir(mode=0o700)
+    active = root / ".pending-a1234_z9"
+    active.mkdir()
+    with (root / ".rotation.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with pytest.raises(SystemExit, match="another rotation is running"):
+            backup.rotate_paper_books(root, tmp_path)
+    assert active.is_dir()

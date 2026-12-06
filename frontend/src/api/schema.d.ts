@@ -9678,6 +9678,8 @@ export interface components {
         TradingStatus: {
             /** Available Venues */
             available_venues?: ("default" | "hyperliquid")[];
+            /** Book */
+            book?: ("main" | "crypto" | "tradflow") | null;
             /** Db Ok */
             db_ok: boolean;
             /**

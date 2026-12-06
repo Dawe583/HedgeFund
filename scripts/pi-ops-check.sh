@@ -57,9 +57,9 @@ for book in main crypto tradflow; do
 import json, sys
 try:
     status = json.load(sys.stdin)
-    print(status["engine_state"] if status.get("venue") == "hyperliquid" and status.get("db_ok") else "unknown")
+    print(status["engine_state"] if status.get("venue") == "hyperliquid" and status.get("book") == sys.argv[1] and status.get("db_ok") else "unknown")
 except Exception:
-    print("unknown")' 2>/dev/null)
+    print("unknown")' "$book" 2>/dev/null)
   if [ "$engine" = running ]; then
     log "ok: $book heartbeat fresh (engine_state=running)"
   else

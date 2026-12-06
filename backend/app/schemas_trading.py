@@ -144,6 +144,7 @@ class TradingStatus(BaseModel):
     strategies_registered: int
     validations_total: int
     venue: TradingVenue = "default"
+    book: Literal["main", "crypto", "tradflow"] | None = None
     available_venues: list[TradingVenue] = Field(default_factory=lambda: ["default"])
 
 

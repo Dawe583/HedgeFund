@@ -79,11 +79,26 @@ def copy_paper_books(directory: Path, state_root: Path) -> None:
 
 def rotate_paper_books(root: Path, state_root: Path, *, keep: int = 24) -> None:
     """Publish a full generation before retiring any previous generation."""
+    import fcntl
+
     if keep < 1:
         raise ValueError("at least one paper snapshot must be retained")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or root.stat().st_mode & 0o077:
         raise ValueError("paper snapshot root must be a private directory")
+    with (root / ".rotation.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise SystemExit("paper backup refused: another rotation is running") from exc
+        _rotate_locked(root, state_root, keep)
+
+
+def _rotate_locked(root: Path, state_root: Path, keep: int) -> None:
+    # The lock excludes another writer, so staging left by an interrupted run is disposable.
+    for entry in root.iterdir():
+        if re.fullmatch(r"\.pending-[a-z0-9_]{8}", entry.name) and not entry.is_symlink() and entry.is_dir():
+            shutil.rmtree(entry)
     name = datetime.now(UTC).strftime("paper-%Y%m%dT%H%M%S%fZ")
     with tempfile.TemporaryDirectory(prefix=".pending-", dir=root) as staging:
         snapshot = Path(staging) / name

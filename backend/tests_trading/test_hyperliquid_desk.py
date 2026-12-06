@@ -38,9 +38,10 @@ def test_candles_reject_wrong_instrument_interval_or_grid(monkeypatch, changed):
         hl.closed_candles("xyz:GOLD", "1m", 0, 60_000)
 
 
-def test_warmup_allows_missing_history(monkeypatch):
+def test_warmup_refuses_missing_history(monkeypatch):
     monkeypatch.setattr(hl, "closed_candles", lambda *args: [])
-    assert hl.seed_history("xyz:UNKNOWN", "1h") == []
+    with pytest.raises(ValueError, match="closed Hyperliquid candles for warm-up"):
+        hl.seed_history("xyz:UNKNOWN", "1h")
 
 
 def test_hyperliquid_boot_has_only_public_data_and_usd_sandbox(monkeypatch):

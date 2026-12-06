@@ -77,10 +77,14 @@ fn quant_ensemble_signals<'py>(
     let atr = atr_pct.as_array();
     let n = close.len();
     if atr.len() != n {
-        return Err(PyValueError::new_err("close and atr_pct must have the same length"));
+        return Err(PyValueError::new_err(
+            "close and atr_pct must have the same length",
+        ));
     }
     if lookbacks.is_empty() {
-        return Err(PyValueError::new_err("at least one momentum lookback is required"));
+        return Err(PyValueError::new_err(
+            "at least one momentum lookback is required",
+        ));
     }
     let max_lb = lookbacks.iter().copied().max().unwrap_or(0);
 

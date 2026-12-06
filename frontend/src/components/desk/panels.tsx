@@ -474,10 +474,12 @@ export function OptionsPanel({ symbol }: { symbol: string }) {
     <Panel
       title={`Options · ${symbol}`}
       note={
-        data?.expirations.length ? (
-          <select value={expiration ?? data.expiration ?? ""} onChange={(e) => setExpiration(e.target.value)}
+        data?.expirationDates.length ? (
+          <select aria-label="Option expiration" value={expiration ?? data.selectedDate ?? ""} onChange={(e) => setExpiration(e.target.value)}
             className="bg-transparent text-[0.65rem] text-ink-soft">
-            {data.expirations.slice(0, 8).map((x) => <option key={x} value={x}>{x}</option>)}
+            {data.expirationDates.slice(0, 8).map((x) => (
+              <option key={x} value={x}>{typeof x === "number" ? day(new Date(x * 1000).toISOString()) : x}</option>
+            ))}
           </select>
         ) : undefined
       }
@@ -509,7 +511,7 @@ function OptionSide({ title, rows }: { title: string; rows: import("../../api/ma
           </thead>
           <tbody>
             {rows.map((o) => (
-              <tr key={o.contractSymbol} className={"border-b border-hair/60 " + (o.inTheMoney ? "bg-surface-2/60" : "")}>
+              <tr key={o.strike} className={"border-b border-hair/60 " + (o.inTheMoney ? "bg-surface-2/60" : "")}>
                 <td className={tdCls + " text-right font-medium"}>{o.strike}</td>
                 <td className={tdCls + " text-right"}>{priceFmt(o.bid)}</td>
                 <td className={tdCls + " text-right"}>{priceFmt(o.ask)}</td>

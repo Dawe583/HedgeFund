@@ -70,8 +70,7 @@ export interface EconEvent {
 }
 
 export interface OptionQuote {
-  contractSymbol: string;
-  strike: number;
+  strike: number | null;
   lastPrice: number | null;
   bid: number | null;
   ask: number | null;
@@ -82,8 +81,8 @@ export interface OptionQuote {
 }
 
 export interface OptionsChain {
-  expirations: string[];
-  expiration: string | null;
+  expirationDates: (string | number)[];
+  selectedDate: string | number | null;
   underlyingPrice: number | null;
   calls: OptionQuote[];
   puts: OptionQuote[];
@@ -232,7 +231,7 @@ export async function getEconCalendar(): Promise<EconEvent[]> {
 
 export async function getOptions(symbol: string, expiration?: string): Promise<OptionsChain> {
   return (await api.get(`/api/market/options/${encodeURIComponent(symbol)}`, {
-    params: expiration ? { expiration } : {},
+    params: expiration ? (/^\d+$/.test(expiration) ? { date: expiration } : { expiry: expiration }) : {},
   })).data;
 }
 

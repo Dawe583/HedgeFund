@@ -1,0 +1,19 @@
+# hedgefund-market-data.service — the 24/7 read-only market-data collector.
+# It reads the local app's /api/market endpoints and writes replaceable
+# snapshots to backend/data/market_data.db; it never writes orders, wealth
+# records, or the research ledger.
+[Unit]
+Description=HedgeFund market-data collector (24/7 paper/research snapshots)
+After=hedgefund-web.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund/backend
+EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
+ExecStart=/home/dawe/.local/bin/uv run python -m trading.market_data_collector --interval 60 --base-url http://127.0.0.1:5830
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

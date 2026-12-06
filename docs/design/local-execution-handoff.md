@@ -8,6 +8,9 @@
 **Goal:** Reproduce the checked-in baseline, finish paper verification, and
 leave measured results and a clear decision for each remaining workstream.
 
+**Persistence:** read [the current persistence and memory map](persistence-and-memory-map.md)
+before touching a database, sync path, agent memory or collector data.
+
 **Architecture:** The wealth app and trading desk can share a database on the
 owner's host; use separate scratch SQLite files for verification. The
 roster-driven Nautilus paper desk, legacy `PaperEngine`, historical carry
@@ -242,6 +245,11 @@ realized return. Do not count observed funding as booked P&L.
 
 ## P3 — Make the paper host repeatable (owner decision)
 
+**2026-12-06 audit:** the unit installer now carries the previously omitted
+market-data collector, prediction scan, alert egress, sync and snapshot
+units. These are installation/render fixes, not host proof: the Pi soak,
+restore drill, and owner-only sync credentials remain open below.
+
 **Requires:** P2 results and David's chosen host and maintenance window.
 The repo has [systemd units](../../deploy/systemd/) and
 [deployment notes](deployment-and-access.md), not proof they are installed
@@ -309,6 +317,12 @@ recorded. Without a provisioned host this package stays `BLOCKED`; do not
 stand up a cloud service, widen network access, or start live execution.
 
 ## P4 — Bring up prediction cadence, then improve the ledger only if needed
+
+**2026-12-06 audit:** `hedgefund-predictions.timer` now expresses the hourly
+scan and `hedgefund-alerts.timer` the egress cadence. The webhook remains
+operator-configured; an unset webhook is explicit egress-off, not hidden
+success. End-to-end cadence evidence still requires the artifact tape and
+host installation below.
 
 **Requires:** P1 for code checks; owner's research tape and trusted **existing**
 ML artifacts for a data-bearing run. No training or new candidate search.

@@ -12,6 +12,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+
 from trading.bots.data_momentum import DataMomentum
 from trading.models import init_schema, make_engine, make_session_factory
 from trading.registry import register_paper_experiment, roster

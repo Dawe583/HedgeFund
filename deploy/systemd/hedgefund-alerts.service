@@ -1,0 +1,16 @@
+# hedgefund-alerts.service — one alert-egress pass. Without
+# TRADING_ALERT_WEBHOOK_URL the runner exits 0 because egress-off is a
+# declared configuration, not a failure; the durable cursor makes missed
+# ticks catch up rather than drop alerts once configured.
+[Unit]
+Description=HedgeFund alert webhook egress pass
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund/backend
+EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
+ExecStart=/home/dawe/.local/bin/uv run python ../scripts/alert_egress.py
+TimeoutStartSec=120

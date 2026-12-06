@@ -162,10 +162,10 @@ export interface Recap {
 
 export interface CalendarEvent {
   symbol: string;
-  company: string | null;
-  date: string;
-  epsEstimate: number | null;
-  revenueEstimate: number | null;
+  nextEarningsDate: number | null;
+  lastEarningsDate: number | null;
+  epsForecast: number | null;
+  epsActual: number | null;
 }
 
 export interface EarningsHistoryRow {
@@ -261,6 +261,31 @@ export async function getSectors(): Promise<{ sector: string; changePercent: num
 
 export async function getRecap(): Promise<Recap> {
   return (await api.get("/api/market/recap")).data;
+}
+
+export interface AllocationTarget {
+  symbol: string;
+  score: number;
+  momentum20: number;
+  momentum60: number;
+  volatility: number;
+  funding: number | null;
+  price: number | null;
+  side: "long" | "short";
+  weight: number;
+}
+
+export interface PaperAllocation {
+  as_of: string | null;
+  paper_only: boolean;
+  execution: string;
+  targets: AllocationTarget[];
+  cash_weight: number;
+  method: string;
+}
+
+export async function getAllocation(): Promise<PaperAllocation> {
+  return (await api.get("/api/market/allocation")).data;
 }
 
 export async function getEarningsCalendar(days = 14): Promise<CalendarEvent[]> {

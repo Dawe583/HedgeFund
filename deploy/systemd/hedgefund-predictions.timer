@@ -1,0 +1,10 @@
+# Hourly at minute 15, after the hour's bar close plus ingestion slack.
+[Unit]
+Description=HedgeFund ML prediction scan hourly
+
+[Timer]
+OnCalendar=*-*-* *:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

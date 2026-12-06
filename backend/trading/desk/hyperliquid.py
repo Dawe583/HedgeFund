@@ -86,13 +86,9 @@ def closed_candles(symbol: str, timeframe: str, start_ms: int, end_ms: int) -> l
 def seed_history(symbol: str, timeframe: str) -> list[dict]:
     interval_ms = TF_MS_HL[timeframe]
     end_ms = ((datetime.now(UTC) - EPOCH) // MS) // interval_ms * interval_ms
-    try:
-        rows = closed_candles(symbol, timeframe, end_ms - 1500 * interval_ms, end_ms)
-    except Exception as exc:  # noqa: BLE001 — the live feed can warm up after boot
-        log.warning("seed history unavailable for %s %s: %s", symbol, timeframe, exc)
-        return []
+    rows = closed_candles(symbol, timeframe, end_ms - 1500 * interval_ms, end_ms)
     if len(rows) < MIN_WARMUP_BARS:
-        log.warning("%s %s: only %s warm-up candles; the live feed will fill the frame", symbol, timeframe, len(rows))
+        raise ValueError(f"{symbol} {timeframe}: need at least {MIN_WARMUP_BARS} closed Hyperliquid candles for warm-up")
     return rows
 
 

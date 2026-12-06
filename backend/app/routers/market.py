@@ -82,9 +82,10 @@ def _reset_rate_limit() -> None:
 # --------------------------------------------------------------------------
 
 # A symbol is what a ticker looks like: letters, digits, and the punctuation
-# the sources themselves use (^GSPC, EURUSD=X, GC=F, BTC-USD, BRK-B). Anything
-# else is a 400 here rather than a provider URL built out of it.
-_SYMBOL_RE = re.compile(r"[A-Za-z0-9.^=_-]+")
+# the sources themselves use (^GSPC, EURUSD=X, GC=F, BTC-USD, BRK-B,
+# xyz:SP500). Anything else is a 400 here rather than a provider URL built
+# out of it.
+_SYMBOL_RE = re.compile(r"[A-Za-z0-9.^=_:-]+")
 SYMBOL_MAX = 32
 # A query is words: what the reader types into the desk's search box, plus the
 # punctuation a company name carries.
@@ -539,15 +540,29 @@ def get_recap() -> dict:
         raise _fail(e)
 
 
+EARNINGS_CALENDAR_DEFAULT_SYMBOLS = (
+    "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "LLY", "JPM",
+)
+
+
 @router.get("/calendar", response_model=list[sm.EarningsInfo])
-def get_calendar(symbols: str = Query(...)) -> list[dict]:
-    syms = [_symbol(s).upper() for s in symbols.split(",") if s.strip()][:30]
+def get_calendar(symbols: str | None = None, days: int = Query(default=14, ge=1, le=90)) -> list[dict]:
+    syms = (
+        [_symbol(s).upper() for s in symbols.split(",") if s.strip()][:30]
+        if symbols is not None
+        else list(EARNINGS_CALENDAR_DEFAULT_SYMBOLS)
+    )
     if not syms:
         raise HTTPException(status_code=400, detail="symbols required")
     try:
-        return market._cached(f"calendar:{','.join(syms)}", 3600, lambda: market._fetch_tv_earnings_calendar(syms))
+        rows = market._cached(f"calendar:{','.join(syms)}", 3600, lambda: market._fetch_tv_earnings_calendar(syms))
     except market.ProviderError as e:
         raise _fail(e)
+    cutoff = time.time() + days * 86400
+    return [
+        row for row in rows
+        if row.get("nextEarningsDate") is not None and row["nextEarningsDate"] <= cutoff
+    ]
 
 
 @router.get("/earnings-history/{symbol}", response_model=list[sm.EarningsSurprise])

@@ -1,0 +1,15 @@
+[Unit]
+Description=HedgeFund traditional order-flow experiment (paper only)
+
+[Service]
+WorkingDirectory=%h/.local/share/hedgefund-releases/current/backend
+EnvironmentFile=%h/HedgeFund/backend/.env
+EnvironmentFile=%h/.config/hedgefund/paper-tradflow.env
+ExecStart=%h/.local/share/hedgefund-releases/current/backend/.venv/bin/python -m trading.desk.runner --venue hyperliquid
+Restart=always
+RestartSec=15
+KillMode=mixed
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

@@ -97,11 +97,13 @@ def closed_candles(symbol: str, timeframe: str, start_ms: int, end_ms: int) -> l
 def seed_history(symbol: str, timeframe: str) -> list[dict]:
     interval_ms = TF_MS_HL[timeframe]
     end_ms = ((datetime.now(UTC) - EPOCH) // MS) // interval_ms * interval_ms
-    rows = closed_candles(symbol, timeframe, end_ms - 1500 * interval_ms, end_ms)
-    if not rows:
-        raise ValueError(f"no closed Hyperliquid candles for warm-up: {symbol} {timeframe}")
+    try:
+        rows = closed_candles(symbol, timeframe, end_ms - 1500 * interval_ms, end_ms)
+    except httpx.HTTPError as exc:
+        log.warning("seed history unavailable for %s %s: %s", symbol, timeframe, exc)
+        return []
     if len(rows) < MIN_WARMUP_BARS:
-        raise ValueError(f"{symbol} {timeframe}: need at least {MIN_WARMUP_BARS} closed Hyperliquid candles for warm-up")
+        log.warning("%s %s: only %s warm-up candles; waiting for live data", symbol, timeframe, len(rows))
     return rows
 
 

@@ -56,7 +56,8 @@ for book in main crypto tradflow; do
   engine=$(printf '%s' "$status" | python3 -c '
 import json, sys
 try:
-    print(json.load(sys.stdin).get("engine_state", "unknown"))
+    status = json.load(sys.stdin)
+    print(status["engine_state"] if status.get("venue") == "hyperliquid" and status.get("db_ok") else "unknown")
 except Exception:
     print("unknown")' 2>/dev/null)
   if [ "$engine" = running ]; then

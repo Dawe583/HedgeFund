@@ -16,7 +16,7 @@ USER_NAME="$(id -un)"
 HOME_DIR="$HOME"
 tmpd=$(mktemp -d)
 trap 'rm -rf "$tmpd"' EXIT
-for f in hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-predictions.service hedgefund-predictions.timer hedgefund-alerts.service hedgefund-alerts.timer hedgefund-sync.service hedgefund-snapshots.service hedgefund-backup.service hedgefund-backup.timer hedgefund-ops-check.service hedgefund-ops-check.timer; do
+for f in hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-predictions.service hedgefund-predictions.timer hedgefund-alerts.service hedgefund-alerts.timer hedgefund-sync.service hedgefund-snapshots.service hedgefund-backup.service hedgefund-backup.timer hedgefund-paper-backup.service hedgefund-paper-backup.timer hedgefund-ops-check.service hedgefund-ops-check.timer; do
   if [ "$USER_NAME" = dawe ] && [ "$HOME_DIR" = /home/dawe ]; then
     cp "$units_dir/$f" "$tmpd/$f"
   else
@@ -33,7 +33,7 @@ sudo -n install -m 644 "$tmpd"/*.service "$tmpd"/*.timer /etc/systemd/system/
 # somewhere else (already-installed system uv), rewrite ExecStart now.
 uv_path=$(command -v uv || true)
 if [ -n "$uv_path" ]; then
-  for unit in hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-predictions.service hedgefund-alerts.service hedgefund-sync.service; do
+  for unit in hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-predictions.service hedgefund-alerts.service hedgefund-sync.service hedgefund-paper-backup.service; do
     if ! grep -q "$uv_path" "/etc/systemd/system/$unit"; then
       sudo -n sed -i "s|/home/[^/]*/.local/bin/uv|$uv_path|" "/etc/systemd/system/$unit"
       echo "   ($unit: uv path rewritten to $uv_path)"

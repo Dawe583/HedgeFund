@@ -64,6 +64,13 @@ def copy_paper_books(directory: Path, state_root: Path) -> None:
     missing = [book for book, path in books.items() if not path.is_file()]
     if missing:
         raise SystemExit(f"paper backup refused: missing books: {', '.join(missing)}")
+    needed = 0
+    for source in books.values():
+        needed += source.stat().st_size
+        with suppress(FileNotFoundError):
+            needed += source.with_name(source.name + "-wal").stat().st_size
+    if shutil.disk_usage(directory.parent).free < 2 * needed:
+        raise SystemExit("paper backup refused: not enough free space for a new snapshot")
     directory.mkdir(mode=0o700)
     for book, source in books.items():
         copy_database(directory / f"{book}.db", source=source)

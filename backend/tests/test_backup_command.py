@@ -123,6 +123,14 @@ def test_paper_snapshot_copies_each_book_and_only_marks_complete_on_success(tmp_
     assert (target / "complete").is_file()
     assert [len(_rows(target / f"{book}.db")) for book in ("main", "crypto", "tradflow")] == [1, 2, 3]
 
+    with monkeypatch.context() as patch:
+        from types import SimpleNamespace
+
+        patch.setattr(backup.shutil, "disk_usage", lambda _: SimpleNamespace(free=1))
+        with pytest.raises(SystemExit, match="not enough free space"):
+            backup.copy_paper_books(tmp_path / "no-space", tmp_path)
+        assert not (tmp_path / "no-space").exists()
+
     copy = backup.copy_database
 
     def fail_on_crypto(target, *, source):

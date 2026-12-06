@@ -36,6 +36,8 @@
 # tracked in git but read only by the Mac-side portal build, so the whole
 # directory stays home; the bootstrap recreates it empty.
 - backend/data/
+- backend/data-crypto/
+- backend/data-tradflow/
 # .git both ways: the directory in the main checkout AND the gitdir pointer
 # file every worktree carries instead. The Pi copy is not a git repository —
 # deploys are rsync-driven, rollback is a workstation ref (§12).

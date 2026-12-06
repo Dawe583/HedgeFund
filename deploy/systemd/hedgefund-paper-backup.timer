@@ -2,8 +2,8 @@
 Description=Snapshot HedgeFund paper books hourly
 
 [Timer]
-OnCalendar=hourly
-Persistent=true
+OnBootSec=5min
+OnUnitActiveSec=1h
 
 [Install]
 WantedBy=timers.target

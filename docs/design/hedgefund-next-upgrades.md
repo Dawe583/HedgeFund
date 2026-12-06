@@ -56,3 +56,12 @@ completed hourly generations in `~/hedgefund-paper-backups`, outside the
 wealth backup's rsync tree. Install both unit files and verify a manual first
 run before enabling the timer and the updated ops check. Exercising a Pi
 reboot remains a separate acceptance check.
+
+On an existing three-book Pi, confirm each runner's effective `TRADING_DATA_DIR`
+points to the corresponding directory in the drill. The timer is intentionally
+not enabled by single-book bootstrap. After staging the verified code and
+installing the units, run `sudo systemctl start hedgefund-paper-backup.service`,
+check its journal and inspect the copied databases before running
+`sudo systemctl enable --now hedgefund-paper-backup.timer`. Let the service
+create the private snapshot root. Confirm TradFlow's user manager survives
+logout with `loginctl show-user dawe -p Linger`.

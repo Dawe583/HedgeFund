@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from math import isfinite
 
 import httpx
+import pandas as pd
 from nautilus_trader.backtest.models import FillModel
 from nautilus_trader.model.book import OrderBook
 from nautilus_trader.model.data import BookOrder
@@ -184,12 +185,60 @@ def make_orderflow_writer(symbol: str, timeframe: str, research_db: str):
         session = session_factory()
         try:
             measured = {**row, "open_time": open_time, "source": "hyperliquid_live:trades+l1"}
+            # The tick tape is certified against venue truth, never against the
+            # count derived from the same websocket collection being certified.
+            # Nautilus bars do not carry the venue candle's trade count, so
+            # re-read the just-closed candle and preserve count/volume as the
+            # official reconciliation baseline. If the fetch fails the count is
+            # absent and certification stays fail-closed for that bar.
+            measured["trade_count"] = None
+            try:
+                open_ms = int(pd.Timestamp(open_time).timestamp() * 1000)
+                interval_ms = TF_MS_HL[timeframe]
+                official = closed_candles(symbol, timeframe, open_ms, open_ms + interval_ms)
+                if len(official) == 1:
+                    measured["volume"] = official[0]["volume"]
+                    measured["trade_count"] = official[0].get("trade_count")
+            except Exception:
+                log.exception("official order-flow candle refresh failed for %s at %s", symbol, open_time)
             upsert_orderflow_bars(
                 session, symbol, timeframe, [measured], venue="hyperliquid", instrument_type="perp"
             )
         finally:
             session.close()
 
+    return write
+
+
+def make_orderflow_event_writer(symbol: str, research_db: str):
+    """Persist each raw live trade tick into the research plane."""
+    from trading.models import init_schema, make_engine, make_session_factory
+    from trading.storage import upsert_orderflow_events
+
+    engine = make_engine(research_db)
+    init_schema(engine)
+    session_factory = make_session_factory(engine)
+
+    pending: list[dict] = []
+
+    def flush() -> None:
+        if not pending:
+            return
+        batch, pending[:] = pending[:], []
+        session = session_factory()
+        try:
+            upsert_orderflow_events(
+                session, symbol, batch, venue="hyperliquid", instrument_type="perp"
+            )
+        finally:
+            session.close()
+
+    def write(event: dict) -> None:
+        pending.append(event)
+        if len(pending) >= 200:
+            flush()
+
+    write.flush = flush
     return write
 
 
@@ -209,6 +258,7 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, research_db: 
     )
     frame_enrichments = {}
     flow_writers = {}
+    flow_event_writers = {}
     if research_db is not None:
         from trading.quant_data import make_quant_enrichment
 
@@ -222,6 +272,11 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, research_db: 
             for spec in specs
             if spec.symbol.startswith("xyz:")
         }
+        flow_event_writers = {
+            spec.bot: make_orderflow_event_writer(spec.symbol, research_db)
+            for spec in specs
+            if spec.symbol.startswith("xyz:")
+        }
     desk = DeskNode(
         specs=specs,
         session_factory=session_factory,
@@ -231,6 +286,7 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, research_db: 
         frame_backfills={spec.bot: make_backfill(spec.symbol, spec.timeframe) for spec in specs},
         frame_enrichments=frame_enrichments,
         flow_writers=flow_writers,
+        flow_event_writers=flow_event_writers,
         funding_feeds={spec.bot: make_funding_feed(spec.symbol) for spec in specs},
         **desk_kwargs,
     )

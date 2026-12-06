@@ -55,6 +55,18 @@ preserved byte-for-byte — a settlement sharing the exit's fine hour still
 flags the run untestable. Passing no exec pair reproduces the historical
 single-stream behavior exactly: same frames, same fill instants, same
 economics.
+
+Certified tick execution (2026-12-06) is the stricter execution lens:
+`exec_ticks` carries forward-collected venue trades after research storage
+has reconciled their count, volume and price range against every official
+candle in the validation window. Bars still define signal causality, but
+`bar_execution` is disabled and protective orders execute only on real
+prints. That makes a protective fill's exchange time exact, so settlement
+ordering is ambiguous only when the fill and settlement timestamps tie —
+the venue still publishes no matching/funding priority inside that instant.
+The kernel trusts an already certified tape; research validation is the
+gatekeeper and falls back to the coarser fail-closed paths whenever the
+tape does not reconcile completely.
 """
 
 from __future__ import annotations
@@ -92,7 +104,7 @@ TIMEFRAME_BAR_SPEC = {
 }
 
 
-def make_sim_instrument(symbol: str = "BTCUSDT", venue: str = "SIM"):
+def make_sim_instrument(symbol: str = "BTCUSDT", venue: str = "SIM", price_precision: int = 1, size_precision: int = 3):
     """Zero-fee perpetual on the SIM venue, margins near zero.
 
     Fees and slippage live in the reconstruction — a kernel that also charged
@@ -113,10 +125,10 @@ def make_sim_instrument(symbol: str = "BTCUSDT", venue: str = "SIM"):
         quote_currency=USDT,
         settlement_currency=USDT,
         is_inverse=False,
-        price_precision=1,
-        price_increment=Price.from_str("0.1"),
-        size_precision=3,
-        size_increment=Quantity.from_str("0.001"),
+        price_precision=price_precision,
+        price_increment=Price.from_str("0." + "0" * (price_precision - 1) + "1"),
+        size_precision=size_precision,
+        size_increment=Quantity.from_str("0." + "0" * (size_precision - 1) + "1"),
         max_quantity=Quantity.from_str("10000.000"),
         min_quantity=Quantity.from_str("0.001"),
         max_notional=None,
@@ -170,6 +182,47 @@ def build_bars(df: pd.DataFrame, instrument, timeframe: str) -> list:
             )
         )
     return bars
+
+
+def build_trade_ticks(events: pd.DataFrame, instrument) -> list:
+    """Nautilus trade ticks from the certified forward-collected tape.
+
+    The tape is already certified against venue candle counts/volumes before
+    it reaches the kernel. Event order is exchange-time order; `ts_init` equals
+    `ts_event` because the evidence describes when the trade happened, and the
+    append-only store's collection latency is irrelevant to historical ordering.
+    """
+    from nautilus_trader.model.data import TradeTick
+    from nautilus_trader.model.enums import AggressorSide
+    from nautilus_trader.model.identifiers import TradeId
+
+    ticks = []
+    for i, row in enumerate(events.itertuples(index=False), 1):
+        side = getattr(row, "side", None)
+        aggressor = AggressorSide.NO_AGGRESSOR
+        if side == "buyer":
+            aggressor = AggressorSide.BUYER
+        elif side == "seller":
+            aggressor = AggressorSide.SELLER
+        ts = int(getattr(row, "ts_event"))
+        venue_key = getattr(row, "event_key", None)
+        trade_id = str(venue_key) if venue_key else f"TICK-{i:012d}"
+        if len(trade_id) > 36:
+            import hashlib
+
+            trade_id = "T" + hashlib.sha256(trade_id.encode()).hexdigest()[:35]
+        ticks.append(
+            TradeTick(
+                instrument.id,
+                instrument.make_price(float(getattr(row, "price"))),
+                instrument.make_qty(float(getattr(row, "size"))),
+                aggressor,
+                TradeId(trade_id),
+                ts,
+                ts,
+            )
+        )
+    return ticks
 
 
 class ExposureBook:
@@ -226,6 +279,10 @@ class HarnessRunState:
         self.funding_cash: list[tuple[int, float]] = []
         self.funding_ambiguous_exits = 0
         self.bar_interval_ns = 0
+        # True only when the matching engine is driven by a certified complete
+        # trade tape: a protective fill timestamp is then an exchange-observed
+        # instant, not the close of the OHLC bar that merely contains it.
+        self.exact_execution_tape = False
         # live funding (desk only): funding_feed(through_ns) returns settlements
         # newer than any it returned before; on_funding(pos, ts_ns, cash) persists
         # each booked payment. Backtests pass neither and attach the tape upfront.
@@ -1160,14 +1217,23 @@ def _make_strategy_class():
             elif meta["role"] in ("stop", "take_profit", "signal_exit", "timeout", "restart_unrecoverable", "kill_flatten"):
                 if pos.get("entry_fill") is not None and not pos.get("closed"):
                     if meta["role"] in ("stop", "take_profit") and self._state.funding_schedule:
-                        # OHLC fills carry the bar's close timestamp, not the
-                        # instant the level was crossed within the bar.
                         ts = fill["ts_event"]
-                        start = max(pos["entry_fill"]["ts_event"], ts - self._state.bar_interval_ns)
                         tape = self._state.funding_schedule
-                        j = bisect_right(tape, start, key=lambda settlement: settlement[0])
-                        if j < len(tape) and tape[j][0] <= ts:
-                            self._state.funding_ambiguous_exits += 1
+                        if self._state.exact_execution_tape:
+                            # A certified tick tape orders the fill against every
+                            # settlement except an exact timestamp tie. The exchange
+                            # does not publish priority inside the same millisecond,
+                            # so the tie remains fail-closed evidence ambiguity.
+                            j = bisect_left(tape, ts, key=lambda settlement: settlement[0])
+                            if j < len(tape) and tape[j][0] == ts:
+                                self._state.funding_ambiguous_exits += 1
+                        else:
+                            # OHLC fills carry the bar's close timestamp, not the
+                            # instant the level was crossed within the bar.
+                            start = max(pos["entry_fill"]["ts_event"], ts - self._state.bar_interval_ns)
+                            j = bisect_right(tape, start, key=lambda settlement: settlement[0])
+                            if j < len(tape) and tape[j][0] <= ts:
+                                self._state.funding_ambiguous_exits += 1
                     pos["exit_fill"] = fill
                     pos["closed"] = True
                     self._settle(pos)
@@ -1429,6 +1495,7 @@ def run_kernel_backtest(
     kill_latch_check=None,
     exec_df: pd.DataFrame | None = None,
     exec_timeframe: str | None = None,
+    exec_ticks: pd.DataFrame | None = None,
 ) -> BTResult:
     """Backtest on the nautilus kernel with the ported engine's economics
     reconstructed from its fills. Same contract as `run_backtest` — df is the
@@ -1460,7 +1527,27 @@ def run_kernel_backtest(
     the signal window on an aligned grid or FineExecutionFrame raises —
     pass both or neither.
 
+    exec_ticks: forward-collected trade rows (`ts_event`, `price`, `size`,
+    optional aggressor `side`) already certified complete for this signal
+    window by the research store. Ticks replace OHLC execution while bars
+    keep signal causality; do not pass uncertified ticks directly.
+
     """
+    tick_execution = exec_ticks is not None and not exec_ticks.empty
+    if exec_ticks is not None and not tick_execution:
+        raise ValueError("exec_ticks must contain at least one event when passed")
+    if tick_execution:
+        missing = [c for c in ("ts_event", "price", "size") if c not in exec_ticks.columns]
+        if missing:
+            raise ValueError(f"exec_ticks missing columns: {missing}")
+        times = exec_ticks["ts_event"].to_numpy(dtype="int64")
+        invalid_rows = (
+            (times[1:] < times[:-1]).any()
+            or (exec_ticks["price"].to_numpy(dtype=float) <= 0).any()
+            or (exec_ticks["size"].to_numpy(dtype=float) <= 0).any()
+        )
+        if invalid_rows:
+            raise ValueError("exec_ticks must be time-ordered with positive prices and sizes")
     cfg = cfg or BTConfig()
     from nautilus_trader.backtest.config import BacktestEngineConfig
     from nautilus_trader.backtest.engine import BacktestEngine
@@ -1469,7 +1556,10 @@ def run_kernel_backtest(
     from nautilus_trader.model.identifiers import TraderId, Venue
     from nautilus_trader.model.objects import Money
 
-    instrument = make_sim_instrument(symbol)
+    # Exact evidence must not be rounded into the coarse research instrument's
+    # 0.1-price / 0.001-size lattice; tick mode uses the finest practical lattice
+    # while the historical default stays byte-compatible for OHLC runs.
+    instrument = make_sim_instrument(symbol, price_precision=8, size_precision=8) if exec_ticks is not None else make_sim_instrument(symbol)
     state = HarnessRunState(
         cfg.initial_equity,
         exposure_book=exposure_book,
@@ -1491,6 +1581,7 @@ def run_kernel_backtest(
     # The coverage certification still measures the SIGNAL frame's cadence:
     # it is the evaluation window whose funding exposure is being certified.
     state.bar_interval_ns = TIMEFRAME_NS[stream_tf]
+    state.exact_execution_tape = tick_execution
     state.funding_schedule = funding_schedule(df)
     coverage_issue = funding_coverage_issue(df, state.funding_schedule, TIMEFRAME_NS[timeframe])
 
@@ -1504,10 +1595,16 @@ def run_kernel_backtest(
         oms_type=OmsType.NETTING,
         account_type=AccountType.MARGIN,
         starting_balances=[Money.from_str(f"{cfg.initial_equity} USDT")],
-        bar_execution=True,
+        bar_execution=not tick_execution,
     )
     engine.add_instrument(instrument)
-    engine.add_data(build_bars(exec_df if dual else df, instrument, stream_tf))
+    bars = build_bars(exec_df if dual else df, instrument, stream_tf)
+    if tick_execution:
+        # Ticks first keeps a same-nanosecond print inside the candle it
+        # belongs to; exact settlement ties still fail closed in the fill hook.
+        engine.add_data(build_trade_ticks(exec_ticks, instrument) + bars)
+    else:
+        engine.add_data(bars)
 
     class HarnessConfig(StrategyConfig, frozen=True):
         instrument_id: str
@@ -1552,6 +1649,12 @@ def run_kernel_backtest(
             "late_signal_reveals": frame_source.late_reveals,
             "unmappable_fill_bars": recon["unmappable_entries"] + recon["post_window_exits"],
             "post_window_exits": recon["post_window_exits"],
+        }
+    if tick_execution:
+        metrics["execution_stream"] = {
+            **(metrics.get("execution_stream") or {"timeframe": stream_tf, "bars": len(exec_df if dual else df)}),
+            "mode": "certified_ticks",
+            "trade_ticks": len(exec_ticks),
         }
     # the veto tape rides inside metrics — sizing provenance (design D10)
     # belongs to every validation row, and a BTResult is the audit object

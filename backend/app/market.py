@@ -1456,22 +1456,40 @@ def _is_crypto_symbol(symbol: str) -> bool:
     return _crypto_base(symbol) in CRYPTO_SYMBOLS
 
 
-def _hyperliquid_contexts() -> dict[str, dict]:
-    data = _http_post_json(_HL_INFO, {"type": "metaAndAssetCtxs"})
+def _is_xyz_symbol(symbol: str) -> bool:
+    """A Hyperliquid HIP-3 equity/index/gold perp in the deployer's exact
+    namespace (`xyz:SP500`, never a guessed Yahoo ticker)."""
+    return bool(re.fullmatch(r"xyz:[A-Z0-9]{2,15}", symbol.lower(), flags=re.IGNORECASE))
+
+
+def _hyperliquid_contexts(dex: str | None = None) -> dict[str, dict]:
+    body = {"type": "metaAndAssetCtxs"}
+    if dex is not None:
+        body["dex"] = dex
+    data = _http_post_json(_HL_INFO, body)
     meta, contexts = data[0], data[1]
     return {row["name"]: ctx for row, ctx in zip(meta.get("universe", []), contexts)}
 
 
+def _hyperliquid_coin(symbol: str) -> tuple[str, str | None]:
+    if _is_xyz_symbol(symbol):
+        # Hyperliquid's dex prefix is lowercase and case-significant; the
+        # market name after it is uppercase. `XYZ:NVDA` is a different coin
+        # the venue does not have.
+        return "xyz:" + symbol.split(":", 1)[1].upper(), "xyz"
+    return _crypto_base(symbol), None
+
+
 def _fetch_hyperliquid_quote(symbol: str) -> dict:
-    coin = _crypto_base(symbol)
-    ctx = _hyperliquid_contexts().get(coin)
+    coin, dex = _hyperliquid_coin(symbol)
+    ctx = _hyperliquid_contexts(dex).get(coin)
     if ctx is None:
         raise ProviderError(f"hyperliquid has no {coin}")
     mark = _num(ctx.get("markPx"))
     prev = _num(ctx.get("prevDayPx"))
     change = (mark - prev) if mark is not None and prev is not None else None
     return {
-        "symbol": symbol.upper(),
+        "symbol": coin if dex == "xyz" else symbol.upper(),
         "name": coin,
         "price": mark,
         "change": change,
@@ -1501,7 +1519,7 @@ def _fetch_hyperliquid_quote(symbol: str) -> dict:
 
 
 def _fetch_hyperliquid_history(symbol: str, range_key: str) -> list[dict]:
-    coin = _crypto_base(symbol)
+    coin, _dex = _hyperliquid_coin(symbol)
     interval = "1h" if range_key in ("1D", "5D", "1M") else "1d"
     days = {"1D": 2, "5D": 7, "1M": 35, "6M": 190, "YTD": 370, "1Y": 370, "5Y": 1900, "MAX": 4000}.get(range_key, 190)
     start = int((dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).timestamp() * 1000)
@@ -1519,31 +1537,36 @@ def _fetch_hyperliquid_history(symbol: str, range_key: str) -> list[dict]:
 
 def get_funding() -> list[dict]:
     """Perp funding and open interest straight from the venue the paper desks
-    trade on. One batched call; no per-symbol fan-out."""
+    trade on: native crypto perps plus the xyz equity/index/gold perps."""
     rows = []
-    for coin, ctx in _hyperliquid_contexts().items():
-        rows.append({
-            "symbol": coin,
-            "funding": _num(ctx.get("funding")),
-            "openInterest": _num(ctx.get("openInterest")),
-            "markPrice": _num(ctx.get("markPx")),
-            "oraclePrice": _num(ctx.get("oraclePx")),
-            "dayVolume": _num(ctx.get("dayNtlVlm")),
-            "premium": _num(ctx.get("premium")),
-        })
+    for dex in (None, "xyz"):
+        for coin, ctx in _hyperliquid_contexts(dex).items():
+            rows.append({
+                "symbol": coin,
+                "funding": _num(ctx.get("funding")),
+                "openInterest": _num(ctx.get("openInterest")),
+                "markPrice": _num(ctx.get("markPx")),
+                "oraclePrice": _num(ctx.get("oraclePx")),
+                "dayVolume": _num(ctx.get("dayNtlVlm")),
+                "premium": _num(ctx.get("premium")),
+            })
     return rows
+
+
+def _is_hyperliquid_symbol(symbol: str) -> bool:
+    return _is_crypto_symbol(symbol) or _is_xyz_symbol(symbol)
 
 
 def get_quotes(symbols: list[str]) -> list[dict]:
     out = []
-    crypto = [s for s in symbols if _is_crypto_symbol(s)]
-    rest = [s for s in symbols if not _is_crypto_symbol(s)]
+    crypto = [s for s in symbols if _is_hyperliquid_symbol(s)]
+    rest = [s for s in symbols if not _is_hyperliquid_symbol(s)]
     if crypto:
         for s in crypto:
-            for name, fn in (
-                ("hyperliquid", lambda s=s: _fetch_hyperliquid_quote(s)),
-                ("binance", lambda s=s: _fetch_binance_quote(s)),
-            ):
+            providers = [("hyperliquid", lambda s=s: _fetch_hyperliquid_quote(s))]
+            if not _is_xyz_symbol(s):
+                providers.append(("binance", lambda s=s: _fetch_binance_quote(s)))
+            for name, fn in providers:
                 started = time.monotonic()
                 try:
                     out.append(fn())
@@ -1602,11 +1625,11 @@ def _yahoo_range(range_key: str) -> tuple[str, str]:
 def get_history(symbol: str, range_key: str) -> list[dict]:
     if _is_vix(symbol):
         return _vix_history(range_key)
-    if _is_crypto_symbol(symbol):
-        return _with_fallback([
-            ("hyperliquid", lambda: _fetch_hyperliquid_history(symbol, range_key)),
-            ("binance", lambda: _fetch_binance_history(symbol, range_key)),
-        ])
+    if _is_hyperliquid_symbol(symbol):
+        providers = [("hyperliquid", lambda: _fetch_hyperliquid_history(symbol, range_key))]
+        if not _is_xyz_symbol(symbol):
+            providers.append(("binance", lambda: _fetch_binance_history(symbol, range_key)))
+        return _with_fallback(providers)
     range_, interval = _yahoo_range(range_key)
     return _with_fallback(
         [

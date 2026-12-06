@@ -192,8 +192,9 @@ bash ~/HedgeFund/scripts/pi-bootstrap.sh
 
 Idempotent, safe to re-run. It verifies aarch64 + glibc ≥ 2.35, installs
 uv, `uv sync`s the backend, writes `backend/.env` from the example at
-`chmod 600`, installs and **enables** the six units (rewritten for the
-actual user), caps journald at 100M, and ends with the manual-remainder
+`chmod 600`, registers the explicit paper-only DataMomentum experiment into
+the Hyperliquid paper book, installs and **enables** the service/timer set
+(rewritten for the actual user), caps journald at 100M, and ends with the manual-remainder
 list: tailscale auth + key expiry off, ssh keys toward the backup
 destination, `backend/.env` contents (`TRADING_ENGINE_TOKEN`,
 `HEDGEFUND_BACKUP_DEST`), fstab/swap SD-card measures.
@@ -201,22 +202,25 @@ destination, `backend/.env` contents (`TRADING_ENGINE_TOKEN`,
 `hedgefund-engine.service` launches the runner with
 `--venue hyperliquid` — the Pi runs the Hyperliquid desk, keeping its
 book under `backend/data/hyperliquid-paper/` unless `.env` overrides
-`TRADING_DATA_DIR`. Between bootstrap and step 3 the engine runs with
-an empty roster and exits 0 under `Restart=always` — expected noise
-until the roster is seeded. On a re-run where `.env` and a roster
-already exist, the configured desk starts immediately; that is intended
-for a real install, not a scratch rehearsal.
+`TRADING_DATA_DIR`. Bootstrap seeds only DataMomentum: a paper-only
+experiment whose registered params cannot be promoted. It is there so the
+desk exercises a data-driven allocation immediately; it is not validated
+alpha and it is not the negative control. On a re-run registration is
+idempotent and the configured desk starts immediately.
 
 **Tailnet caveat (§4, D18):** until the M5 network-policy middleware
 lands, anything that reaches the dashboard can also write — reads and
 writes share the port. Keep write-capable peers LAN-side, or accept
 that the tailnet view is not read-only yet.
 
-### Step 3 — seed the roster and verify
+### Step 3 — optionally seed the negative control and verify
 
-Register the roster into the Pi's Hyperliquid book — the same scratch
-shape as Part A step 2, pointed at the desk's real data dir
-(`backend/data` unless `.env` sets `TRADING_DATA_DIR`):
+DataMomentum is already in the roster from bootstrap. For operational
+calibration, explicitly register the negative control into the Pi's
+Hyperliquid book — the same scratch shape as Part A step 2, pointed at the
+desk's real data dir (`backend/data` unless `.env` sets
+`TRADING_DATA_DIR`). This remains an operator act, not an automatic
+bootstrap side effect:
 
 ```bash
 cd ~/HedgeFund/backend

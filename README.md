@@ -67,7 +67,8 @@ the app saves a copy next to it.
   portfolio, and a synthesis says what to look at first.
 
 [How Aurelio reasons](docs/how-aurelio-reasons.md) explains the ideas
-underneath. Guides, and how each number is worked out, are in the
+underneath; the [persistence and memory map](docs/design/persistence-and-memory-map.md)
+explains which databases and agent-memory rows the running system uses. Guides, and how each number is worked out, are in the
 [wiki](https://github.com/LosaLosSantos/aurelio-finance/wiki):
 [how to calculate net worth](https://github.com/LosaLosSantos/aurelio-finance/wiki/how-to-calculate-net-worth),
 [ETF overlap and portfolio X-ray](https://github.com/LosaLosSantos/aurelio-finance/wiki/etf-overlap-and-portfolio-x-ray),

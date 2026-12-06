@@ -1,0 +1,15 @@
+# hedgefund-predictions.service — one idempotent prediction scan/score pass.
+# The scanner trains nothing; it reads offline artifacts, writes prediction
+# rows, and scores elapsed horizons. Missing artifacts are reported as such.
+[Unit]
+Description=HedgeFund ML prediction scan and scoring pass
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund/backend
+EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
+ExecStart=/home/dawe/.local/bin/uv run python ../scripts/scan_predictions.py
+TimeoutStartSec=600

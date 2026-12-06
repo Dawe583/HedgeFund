@@ -253,3 +253,71 @@ def test_the_symbols_the_desk_asks_for_are_symbols(client, monkeypatch):
     r = client.get("/api/market/quotes", params={"symbols": symbols})
     assert r.status_code == 200
     assert [q["symbol"] for q in r.json()] == symbols.split(",")
+
+
+# --- Hyperliquid xyz perps and the earnings calendar contract ----------------
+
+
+def test_xyz_symbols_pass_the_boundary(client, monkeypatch):
+    monkeypatch.setattr(market, "get_quotes", lambda syms: [_quote(s) for s in syms])
+    r = client.get("/api/market/quotes", params={"symbols": "xyz:SP500,xyz:NVDA"})
+    assert r.status_code == 200
+    assert [q["symbol"] for q in r.json()] == ["xyz:SP500", "xyz:NVDA"]
+
+
+def test_hyperliquid_xyz_quote_uses_the_xyz_dex(monkeypatch):
+    calls = []
+
+    def contexts(dex=None):
+        calls.append(dex)
+        return {"xyz:SP500": {"markPx": "7350.5", "prevDayPx": "7300.0", "dayNtlVlm": "12345"}}
+
+    monkeypatch.setattr(market, "_hyperliquid_contexts", contexts)
+    row = market._fetch_hyperliquid_quote("xyz:SP500")
+    assert calls == ["xyz"]
+    assert row["symbol"] == "xyz:SP500"
+    assert row["price"] == 7350.5
+    assert row["exchange"] == "Hyperliquid"
+
+
+def test_hyperliquid_xyz_history_keeps_the_exact_coin(monkeypatch):
+    requests = []
+
+    def post(url, body, headers=None):
+        requests.append(body)
+        return [{"t": 1000, "o": "10", "h": "11", "l": "9", "c": "10.5", "v": "3"}]
+
+    monkeypatch.setattr(market, "_http_post_json", post)
+    rows = market._fetch_hyperliquid_history("xyz:NVDA", "1M")
+    assert requests[0]["req"]["coin"] == "xyz:NVDA"
+    assert rows == [{"time": 1, "open": 10.0, "high": 11.0, "low": 9.0, "close": 10.5, "volume": 3.0}]
+
+
+def test_funding_includes_native_and_xyz_universes(monkeypatch):
+    def contexts(dex=None):
+        if dex == "xyz":
+            return {"xyz:GOLD": {"funding": "0.0001", "openInterest": "2", "markPx": "3000", "oraclePx": "3001", "dayNtlVlm": "20", "premium": "0"}}
+        return {"BTC": {"funding": "0.0002", "openInterest": "3", "markPx": "50000", "oraclePx": "50010", "dayNtlVlm": "30", "premium": "0"}}
+
+    monkeypatch.setattr(market, "_hyperliquid_contexts", contexts)
+    assert [row["symbol"] for row in market.get_funding()] == ["BTC", "xyz:GOLD"]
+
+
+def test_earnings_calendar_defaults_and_filters_the_window(client, monkeypatch):
+    now = int(time.time())
+    rows = [
+        {"symbol": "SOON", "nextEarningsDate": now + 3 * 86400, "lastEarningsDate": now - 90 * 86400, "epsForecast": 1.2, "epsActual": 1.0},
+        {"symbol": "LATE", "nextEarningsDate": now + 30 * 86400, "lastEarningsDate": now - 90 * 86400, "epsForecast": 2.2, "epsActual": 2.0},
+    ]
+    seen = []
+
+    def fetch(symbols):
+        seen.append(symbols)
+        return rows
+
+    monkeypatch.setattr(market, "_fetch_tv_earnings_calendar", fetch)
+    r = client.get("/api/market/calendar", params={"days": 14})
+    assert r.status_code == 200
+    assert seen == [list(market_router.EARNINGS_CALENDAR_DEFAULT_SYMBOLS)]
+    assert [row["symbol"] for row in r.json()] == ["SOON"]
+    assert r.json()[0]["epsForecast"] == 1.2

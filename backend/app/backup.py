@@ -19,6 +19,7 @@ pre-migration copies follow.
 
 from __future__ import annotations
 
+import os
 import sys
 from contextlib import suppress
 from pathlib import Path
@@ -26,22 +27,24 @@ from pathlib import Path
 from app.database import _database_file, _sqlite_copy
 
 
-def copy_database(target: Path) -> None:
+def copy_database(target: Path, *, source: Path | None = None) -> None:
     """Copy the live database onto target, atomically, or raise.
 
     TARGET may not exist yet — the backup API creates the destination. An
     interrupted copy leaves only a `.part` file, which the next run overwrites
     (an interrupted copy is never a backup anyone should restore).
     """
-    source = _database_file()
+    source = source if source is not None else _database_file()
     if source is None or not source.is_file():
         raise SystemExit(
             f"backup refused: DATABASE_URL does not name an existing file ({source})."
         )
     part = target.with_name(target.name + ".part")
+    if source.resolve() in (target.resolve(), part.resolve()):
+        raise ValueError("backup target must not be the source database")
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        _sqlite_copy(source, part)
+        _sqlite_copy(source.resolve(), part)
         part.replace(target)
     except Exception:
         with suppress(OSError):
@@ -49,15 +52,34 @@ def copy_database(target: Path) -> None:
         raise
 
 
+def copy_paper_books(directory: Path, state_root: Path) -> None:
+    books = {
+        book: state_root / folder / "hyperliquid-paper" / "desk.db"
+        for book, folder in (("main", "data"), ("crypto", "data-crypto"), ("tradflow", "data-tradflow"))
+    }
+    missing = [book for book, path in books.items() if not path.is_file()]
+    if missing:
+        raise SystemExit(f"paper backup refused: missing books: {', '.join(missing)}")
+    directory.mkdir(mode=0o700)
+    for book, source in books.items():
+        copy_database(directory / f"{book}.db", source=source)
+    (directory / "complete").touch(exist_ok=False)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
+    if len(args) == 3 and args[0] == "--paper":
+        copy_paper_books(Path(args[1]), Path(args[2]))
+        return 0
     if len(args) != 1 or args[0] in ("-h", "--help"):
         print(__doc__.strip().splitlines()[0])
         print("usage: python -m app.backup TARGET")
+        print("       python -m app.backup --paper TARGET_DIRECTORY STATE_ROOT")
         return 2 if len(args) != 1 else 0
     copy_database(Path(args[0]))
     return 0
 
 
 if __name__ == "__main__":
+    os.umask(0o077)
     raise SystemExit(main())

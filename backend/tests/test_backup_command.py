@@ -111,3 +111,27 @@ def test_the_cli_needs_exactly_one_target():
     assert backup.main([]) == 2
     assert backup.main(["a", "b"]) == 2
     assert backup.main(["--help"]) == 0
+
+
+def test_paper_snapshot_copies_each_book_and_only_marks_complete_on_success(tmp_path, monkeypatch):
+    for i, folder in enumerate(("data", "data-crypto", "data-tradflow"), start=1):
+        path = tmp_path / folder / "hyperliquid-paper" / "desk.db"
+        path.parent.mkdir(parents=True)
+        _make_db(path, rows=i)
+    target = tmp_path / "snapshot"
+    backup.copy_paper_books(target, tmp_path)
+    assert (target / "complete").is_file()
+    assert [len(_rows(target / f"{book}.db")) for book in ("main", "crypto", "tradflow")] == [1, 2, 3]
+
+    copy = backup.copy_database
+
+    def fail_on_crypto(target, *, source):
+        if target.name == "crypto.db":
+            raise OSError("disk full")
+        copy(target, source=source)
+
+    monkeypatch.setattr(backup, "copy_database", fail_on_crypto)
+    failed = tmp_path / "failed"
+    with pytest.raises(OSError, match="disk full"):
+        backup.copy_paper_books(failed, tmp_path)
+    assert not (failed / "complete").exists()

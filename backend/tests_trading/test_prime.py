@@ -73,7 +73,8 @@ async def test_prime_local_veto_no_llm(prime):
 
 
 @pytest.mark.asyncio
-async def test_prime_local_pass_offline_quant_approves(prime):
+async def test_prime_local_pass_offline_quant_approves(prime, monkeypatch):
+    monkeypatch.setattr("trading.agents.prime.news_blackout", lambda: False)
     sig = Signal(side="long", confidence=0.7, tp_rr=2.0)
     d = await prime.decide_signal("scalp", sig, _feats(), {"price": 77_000.0})
     assert d.approved is True

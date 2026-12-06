@@ -313,3 +313,78 @@ def test_fine_execution_rejects_incoherent_frame_pairs():
     # the pair is a pair — half of it is a programming error, not a default
     with pytest.raises(ValueError, match="pair"):
         run_kernel_backtest(daily, EnterOnce(), cfg, "1d", exec_timeframe="1h")
+
+
+def _execution_ticks(daily, dip_day, dip_hour, dip_minute=30):
+    """Hourly spaced real-trade evidence consistent with `_flat_daily`.
+
+    Ordinary ticks mark price discovery at half past each hour; the engineered
+    dip is one real trade at 85. These rows stand in for forward-collected
+    venue executions and are deliberately not synthetic OHLC candles.
+    """
+    start = daily.index[0]
+    rows = []
+    for hour in range(len(daily) * 24):
+        ts = start + hour * _HOUR + pd.Timedelta(minutes=30)
+        price = 100.0
+        if hour == dip_day * 24 + dip_hour:
+            ts = start + hour * _HOUR + pd.Timedelta(minutes=dip_minute)
+            price = 85.0
+        rows.append({
+            "ts_event": int(ts.value),
+            "price": price,
+            "size": 1.0,
+            "side": "seller",
+        })
+    return pd.DataFrame(rows).sort_values("ts_event").reset_index(drop=True)
+
+
+def test_certified_tick_execution_resolves_intrabar_exit_ordering():
+    """Exact executions order the protective stop against hourly funding.
+
+    Coarse daily OHLC knows only that the stop and an 8h settlement share a
+    day. The certified trade tape says the fill happened at 11:30, before the
+    16:00 settlement, so exact validation clears that ambiguity without
+    changing the fail-closed equality rule.
+    """
+    daily = _flat_daily()
+    daily.loc[daily.index[23], "low"] = 85.0
+    daily = _funded_daily(daily)
+    cfg = BTConfig(fee_pct=0.0)
+    coarse = run_kernel_backtest(daily, EnterOnce(), cfg, "1d")
+    assert coarse.metrics["funding_ambiguous_exits"] == 1
+
+    ticks = _execution_ticks(daily, dip_day=23, dip_hour=11)
+    exact = run_kernel_backtest(daily, EnterOnce(), cfg, "1d", exec_ticks=ticks)
+    trade, = exact.trades
+    assert trade["reason"] == "stop"
+    assert exact.metrics["funding_ambiguous_exits"] == 0
+    assert exact.metrics["funding_issue"] is None
+    assert pd.Timestamp(trade["exit_fill_ts_event"], unit="ns", tz="UTC") == daily.index[23] + 11 * _HOUR + pd.Timedelta(minutes=30)
+    stream = exact.metrics["execution_stream"]
+    assert stream["mode"] == "certified_ticks"
+    assert stream["trade_ticks"] == len(ticks)
+    assert trade["signal_bar"] == coarse.trades[0]["signal_bar"] == 20
+    assert trade["entry_bar"] == coarse.trades[0]["entry_bar"]
+    assert trade["exit_bar"] == coarse.trades[0]["exit_bar"]
+    assert len(exact.equity) == len(daily)
+
+
+def test_certified_tick_execution_keeps_exact_settlement_ties_fail_closed():
+    """A tick timestamp equal to a settlement still has no venue ordering.
+
+    Forward collection supplies exact times, not exchange matching/funding
+    sequence numbers. Equality therefore remains untestable: the certification
+    path improves resolution but must never relax the ambiguity gate.
+    """
+    daily = _flat_daily()
+    daily.loc[daily.index[23], "low"] = 85.0
+    daily = _funded_daily(daily)
+    cfg = BTConfig(fee_pct=0.0)
+    ticks = _execution_ticks(daily, dip_day=23, dip_hour=16, dip_minute=0)
+    exact = run_kernel_backtest(daily, EnterOnce(), cfg, "1d", exec_ticks=ticks)
+    trade, = exact.trades
+    assert trade["reason"] == "stop"
+    assert pd.Timestamp(trade["exit_fill_ts_event"], unit="ns", tz="UTC") == daily.index[23] + 16 * _HOUR
+    assert exact.metrics["funding_ambiguous_exits"] == 1
+    assert exact.metrics["funding_issue"] is not None

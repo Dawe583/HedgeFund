@@ -37,9 +37,12 @@ import pandas as pd
 from sqlalchemy import inspect
 
 
+from trading.symbols import canonical_symbol
 from trading.backtest.engine import BTConfig, BarsPerYear
 from trading.bots import BreakoutVol, HFTMomentum, MeanRev, ScalpTrend
 from trading.bots.model_decision_bot import ModelDecision
+from trading.bots.rust_quant_bot import RustQuantEnsemble
+from trading.bots.trad_asset_orderflow import TradAssetOrderFlow
 from trading.config import get_settings
 from trading.features import build_features
 from trading.funding import COLUMN as FUNDING_COLUMN, attach_funding
@@ -52,7 +55,15 @@ from trading.models import (
     make_engine,
     make_session_factory,
 )
-from trading.storage import instrument_for_venue, load_candles_df, upsert_candles
+from trading.quant_data import attach_quant_context
+from trading.storage import (
+    attach_orderflow,
+    certify_orderflow_event_tape,
+    instrument_for_venue,
+    load_candles_df,
+    load_orderflow_events_df,
+    upsert_candles,
+)
 from trading.validation import bootstrap_sharpe_ci, monte_carlo_test, walk_forward_analysis
 from trading.validation.models import TradeRecord
 
@@ -141,6 +152,19 @@ STRATEGIES: dict[str, dict] = {
         "symbols": ["BTCUSDT"],
         "description": "Mean-reversion strategy on 15m bars; fades overextensions back to the mean.",
     },
+    "tradflow": {
+        "key": "tradflow",
+        "cls": TradAssetOrderFlow,
+        "name": "TradAssetOrderFlow",
+        "timeframe": "1h",
+        "symbols": ["xyz:GOLD", "xyz:SILVER", "xyz:XYZ100"],
+        "description": (
+            "R traditional-asset quant engine: measured signed order flow, L2 "
+            "microstructure, venue derivatives telemetry and causal macro context "
+            "for gold, silver and the XYZ US-100 index. Signed-flow coverage is "
+            "mandatory; forward-collected data only, never inferred from candles."
+        ),
+    },
     "modeldecision": {
         "key": "modeldecision",
         "cls": ModelDecision,
@@ -152,6 +176,19 @@ STRATEGIES: dict[str, dict] = {
             "entries trade only when the causal rolling ML forecaster confirms the "
             "direction, with model-disagreement vetoes recorded on the signals tape. "
             "Declare under a crypto risk profile; leverage up to 8x via crypto_high_risk."
+        ),
+    },
+    "rustquant": {
+        "key": "rustquant",
+        "cls": RustQuantEnsemble,
+        "name": "RustQuantEnsemble",
+        "timeframe": "4h",
+        "symbols": ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
+        "description": (
+            "Q family (2026-12-06): the Rust quant market-data engine — ensemble "
+            "multi-lookback momentum fused with continuation deviation, computed "
+            "causally in Rust (hedgefund_native.quant_ensemble_signals). Pure quant "
+            "market data only: closes and ATR, no funding, no ML artifacts."
         ),
     },
 }
@@ -169,10 +206,10 @@ async def _ingest(symbol: str, timeframe: str, days: int, db_url: str, market: s
     sf = make_session_factory(engine)
     with sf() as session:
         inserted = upsert_candles(
-            session, symbol.upper(), timeframe, rows,
+            session, canonical_symbol(symbol), timeframe, rows,
             venue=venue, instrument_type=instrument_for_venue(venue),
         )
-        _record_ingest_run(session, symbol.upper(), timeframe, venue, rows, inserted, source=f"binance-{market}/fallback")
+        _record_ingest_run(session, canonical_symbol(symbol), timeframe, venue, rows, inserted, source=f"binance-{market}/fallback")
     engine.dispose()
     return (inserted, venue)
 
@@ -238,11 +275,11 @@ def cmd_predict(args: argparse.Namespace) -> int:
     from trading.ml_forecast import artifact_for
     from trading.search import load_frame
 
-    df = load_frame(args.db, args.symbol.upper(), args.timeframe)
+    df = load_frame(args.db, canonical_symbol(args.symbol), args.timeframe)
     if getattr(args, "rolling", False):
         from trading.ml_rolling import rolling_predictions_cached
 
-        preds = rolling_predictions_cached(df, args.symbol.upper(), args.timeframe, horizon=6, window=2000, cadence=24)
+        preds = rolling_predictions_cached(df, canonical_symbol(args.symbol), args.timeframe, horizon=6, window=2000, cadence=24)
         pred = float(preds.iloc[-1])
         import math as _m
 
@@ -254,7 +291,7 @@ def cmd_predict(args: argparse.Namespace) -> int:
         print(
             json.dumps(
                 {
-                    "symbol": args.symbol.upper(),
+                    "symbol": canonical_symbol(args.symbol),
                     "timeframe": args.timeframe,
                     "bar_close_time": str(df.index[-1]),
                     "horizon_bars": 6,
@@ -267,7 +304,7 @@ def cmd_predict(args: argparse.Namespace) -> int:
             )
         )
         return 0
-    art = artifact_for(args.symbol.upper(), args.timeframe, args.db)
+    art = artifact_for(canonical_symbol(args.symbol), args.timeframe, args.db)
     row = df.iloc[-1]
     import math
 
@@ -286,7 +323,7 @@ def cmd_predict(args: argparse.Namespace) -> int:
     print(
         json.dumps(
             {
-                "symbol": args.symbol.upper(),
+                "symbol": canonical_symbol(args.symbol),
                 "timeframe": args.timeframe,
                 "bar_close_time": str(df.index[-1]),
                 "horizon_bars": art["horizon"],
@@ -315,10 +352,10 @@ def cmd_ingest_funding(args: argparse.Namespace) -> int:
     init_schema(engine)
     sf = make_session_factory(engine)
     with sf() as session:
-        inserted = upsert_funding_rates(session, args.symbol.upper(), rows)
+        inserted = upsert_funding_rates(session, canonical_symbol(args.symbol), rows)
     engine.dispose()
     print(json.dumps({"ingested": inserted, "venue": "binance", "kind": "funding",
-                      "symbol": args.symbol.upper(), "days": args.days, "db": args.db}))
+                      "symbol": canonical_symbol(args.symbol), "days": args.days, "db": args.db}))
     return 0
 
 
@@ -361,12 +398,12 @@ def cmd_ingest_yahoo(args: argparse.Namespace) -> int:
     sf = make_session_factory(engine)
     with sf() as session:
         inserted = upsert_candles(
-            session, args.symbol.upper(), args.timeframe, rows,
+            session, canonical_symbol(args.symbol), args.timeframe, rows,
             venue="yahoo", instrument_type="equity",
         )
-        _record_ingest_run(session, args.symbol.upper(), args.timeframe, "yahoo", rows, inserted, source="yfinance")
+        _record_ingest_run(session, canonical_symbol(args.symbol), args.timeframe, "yahoo", rows, inserted, source="yfinance")
     engine.dispose()
-    print(json.dumps({"ingested": inserted, "venue": "yahoo", "symbol": args.symbol.upper(),
+    print(json.dumps({"ingested": inserted, "venue": "yahoo", "symbol": canonical_symbol(args.symbol),
                       "timeframe": args.timeframe, "days": args.days, "db": args.db}))
     return 0
 
@@ -378,7 +415,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             {
                 "ingested": inserted,
                 "venue": venue,
-                "symbol": args.symbol.upper(),
+                "symbol": canonical_symbol(args.symbol),
                 "market": args.market,
                 "timeframe": args.timeframe,
                 "days": args.days,
@@ -424,10 +461,13 @@ def trades_to_records(trades: list[dict], symbol: str) -> list[TradeRecord]:
 
 
 def join_funding(df: pd.DataFrame, research_db: str, symbol: str, timeframe: str) -> pd.DataFrame:
-    """Attach Binance USD-M settlement history only to that venue's perps."""
-    if FUNDING_COLUMN in df or df.empty or (
-        df.attrs.get("instrument_type"), df.attrs.get("venue")
-    ) != ("perp", "binance-usdm"):
+    """Attach settlement history only to perpetual venues whose tape it belongs to."""
+    if FUNDING_COLUMN in df or df.empty:
+        return df
+    instrument_type = df.attrs.get("instrument_type")
+    venue = df.attrs.get("venue")
+    is_perp = instrument_type == "perp" or str(instrument_type).endswith("_perp")
+    if not is_perp or venue not in ("binance-usdm", "hyperliquid"):
         return df
     engine = make_engine(research_db)
     try:
@@ -436,7 +476,7 @@ def join_funding(df: pd.DataFrame, research_db: str, symbol: str, timeframe: str
                 return df
             tape = pd.read_sql(
                 "SELECT funding_time, rate, mark_price FROM funding_rates WHERE symbol = ? ORDER BY funding_time",
-                conn, params=(symbol.upper(),),
+                conn, params=(canonical_symbol(symbol),),
             )
     finally:
         engine.dispose()
@@ -489,7 +529,7 @@ def load_exec_frame(
                 return None, None
         sf = make_session_factory(engine)
         with sf() as session:
-            tape = load_candles_df(session, symbol.upper(), EXEC_TIMEFRAME, venue=venue)
+            tape = load_candles_df(session, canonical_symbol(symbol), EXEC_TIMEFRAME, venue=venue)
     finally:
         engine.dispose()
     if tape.empty:
@@ -512,6 +552,43 @@ def exec_covering(tape: pd.DataFrame | None, window: pd.DataFrame, timeframe: st
         and tape.index[-1].value + exec_ns >= window.index[-1].value + sig_ns
     )
 
+
+
+def load_certified_tick_tape(
+    research_db: str,
+    symbol: str,
+    timeframe: str,
+    venue: str | None,
+    start_ns: int,
+    end_ns: int,
+) -> tuple[pd.DataFrame | None, dict]:
+    """Load the execution tape only when it reconciles as complete evidence.
+
+    The certification window is measured in whole signal bars. The tape is not
+    partially trusted: one bar whose websocket collection cannot reconcile to
+    the venue's official trade count/volume means no exact execution mode for
+    that validation window, preserving the fail-closed OHLC funding check.
+    """
+    if not venue:
+        return None, {"certified": False, "reason": "candle venue unknown"}
+    engine = make_engine(research_db)
+    try:
+        sf = make_session_factory(engine)
+        with sf() as session:
+            canonical = canonical_symbol(symbol)
+            certification = certify_orderflow_event_tape(
+                session, canonical, timeframe, venue=venue, start_ns=start_ns, end_ns=end_ns,
+            )
+            if not certification.get("certified"):
+                return None, certification
+            events = load_orderflow_events_df(
+                session, canonical, venue=venue, start_ns=start_ns, end_ns=end_ns, event_type="trade",
+            )
+    finally:
+        engine.dispose()
+    if events.empty:
+        return None, {**certification, "certified": False, "reason": "certified window contains no trade events"}
+    return events, certification
 
 
 def validate_core(
@@ -547,7 +624,9 @@ def validate_core(
         data_engine = make_engine(research_db)
         data_sf = make_session_factory(data_engine)
         with data_sf() as session:
-            raw = load_candles_df(session, symbol.upper(), timeframe)
+            raw = load_candles_df(session, canonical_symbol(symbol), timeframe)
+            raw = attach_orderflow(raw, session, canonical_symbol(symbol), timeframe)
+            raw = attach_quant_context(raw, session, canonical_symbol(symbol))
         data_engine.dispose()
         if raw.empty:
             raise SystemExit(
@@ -597,40 +676,49 @@ def validate_core(
         )
     exec_note: str | None = None
     exec_df = exec_tf = None
-    tape, tape_tf = load_exec_frame(research_db, symbol, timeframe, df.attrs.get("venue"))
-    if exec_covering(tape, df, timeframe):
-        # the exec span must reach the last signal CLOSE, not just the last
-        # open: FineExecutionFrame validates end coverage on close instants,
-        # and the revealing close of the final coarse bar is the close after
-        # its final fine bar. Trailing rows beyond it are harmless — the
-        # kernel records post-window fills without booking them.
-        end_ns = df.index[-1].value + TIMEFRAME_NS[timeframe]
-        tape_ns = tape.index.values.astype("datetime64[ns]").view("int64")
-        span = tape[(tape_ns >= df.index[0].value) & (tape_ns < end_ns)]
-        span.attrs.update(tape.attrs)
-        exec_df, exec_tf = span, tape_tf
+    exec_ticks = None
+    window_start_ns = int(df.index[0].value)
+    window_end_ns = int(df.index[-1].value) + TIMEFRAME_NS[timeframe]
+    exec_ticks, tick_certification = load_certified_tick_tape(
+        research_db, symbol, timeframe, df.attrs.get("venue"), window_start_ns, window_end_ns,
+    )
+    if exec_ticks is not None:
+        exec_note = None
     else:
-        if TIMEFRAME_NS[EXEC_TIMEFRAME] >= TIMEFRAME_NS[timeframe]:
-            exec_note = (
-                f"exec_floor: the signal timeframe is already {EXEC_TIMEFRAME}-fine — "
-                "the store holds no finer tape, so this run is at the execution floor"
-            )
+        tape, tape_tf = load_exec_frame(research_db, symbol, timeframe, df.attrs.get("venue"))
+        if exec_covering(tape, df, timeframe):
+            # the exec span must reach the last signal CLOSE, not just the last
+            # open: FineExecutionFrame validates end coverage on close instants,
+            # and the revealing close of the final coarse bar is the close after
+            # its final fine bar. Trailing rows beyond it are harmless — the
+            # kernel records post-window fills without booking them.
+            end_ns = df.index[-1].value + TIMEFRAME_NS[timeframe]
+            tape_ns = tape.index.values.astype("datetime64[ns]").view("int64")
+            span = tape[(tape_ns >= df.index[0].value) & (tape_ns < end_ns)]
+            span.attrs.update(tape.attrs)
+            exec_df, exec_tf = span, tape_tf
         else:
-            exec_note = (
-                "exec_fallback: no covering fine tape — protective exits fill at "
-                "coarse closes and the settlement ambiguity window stays coarse-wide"
-            )
-            log.warning("validate_core: %s %s %s", symbol, timeframe, exec_note)
+            if TIMEFRAME_NS[EXEC_TIMEFRAME] >= TIMEFRAME_NS[timeframe]:
+                exec_note = (
+                    f"exec_floor: the signal timeframe is already {EXEC_TIMEFRAME}-fine — "
+                    "the store holds no finer tape, so this run is at the execution floor"
+                )
+            else:
+                exec_note = (
+                    "exec_fallback: no covering fine tape — protective exits fill at "
+                    "coarse closes and the settlement ambiguity window stays coarse-wide"
+                )
+                log.warning("validate_core: %s %s %s", symbol, timeframe, exec_note)
 
     bars_per_year = BarsPerYear.get(timeframe, 8_760)
     if cfg is not None and (risk_profile is not None or approved_leverage is not None):
         raise ValueError("pass either cfg or risk_profile/approved_leverage, not both")
     if cfg is None:
         _, cfg = resolve_risk_config(
-            risk_profile, leverage=approved_leverage, symbols=[symbol.upper()]
+            risk_profile, leverage=approved_leverage, symbols=[canonical_symbol(symbol)]
         )
     if risk_profile is not None:
-        risk_policy_info = version_risk_summary(risk_profile, cfg.leverage, [symbol.upper()])
+        risk_policy_info = version_risk_summary(risk_profile, cfg.leverage, [canonical_symbol(symbol)])
     else:
         risk_policy_info = {
             "declared": False,
@@ -646,11 +734,11 @@ def validate_core(
             "flatten_on_kill": cfg.flatten_on_kill,
         }
     result = run_kernel_backtest(
-        df, strategy, cfg, timeframe, symbol=symbol.upper(),
-        exec_df=exec_df, exec_timeframe=exec_tf,
+        df, strategy, cfg, timeframe, symbol=canonical_symbol(symbol),
+        exec_df=exec_df, exec_timeframe=exec_tf, exec_ticks=exec_ticks,
     )
 
-    records = trades_to_records(result.trades, symbol.upper())
+    records = trades_to_records(result.trades, canonical_symbol(symbol))
     initial = float(cfg.initial_equity)
     validation_payload_extra = {
         "freshness": freshness,
@@ -666,9 +754,10 @@ def validate_core(
         # is the wiring's: what tape was offered, what mode ran, and any
         # degradation stated in words.
         "execution": {
-            "mode": "fine" if exec_df is not None else "coarse",
+            "mode": "certified_ticks" if exec_ticks is not None else ("fine" if exec_df is not None else "coarse"),
             "timeframe": exec_tf,
             "note": exec_note,
+            "tick_certification": tick_certification,
             **(result.metrics.get("execution_stream") or {}),
         },
     }
@@ -699,8 +788,8 @@ def validate_core(
             from trading.validation.random_entries import random_entries_test
 
             entries_null = random_entries_test(
-                df, strategy, cfg, timeframe, seed=seed, symbol=symbol.upper(),
-                exec_df=exec_df, exec_timeframe=exec_tf,
+                df, strategy, cfg, timeframe, seed=seed, symbol=canonical_symbol(symbol),
+                exec_df=exec_df, exec_timeframe=exec_tf, exec_ticks=exec_ticks,
             )
             validation_payload["entries_null"] = entries_null
             p_entries = entries_null.get("p_value_entries")
@@ -743,7 +832,7 @@ def validate_core(
             # coarse-measured null; stated here, never hidden.
             gen = synthetic_path_mc(
                 df, _fresh, cfg, timeframe,
-                symbol=symbol.upper(),
+                symbol=canonical_symbol(symbol),
                 n_simulations=16, seed=seed, observed_sharpe=observed,
             )
             validation_payload["synthetic_mc"] = gen
@@ -933,7 +1022,7 @@ def validate_strategy(
         ]
         run = BacktestRun(
             bot=bot_key,
-            symbol=symbol.upper(),
+            symbol=canonical_symbol(symbol),
             timeframe=timeframe,
             strategy=spec["name"],
             params_json=json.dumps(params),
@@ -951,7 +1040,7 @@ def validate_strategy(
         session.flush()
         row = BacktestValidation(
             bot=bot_key,
-            symbol=symbol.upper(),
+            symbol=canonical_symbol(symbol),
             timeframe=timeframe,
             strategy=spec["name"],
             params_json=json.dumps(params),
@@ -985,7 +1074,7 @@ def validate_strategy(
         "verdict": verdict,
         "bot": bot_key,
         "strategy": spec["name"],
-        "symbol": symbol.upper(),
+        "symbol": canonical_symbol(symbol),
         "timeframe": timeframe,
         "seed": seed,
         "trades": n_trades,

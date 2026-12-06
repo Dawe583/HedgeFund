@@ -2,12 +2,13 @@
 import { useMemo, useState } from "react";
 import { Treemap, ResponsiveContainer } from "recharts";
 import {
-  getCrypto, getCryptoGlobal, getEarningsCalendar, getEarningsHistory, getEconCalendar,
+  getAllocation, getCrypto, getCryptoGlobal, getEarningsCalendar, getEarningsHistory, getEconCalendar,
   getHeatmap, getInsider, getMacro, getNews, getOptions, getQuotes, getRecap,
   getScreener, getSectors, getShortVolume,
   type CalendarEvent, type EconEvent, type InsiderTx, type NewsItem, type Quote, type ScreenerRow,
 } from "../../api/market";
-import { ago, Body, compact, day, Panel, pct, pctFmt, priceFmt, tdCls, thCls, tone, useFetch } from "./common";
+import { ago, compact, day, pct, pctFmt, priceFmt, tdCls, thCls, tone, useFetch } from "./common";
+import { Body, Panel } from "./Panel";
 
 /* The desk's read-only screens. Each is a small table or list inside the
    shared Panel, driven by useFetch against the /api/market endpoints — the
@@ -393,29 +394,74 @@ export function EconCalendarPanel() {
   );
 }
 
+
+export function PaperAllocationPanel() {
+  const { data, failed, err } = useFetch(getAllocation, [], 60_000);
+  return (
+    <Panel title="Quant allocation · paper" note={data?.as_of ? `quotes ${ago(data.as_of.replace(" ", "T") + "Z")}` : undefined}>
+      <Body data={data} failed={failed} err={err}>
+        {data && data.targets.length === 0 && (
+          <p className="px-3 py-3 text-sm text-ink-faint">No proposal yet — the market-data collector has not written enough causal history.</p>
+        )}
+        {data && data.targets.length > 0 && (
+          <div>
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-hair">
+                  <th className={thCls}>Symbol</th><th className={thCls}>Side</th>
+                  <th className={thCls + " text-right"}>Weight</th><th className={thCls + " text-right"}>20-bar</th>
+                  <th className={thCls + " text-right"}>Funding</th><th className={thCls + " text-right"}>Score</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.targets.map((row) => (
+                  <tr key={row.symbol} className="border-b border-hair/60">
+                    <td className={tdCls + " font-medium"}>{row.symbol}</td>
+                    <td className={tdCls + " " + (row.side === "long" ? "text-up" : "text-down")}>{row.side}</td>
+                    <td className={tdCls + " text-right"}>{(row.weight * 100).toFixed(1)}%</td>
+                    <td className={tdCls + " text-right " + tone(row.momentum20)}>{pct(row.momentum20 * 100)}</td>
+                    <td className={tdCls + " text-right"}>{row.funding == null ? "—" : `${(row.funding * 100).toFixed(4)}%`}</td>
+                    <td className={tdCls + " text-right " + tone(row.score)}>{row.score.toFixed(4)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="border-t border-hair px-3 py-2 text-[0.65rem] leading-relaxed text-ink-faint">
+              {data.method}. Cash {(data.cash_weight * 100).toFixed(1)}%. Proposal only: {data.execution}.
+            </p>
+          </div>
+        )}
+      </Body>
+    </Panel>
+  );
+}
+
 export function EarningsCalendarPanel() {
   const { data, failed, err } = useFetch(() => getEarningsCalendar(14), [], 600_000);
   return (
     <Panel title="Earnings · next 14d">
       <Body data={data} failed={failed} err={err}>
-        <table className="w-full">
+        {data?.length === 0 && <p className="px-3 py-3 text-sm text-ink-faint">No earnings in the next 14 days across the tracked large caps.</p>}
+        {(data?.length ?? 0) > 0 && <table className="w-full">
           <thead>
             <tr className="border-b border-hair">
-              <th className={thCls}>Date</th><th className={thCls}>Symbol</th><th className={thCls}>Company</th>
-              <th className={thCls + " text-right"}>EPS est</th>
+              <th className={thCls}>Date</th><th className={thCls}>Symbol</th>
+              <th className={thCls + " text-right"}>EPS est</th><th className={thCls + " text-right"}>Last EPS</th>
             </tr>
           </thead>
           <tbody>
-            {(data ?? []).map((e: CalendarEvent, i) => (
-              <tr key={i} className="border-b border-hair/60">
-                <td className={tdCls + " whitespace-nowrap text-ink-faint"}>{day(e.date)}</td>
+            {(data ?? []).map((e: CalendarEvent) => (
+              <tr key={e.symbol} className="border-b border-hair/60">
+                <td className={tdCls + " whitespace-nowrap text-ink-faint"}>
+                  {e.nextEarningsDate == null ? "—" : day(new Date(e.nextEarningsDate * 1000).toISOString())}
+                </td>
                 <td className={tdCls + " font-medium"}>{e.symbol}</td>
-                <td className={tdCls + " text-ink-soft"}>{e.company ?? "—"}</td>
-                <td className={tdCls + " text-right"}>{e.epsEstimate == null ? "—" : e.epsEstimate.toFixed(2)}</td>
+                <td className={tdCls + " text-right"}>{e.epsForecast == null ? "—" : e.epsForecast.toFixed(2)}</td>
+                <td className={tdCls + " text-right"}>{e.epsActual == null ? "—" : e.epsActual.toFixed(2)}</td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </table>}
       </Body>
     </Panel>
   );

@@ -1,0 +1,13 @@
+# Optional operator integrations for the Pi services. Copy the lines you use
+# into backend/.env; this file is documentation, not loaded by the app.
+
+# Webhook for risk/kill-rail alert egress. Unset means alert delivery is
+# explicitly off; hedgefund-alerts.timer still scans and keeps its cursor.
+# TRADING_ALERT_WEBHOOK_URL=
+
+# Supabase dataset sync for the cloud <-> RPi topology. Use the service-role
+# key only in backend/.env, never in the browser or git. Without both values
+# hedgefund-sync.service stays disabled by bootstrap.
+# SUPABASE_URL=https://mrsjwspxcfnabwdvxjip.supabase.co
+# SUPABASE_SERVICE_ROLE_KEY=
+# HFSYNC_DATASET=

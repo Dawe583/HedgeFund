@@ -1,5 +1,6 @@
 import { useHyperliquidStream, type LiveCrypto } from "./hyperliquid";
-import { compact, Panel, pct, priceFmt, tdCls, thCls, tone } from "./common";
+import { compact, pct, priceFmt, tdCls, thCls, tone } from "./common";
+import { Panel } from "./Panel";
 
 function BookRows({ side, levels, color }: {
   side: "bid" | "ask";

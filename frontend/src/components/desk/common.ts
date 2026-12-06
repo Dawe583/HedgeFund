@@ -1,31 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { locale } from "../ui";
-
-/* The desk's shared chrome and fetch seam. Every panel is the same document —
-   bordered sheet, olive eyebrow header, tabular figures — so the wrapper
-   lives once here and the screens only fill it in. */
-
-export function Panel({
-  title,
-  note,
-  children,
-  className = "",
-}: {
-  title: string;
-  note?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section className={`rounded-sm border border-rule bg-surface ${className}`}>
-      <header className="flex items-baseline justify-between gap-3 border-b border-hair px-3 py-2">
-        <h2 className="text-[0.65rem] font-medium uppercase tracking-[0.14em] text-olive">{title}</h2>
-        {note != null && <span className="text-[0.65rem] tabular-nums text-ink-faint">{note}</span>}
-      </header>
-      {children}
-    </section>
-  );
-}
 
 /** The one fetch hook every panel shares: last result kept, failure flagged
     separately, so a refused provider reads as "unavailable", not "empty". */
@@ -61,18 +35,6 @@ export function useFetch<T>(load: () => Promise<T>, deps: unknown[], refreshMs?:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   return { data, failed, err };
-}
-
-export function Body({ data, failed, err, children }: {
-  data: unknown;
-  failed: boolean;
-  err?: string | null;
-  children: ReactNode;
-}) {
-  if (data === null) {
-    return <p className="px-3 py-3 text-sm text-ink-faint">{failed ? (err ?? "Unavailable right now.") : "Loading…"}</p>;
-  }
-  return <>{children}</>;
 }
 
 export const priceFmt = (v: number | null | undefined): string => {

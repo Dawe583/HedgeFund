@@ -164,7 +164,7 @@ def test_strategies_lists_ported_bots(client):
     res = c.get("/api/trading/strategies")
     assert res.status_code == 200
     keys = {s["key"] for s in res.json()}
-    assert keys == {"scalp", "hft", "breakout", "meanrev", "modeldecision"}
+    assert keys == {"scalp", "hft", "breakout", "meanrev", "tradflow", "modeldecision", "rustquant"}
     assert all(s["registered"] is False for s in res.json())
     assert all(s["description"] for s in res.json())
 

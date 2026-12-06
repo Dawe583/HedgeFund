@@ -11,7 +11,8 @@ import {
 import { getHistory, type Candle } from "../../api/market";
 import { getRecentTrades, getTradingPositions, type TradingPosition, type TradingClosedTrade } from "../../api/trading";
 import { cssToken, onThemePaint } from "../../viz/chartTheme";
-import { Panel, priceFmt } from "./common";
+import { priceFmt } from "./common";
+import { Panel } from "./Panel";
 
 /* The positions chart David asked for: a TradingView-style candle chart of
    one traded symbol with every open position drawn as its exact entry, stop

@@ -24,7 +24,7 @@ warn() { log "WARN: $*"; }
 critf() { log "CRIT: $*"; crit=1; }
 
 # --- services ---------------------------------------------------------------
-for unit in hedgefund-web hedgefund-engine hedgefund-backup.timer; do
+for unit in hedgefund-web hedgefund-engine hedgefund-market-data hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer; do
   state=$(systemctl is-active "$unit" 2>/dev/null || echo unknown)
   if [ "$state" = active ]; then
     log "ok: $unit is active"

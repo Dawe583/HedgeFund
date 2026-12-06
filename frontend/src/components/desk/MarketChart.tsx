@@ -11,7 +11,7 @@ import {
 import { getHistory, type Candle } from "../../api/market";
 import { bollinger, ema, macd, rsi, sma, vwap } from "../../indicators";
 import { cssToken, onThemePaint } from "../../viz/chartTheme";
-import { Panel } from "./common";
+import { Panel } from "./Panel";
 import { LiveQuoteStrip } from "./OrderBook";
 import { useHyperliquidStream } from "./hyperliquid";
 

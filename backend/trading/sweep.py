@@ -47,6 +47,7 @@ def evaluate_cell(payload: dict) -> dict:
     from trading.bots.alpha_basket_bot import AlphaBasket
     from trading.bots.ml_rolling_bot import MLRolling
     from trading.bots.model_decision_bot import ModelDecision
+    from trading.bots.rust_quant_bot import RustQuantEnsemble
     from trading.search import Candidate, evaluate_candidate, in_sample, load_frame, open_ledger, out_of_sample, rails_off_config
 
     makers = {
@@ -63,6 +64,7 @@ def evaluate_cell(payload: dict) -> dict:
         "meanrev": lambda p: MeanRev(**p),
         # P family: wraps an inner crypto engine with the causal F12 gate.
         "modeldecision": lambda p: ModelDecision(**p),
+        "rustquant": lambda p: RustQuantEnsemble(**p),
         # never instantiated — carrybook candidates evaluate through
         # trading.carry's pair runner before any kernel path is touched;
         # the entry exists so maker resolution does not abort the cell.

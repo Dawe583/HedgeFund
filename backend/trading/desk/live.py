@@ -158,7 +158,11 @@ class QuoteFeedBridge:
     cost seconds and the class must exist once per process."""
 
     @staticmethod
-    def make(instrument_ids: list[str], quote_beats: dict[str, float] | None = None):
+    def make(
+        instrument_ids: list[str],
+        quote_beats: dict[str, float] | None = None,
+        flow_frames: dict[str, object] | None = None,
+    ):
         from nautilus_trader.common.actor import Actor
         from nautilus_trader.config import ActorConfig
         from nautilus_trader.model.identifiers import InstrumentId
@@ -182,13 +186,38 @@ class QuoteFeedBridge:
 
             def on_start(self):
                 for id_str in instrument_ids:
-                    self.subscribe_quote_ticks(InstrumentId.from_str(id_str))
+                    instrument_id = InstrumentId.from_str(id_str)
+                    self.subscribe_quote_ticks(instrument_id)
+                    if flow_frames is not None and id_str in flow_frames:
+                        self.subscribe_trade_ticks(instrument_id)
 
             def on_quote_tick(self, tick):
                 if quote_beats is not None:
                     import time as _time
 
                     quote_beats[str(tick.instrument_id)] = _time.monotonic()
+                frame = None if flow_frames is None else flow_frames.get(str(tick.instrument_id))
+                if frame is not None:
+                    frame.add_quote_flow(
+                        int(tick.ts_event), float(tick.bid_price), float(tick.ask_price),
+                        float(tick.bid_size), float(tick.ask_size),
+                    )
+
+            def on_trade_tick(self, tick):
+                frame = None if flow_frames is None else flow_frames.get(str(tick.instrument_id))
+                if frame is None:
+                    return
+                from nautilus_trader.model.enums import AggressorSide
+
+                buyer = None
+                if tick.aggressor_side == AggressorSide.BUYER:
+                    buyer = True
+                elif tick.aggressor_side == AggressorSide.SELLER:
+                    buyer = False
+                frame.add_trade_flow(
+                    int(tick.ts_event), float(tick.size), buyer,
+                    price=float(tick.price), event_key=str(tick.trade_id),
+                )
 
         return QuoteBridge(ActorConfig(component_id="quote-feed-bridge"))
 

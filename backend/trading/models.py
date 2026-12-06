@@ -58,6 +58,105 @@ class Candle(Base):
         Index("ix_candles_sym_tf_venue_time", "symbol", "timeframe", "venue", "open_time", unique=True),
     )
 
+
+class OrderFlowBar(Base):
+    """Per-bar market-flow measurements beside the candle tape.
+
+    Research data only: candle snapshots can supply volume and trade counts,
+    while the websocket collector adds aggressor-signed volume and book
+    imbalance as they are observed. Signed fields stay NULL when the source
+    cannot know them; downstream strategies must treat missing signed flow as
+    missing data, never as zero imbalance.
+    """
+
+    __tablename__ = "orderflow_bars"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32))
+    timeframe: Mapped[str] = mapped_column(String(8))
+    venue: Mapped[str] = mapped_column(String(32), default="")
+    instrument_type: Mapped[str] = mapped_column(String(16), default="")
+    open_time: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), index=True)
+    volume: Mapped[float] = mapped_column(Float, default=0.0)
+    trade_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    buy_volume: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sell_volume: Mapped[float | None] = mapped_column(Float, nullable=True)
+    signed_volume: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # (aggressor buy + sell volume) / official candle volume for the same
+    # closed bar; NULL when the official comparison is unavailable. This is
+    # the downtime/completeness measurement — never assumed to be one.
+    signed_coverage: Mapped[float | None] = mapped_column(Float, nullable=True)
+    book_imbalance: Mapped[float | None] = mapped_column(Float, nullable=True)
+    book_spread_bps: Mapped[float | None] = mapped_column(Float, nullable=True)
+    book_micro_skew_bps: Mapped[float | None] = mapped_column(Float, nullable=True)
+    book_bid_depth: Mapped[float | None] = mapped_column(Float, nullable=True)
+    book_ask_depth: Mapped[float | None] = mapped_column(Float, nullable=True)
+    book_samples: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[str] = mapped_column(String(32), default="")
+
+    __table_args__ = (
+        Index("ix_orderflow_sym_tf_venue_time", "symbol", "timeframe", "venue", "open_time", unique=True),
+    )
+
+
+class OrderFlowEvent(Base):
+    """One forward-collected execution-tape event beside the aggregated flow bars.
+
+    Trade rows are the exact evidence candle OHLC cannot supply: when the market
+    traded, at which price, how much, and which side initiated when the venue
+    publishes it. `ts_event` is epoch nanoseconds because funding ordering is a
+    millisecond-precision question and SQLite datetimes round-trip coarsely.
+    `event_key` is the venue trade id/hash when available, otherwise a stable
+    digest of the observation, so collectors can restart without duplicating
+    evidence. Absence of rows is missing evidence — never zero market activity.
+    """
+
+    __tablename__ = "orderflow_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32))
+    venue: Mapped[str] = mapped_column(String(32), default="")
+    instrument_type: Mapped[str] = mapped_column(String(16), default="")
+    ts_event: Mapped[int] = mapped_column(Integer, index=True)  # epoch ns
+    event_type: Mapped[str] = mapped_column(String(16), default="trade")
+    price: Mapped[float] = mapped_column(Float)
+    size: Mapped[float] = mapped_column(Float)
+    side: Mapped[str | None] = mapped_column(String(8), nullable=True)  # buyer | seller
+    event_key: Mapped[str] = mapped_column(String(128))
+    source: Mapped[str] = mapped_column(String(48), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    __table_args__ = (
+        Index("ix_orderflow_events_unique", "symbol", "venue", "event_type", "event_key", unique=True),
+        Index("ix_orderflow_events_series_time", "symbol", "venue", "event_type", "ts_event"),
+    )
+
+
+class QuantSeriesPoint(Base):
+    """Point-in-time external quant input used by research engines.
+
+    `ts` is the observation's own timestamp; `available_time` is the earliest
+    time the engine may use it. Macro series therefore lag their nominal
+    observation dates instead of pretending revisions and publication delays
+    do not exist. The flexible series key keeps one schema useful for FRED,
+    venue derivatives telemetry, volatility indexes and later NLP/event feeds.
+    """
+
+    __tablename__ = "quant_series_points"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    series_key: Mapped[str] = mapped_column(String(96))
+    ts: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), index=True)
+    available_time: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), index=True)
+    value: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(48), default="")
+    unit: Mapped[str] = mapped_column(String(32), default="")
+
+    __table_args__ = (
+        Index("ix_quant_series_key_time", "series_key", "ts", unique=True),
+    )
+
+
 class FundingRate(Base):
     """USDT-M perpetual funding events — the F2 family's raw material.
     Lives in research.db beside the candles: a research artifact in the
@@ -708,6 +807,13 @@ _SQLITE_MIGRATIONS: list[tuple[str, str, str]] = [
     # analysis F-3: venue identity separates tapes that share a symbol key
     ("candles", "venue", "TEXT DEFAULT ''"),
     ("candles", "instrument_type", "TEXT DEFAULT ''"),
+    # traditional-asset quant plane: later microstructure columns on DBs
+    # whose orderflow table was created by the first collector slice
+    ("orderflow_bars", "signed_coverage", "FLOAT"),
+    ("orderflow_bars", "book_spread_bps", "FLOAT"),
+    ("orderflow_bars", "book_micro_skew_bps", "FLOAT"),
+    ("orderflow_bars", "book_bid_depth", "FLOAT"),
+    ("orderflow_bars", "book_ask_depth", "FLOAT"),
 ]
 
 

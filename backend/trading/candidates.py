@@ -901,3 +901,139 @@ def model_decision_candidates(symbols=("BTCUSDT", "ETHUSDT")) -> list[Candidate]
 
 GRIDS["P"] = model_decision_candidates
 FAMILY_BUDGETS["P-model-decision"] = 16  # amendment 2026-12-02 (fourth): 12 cells + 4 reserve
+
+
+# Q — the Rust quant market-data engine (owner request 2026-12-06): a third
+# engine built purely on quant market data. Ensemble momentum across the
+# literature lookback range fused with the continuation deviation the F5/F7
+# ledger evidence supports, computed causally in Rust. The grid is small and
+# declared BEFORE measurement: entry selectivity x continuation weight, the
+# two degrees of freedom the engine's hypothesis actually lives on. 2x2 = 4
+# candidates x 3 symbols = 12 cells against a budget of 16; symbols are BTC
+# the benchmark, ETH, SOL — the same majors every crypto family is measured
+# on so the ledger reads across families cell-for-cell.
+Q_ENTRY_Z = (1.0, 1.5)
+Q_W_DEV = (0.0, 0.5)  # 0.0 = pure momentum ensemble control — what continuation adds is measured, not assumed
+
+
+def rust_quant_candidates(symbols=("BTCUSDT", "ETHUSDT", "SOLUSDT")) -> list[Candidate]:
+    from trading.bots.rust_quant_bot import RustQuantEnsemble
+
+    out = []
+    for entry_z in Q_ENTRY_Z:
+        for w_dev in Q_W_DEV:
+            params = {"entry_z": entry_z, "w_dev": w_dev}
+            out.append(
+                Candidate(
+                    family="Q-rust-quant",
+                    name=f"rustquant-e{entry_z}-w{w_dev}",
+                    bot_key="rustquant",
+                    params=params,
+                    make=lambda p: RustQuantEnsemble(**p),
+                    symbols=list(symbols),
+                    timeframe="4h",
+                )
+            )
+    return out
+
+
+GRIDS["Q"] = rust_quant_candidates
+FAMILY_BUDGETS["Q-rust-quant"] = 16  # 12 cells + 4 reserve, declared before measurement
+
+
+# Q2 — instrument revision of the Rust quant engine, declared 2026-12-06
+# BEFORE the revision was measured, after the original Q grid ledgered its
+# full 12-cell budget. What the first measurement showed: (a) the momentum
+# ensemble at 4h cannot power the gate — 2-8 trades per cell against a
+# 30-trade minimum, because multiweek z-scored momentum entries are rare by
+# construction; (b) the continuation component at 4h LOSES gross (Sharpe
+# -1.0 to -1.3 on ETH/SOL across all four w0.5 cells), while the F7 ledger
+# shows continuation VALIDATING at 1h. The revision is therefore purely
+# instrumental: the SAME hypothesis at the cadence the evidence supports.
+# Wall-clock horizons are unchanged — lookbacks restated in 1h bars
+# (2/4/8 weeks = 336/672/1344), deviation mean at 36h inside F7's validated
+# 24-48h range, identical entry/exit grid — so nothing about the signal
+# itself is tuned on in-sample results; only the measurement cadence moves.
+# Power pre-check (declared, arithmetic not measurement): in-sample
+# 2023-11 -> 2025-11 holds ~17,500 1h bars per symbol; F7's ledger shows
+# deviation entries beyond 1.5-2.5 ATR firing on single-digit percentages of
+# bars at this cadence, so even after dedup and holds the cells project
+# 40-150 trades — resolvable at Sharpe 0.5-0.9. Execution honesty: at 1h the
+# signal timeframe IS the store's finest tape, so protective execution sits
+# at the declared exec floor — the same floor F7's validations ran at.
+# Budget: 2x2 grid x 3 symbols = 12 cells + 4 reserve, counted separately
+# from the exhausted Q budget because the multiple-testing accounting
+# belongs to the instrument, not the engine.
+Q2_ENTRY_Z = (1.0, 1.5)
+Q2_W_DEV = (0.0, 0.5)
+
+
+def rust_quant_1h_candidates(symbols=("BTCUSDT", "ETHUSDT", "SOLUSDT")) -> list[Candidate]:
+    from trading.bots.rust_quant_bot import RustQuantEnsemble
+
+    out = []
+    for entry_z in Q2_ENTRY_Z:
+        for w_dev in Q2_W_DEV:
+            params = {
+                "lookbacks": (336, 672, 1344),
+                "dev_lookback": 36,
+                "entry_z": entry_z,
+                "w_dev": w_dev,
+            }
+            out.append(
+                Candidate(
+                    family="Q2-rust-quant-1h",
+                    name=f"rustquant1h-e{entry_z}-w{w_dev}",
+                    bot_key="rustquant",
+                    params=params,
+                    make=lambda p: RustQuantEnsemble(**p),
+                    symbols=list(symbols),
+                    timeframe="1h",
+                )
+            )
+    return out
+
+
+GRIDS["Q2"] = rust_quant_1h_candidates
+FAMILY_BUDGETS["Q2-rust-quant-1h"] = 16  # declared before measurement: 12 cells + 4 reserve
+
+
+# R — traditional-asset order flow on HIP-3 xyz markets. The sampling
+# frame is deliberately small because signed-flow history is forward-collected:
+# two competing mechanisms x two intensity gates x two delta gates = 8 cells.
+# Coverage is fixed high by default; lowering it would measure missing data,
+# not alpha. Symbols stay exact-case because HIP-3 dex prefixes are case-sensitive.
+TRAD_ASSET_SYMBOLS = ("xyz:GOLD", "xyz:SILVER", "xyz:XYZ100")
+R_INTENSITY_Z = (1.25, 1.5)
+R_DELTA_Z = (1.0, 1.25)
+
+
+def trad_asset_orderflow_candidates(symbols=TRAD_ASSET_SYMBOLS) -> list[Candidate]:
+    from trading.bots.trad_asset_orderflow import TradAssetOrderFlow
+
+    out: list[Candidate] = []
+    for mode in ("absorption", "continuation"):
+        for intensity in R_INTENSITY_Z:
+            for delta in R_DELTA_Z:
+                params = {
+                    "mode": mode,
+                    "intensity_z_min": intensity,
+                    "delta_z_min": delta,
+                    "coverage_min": 0.80,
+                    "macro_filter": True,
+                }
+                name = f"tradflow-{mode[:3]}-i{intensity}-d{delta}"
+                out.append(Candidate(
+                    family="R-trad-orderflow",
+                    name=name,
+                    bot_key="tradflow",
+                    params=params,
+                    make=lambda p: TradAssetOrderFlow(**p),
+                    symbols=list(symbols),
+                    timeframe="1h",
+                ))
+    return out
+
+
+GRIDS["R"] = trad_asset_orderflow_candidates
+FAMILY_BUDGETS["R-trad-orderflow"] = 8

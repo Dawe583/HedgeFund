@@ -79,7 +79,11 @@ def closed_candles(symbol: str, timeframe: str, start_ms: int, end_ms: int) -> l
             )}
             if not all(isfinite(value) for value in prices.values()):
                 raise ValueError(f"non-finite Hyperliquid candle for {symbol} {timeframe}")
-            rows[opened] = {"open_time": EPOCH + opened * MS, **prices}
+            rows[opened] = {
+                "open_time": EPOCH + opened * MS,
+                **prices,
+                "trade_count": int(row["n"]) if row.get("n") is not None else None,
+            }
     return [rows[opened] for opened in sorted(rows)]
 
 
@@ -87,6 +91,8 @@ def seed_history(symbol: str, timeframe: str) -> list[dict]:
     interval_ms = TF_MS_HL[timeframe]
     end_ms = ((datetime.now(UTC) - EPOCH) // MS) // interval_ms * interval_ms
     rows = closed_candles(symbol, timeframe, end_ms - 1500 * interval_ms, end_ms)
+    if not rows:
+        raise ValueError(f"no closed Hyperliquid candles for warm-up: {symbol} {timeframe}")
     if len(rows) < MIN_WARMUP_BARS:
         raise ValueError(f"{symbol} {timeframe}: need at least {MIN_WARMUP_BARS} closed Hyperliquid candles for warm-up")
     return rows
@@ -165,7 +171,29 @@ def make_funding_feed(symbol: str):
     return factory
 
 
-def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs) -> DeskNode:
+def make_orderflow_writer(symbol: str, timeframe: str, research_db: str):
+    """Persist one closed bar's measured live flow into the research plane."""
+    from trading.models import init_schema, make_engine, make_session_factory
+    from trading.storage import upsert_orderflow_bars
+
+    engine = make_engine(research_db)
+    init_schema(engine)
+    session_factory = make_session_factory(engine)
+
+    def write(open_time, row: dict) -> None:
+        session = session_factory()
+        try:
+            measured = {**row, "open_time": open_time, "source": "hyperliquid_live:trades+l1"}
+            upsert_orderflow_bars(
+                session, symbol, timeframe, [measured], venue="hyperliquid", instrument_type="xyz_perp"
+            )
+        finally:
+            session.close()
+
+    return write
+
+
+def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, research_db: str | None = None, **desk_kwargs) -> DeskNode:
     from nautilus_trader.adapters.hyperliquid.config import HyperliquidDataClientConfig
     from nautilus_trader.adapters.hyperliquid.enums import HyperliquidProductType
     from nautilus_trader.adapters.hyperliquid.factories import HyperliquidLiveDataClientFactory
@@ -179,6 +207,21 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs
         ),
         product_types=(HyperliquidProductType.PERP_HIP3, HyperliquidProductType.PERP),
     )
+    frame_enrichments = {}
+    flow_writers = {}
+    if research_db is not None:
+        from trading.quant_data import make_quant_enrichment
+
+        frame_enrichments = {
+            spec.bot: make_quant_enrichment(spec.symbol, research_db)
+            for spec in specs
+            if spec.symbol.startswith("xyz:")
+        }
+        flow_writers = {
+            spec.bot: make_orderflow_writer(spec.symbol, spec.timeframe, research_db)
+            for spec in specs
+            if spec.symbol.startswith("xyz:")
+        }
     desk = DeskNode(
         specs=specs,
         session_factory=session_factory,
@@ -186,6 +229,8 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs
         venue=VENUE,
         instrument_ids=instrument_ids,
         frame_backfills={spec.bot: make_backfill(spec.symbol, spec.timeframe) for spec in specs},
+        frame_enrichments=frame_enrichments,
+        flow_writers=flow_writers,
         funding_feeds={spec.bot: make_funding_feed(spec.symbol) for spec in specs},
         **desk_kwargs,
     )
@@ -199,5 +244,15 @@ def build_hyperliquid_desk(specs: list[DeskSpec], session_factory, **desk_kwargs
         sandbox_fill_model=QuoteFillModel(),
     )
     desk.quote_beats = {}
-    desk.node.trader.add_actor(QuoteFeedBridge.make(sorted(set(instrument_ids.values())), desk.quote_beats))
+    desk_frames = getattr(desk, "frames", None)
+    if not isinstance(desk_frames, dict):
+        desk_frames = {}
+    flow_frames = {
+        instrument_id_str: desk_frames[bot]
+        for bot, instrument_id_str in instrument_ids.items()
+        if bot in desk_frames
+    }
+    desk.node.trader.add_actor(
+        QuoteFeedBridge.make(sorted(set(instrument_ids.values())), desk.quote_beats, flow_frames=flow_frames)
+    )
     return desk

@@ -37,7 +37,7 @@ async def fetch_candles_any(
             f"Hyperliquid lists perps only; refusing a silent instrument substitution"
         )
     log.warning("falling back to Hyperliquid perp")
-    hl_coin = symbol.upper().replace("USDT", "").replace("USD", "") or "BTC"
+    hl_coin = symbol if ":" in symbol else (symbol.upper().replace("USDT", "").replace("USD", "") or "BTC")
     rows = await _hl_fetch(coin=hl_coin, interval=interval, **kwargs)
     return rows, "hyperliquid"
 

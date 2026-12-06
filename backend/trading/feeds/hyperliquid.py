@@ -68,7 +68,7 @@ async def fetch_candles(
                 {
                     "type": "candleSnapshot",
                     "req": {
-                        "coin": coin.upper(),
+                        "coin": coin.upper() if ":" not in coin else coin,
                         "interval": interval,
                         "startTime": cursor_ms,
                         "endTime": chunk_end,
@@ -93,6 +93,7 @@ async def fetch_candles(
                         "low": float(r["l"]),
                         "close": float(r["c"]),
                         "volume": float(r.get("v", 0)),
+                        "trade_count": int(r.get("n", 0)) if r.get("n") is not None else None,
                     }
                 )
             cursor_ms = chunk_end

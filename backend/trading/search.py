@@ -40,6 +40,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from trading.symbols import canonical_symbol
+
 log = logging.getLogger(__name__)
 
 # The split fixed by docs/research/program-2026-11-26.md §2 before the first
@@ -237,18 +239,22 @@ def load_frame(research_db: str, symbol: str, timeframe: str, venue: str | None 
     from trading.features import build_features
     from trading.models import make_engine, make_session_factory
     from trading.research import join_funding, load_candles_df
+    from trading.quant_data import attach_quant_context
+    from trading.storage import attach_orderflow
 
     engine = make_engine(research_db)
     sf = make_session_factory(engine)
     with sf() as session:
-        raw = load_candles_df(session, symbol.upper(), timeframe, venue=venue)
+        raw = load_candles_df(session, canonical_symbol(symbol), timeframe, venue=venue)
+        raw = attach_orderflow(raw, session, canonical_symbol(symbol), timeframe, venue=venue)
+        raw = attach_quant_context(raw, session, canonical_symbol(symbol))
     engine.dispose()
     if raw.empty:
         raise SystemExit(f"no candles for {symbol} {timeframe} in {research_db} — run ingest first")
     # the funding join lives HERE, not only in validate_core: sweep cells
     # load through this frame, and a funding-carry family measured without
     # its settlement events is the F3 hole the venue work exists to close.
-    raw = join_funding(raw, research_db, symbol.upper(), timeframe)
+    raw = join_funding(raw, research_db, canonical_symbol(symbol), timeframe)
     out = build_features(raw)
     out.attrs.update(raw.attrs)
     return out
@@ -336,7 +342,7 @@ def evaluate_candidate(
         "ts": pd.Timestamp.now(tz="UTC").isoformat(),
         "family": candidate.family,
         "candidate": candidate.name,
-        "symbol": symbol.upper(),
+        "symbol": canonical_symbol(symbol),
         "timeframe": candidate.timeframe,
         "params_json": json.dumps(candidate.params, sort_keys=True),
         "phase": phase,

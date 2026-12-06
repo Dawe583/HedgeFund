@@ -129,6 +129,9 @@ class DeskLedger:
                 # signal bar it came from, which is what the signals table
                 # keys on — trade → signal → sizing chain is walkable in SQL
                 signal_time=pos.get("signal_time"),
+                exit_reason=exit_.get("role"),
+                stop_loss_at_exit=pos.get("stop_loss"),
+                take_profit_at_exit=pos.get("take_profit"),
             )
             session.add(trade)
             if row_id is not None:

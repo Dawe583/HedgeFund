@@ -217,6 +217,7 @@ def test_paper_matches_backtest_on_same_bars(tmp_path):
     )
     for i, (pp, bt_t) in enumerate(zip(paper_closed, bt_trades)):
         assert pp["side"] == bt_t["side"], f"trade {i} side diverges"
+        assert pp["exit_role"] == bt_t["reason"], f"trade {i} exit reason diverges"
         assert pp["entry_price_net"] == pytest.approx(bt_t["entry_price"], rel=1e-6), (
             f"trade {i} entry: paper {pp['entry_price_net']} vs backtest {bt_t['entry_price']}"
         )
@@ -299,10 +300,17 @@ def test_restart_rearms_position_and_preserves_economics(tmp_path):
         sf = make_session_factory(engine)
         s = sf()
         try:
-            trades = list(s.execute(sa.select(Trade).where(Trade.bot == "t1")).scalars())
+            stmt = sa.select(Trade).options(
+                sa.orm.undefer(Trade.exit_reason), sa.orm.undefer(Trade.stop_loss_at_exit),
+                sa.orm.undefer(Trade.take_profit_at_exit),
+            )
+            trades = list(s.execute(stmt.where(Trade.bot == "t1")).scalars())
         finally:
             s.close()
         assert len(trades) == 1
+        assert trades[0].exit_reason == trade_pos["exit_role"]
+        assert trades[0].stop_loss_at_exit == pytest.approx(original_sl)
+        assert trades[0].take_profit_at_exit == pytest.approx(original_tp)
         # cost curve v1: the entry cost is the filling bar's own range, not
         # the flat rate. WideLong signals at bar 150 so the entry fills at
         # the close of bar 151 — a close-fill, priced by its own bar's range

@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import TypeAdapter
 from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, sessionmaker, undefer
 from sqlalchemy.pool import NullPool
 
 from app.trading_auth import require_write_token
@@ -701,8 +701,11 @@ def list_recent_trades(
     if db is None or not _tables_present(db):
         return []
     try:
+        evidence = {"exit_reason", "stop_loss_at_exit", "take_profit_at_exit"}
+        evidence.intersection_update(c["name"] for c in inspect(db.bind).get_columns("trades"))
+        stmt = select(Trade).options(*(undefer(getattr(Trade, name)) for name in evidence))
         rows = (
-            db.execute(select(Trade).order_by(Trade.exit_time.desc()).limit(limit))
+            db.execute(stmt.order_by(Trade.exit_time.desc()).limit(limit))
             .scalars()
             .all()
         )
@@ -760,6 +763,7 @@ def list_recent_trades(
             "qty": t.qty,
             "entry_price": t.entry_price,
             "exit_price": t.exit_price,
+            **{name: getattr(t, name) for name in evidence},
             "entry_time": _as_iso(t.entry_time),
             "exit_time": _as_iso(t.exit_time),
             "pnl": t.pnl,

@@ -165,10 +165,12 @@ export default function PositionsChart({ symbol, onPick }: { symbol: string; onP
     }
     for (const tr of leg.closed) {
       mark(tr.entry_time, tr.entry_price, c.ink, `Entry ${tr.side}`);
-      mark(tr.exit_time, tr.exit_price, tr.pnl >= 0 ? c.up : c.down, "Exit", "square");
+      mark(tr.exit_time, tr.exit_price, tr.pnl >= 0 ? c.up : c.down, tr.exit_reason ? `Exit: ${tr.exit_reason.replaceAll("_", " ")}` : "Exit", "square");
       const details = tr.signal_chain?.details as Record<string, unknown> | undefined;
       mark(tr.entry_time, details?.stop_price, c.down, "SL at signal");
       mark(tr.entry_time, details?.tp_price, c.up, "TP at signal");
+      if (tr.stop_loss_at_exit !== details?.stop_price) mark(tr.exit_time, tr.stop_loss_at_exit, c.down, "SL at exit");
+      if (tr.take_profit_at_exit !== details?.tp_price) mark(tr.exit_time, tr.take_profit_at_exit, c.up, "TP at exit");
     }
     markers.sort((a, b) => (a.time as number) - (b.time as number));
     if (markers.length) createSeriesMarkers(series, markers);

@@ -364,6 +364,7 @@ CLOSED_TRADE_KEYS = {
     "entry_dev_ticks", "exit_dev_ticks", "entry_lag_bars",
     # M4 §8: the provenance drill-down anchor and the joined sizing chain
     "signal_time", "signal_chain",
+    "exit_reason", "stop_loss_at_exit", "take_profit_at_exit",
 }
 
 
@@ -451,9 +452,30 @@ def test_recent_trades_empty_is_the_honest_answer(client):
     assert res.json() == []
 
 
-def test_recent_trades_carry_the_settled_round_trip(client):
+def test_trade_history_stays_available_before_an_independent_book_is_migrated(client):
     c, sf = client
     _write_trade(sf)
+    with sf.kw["bind"].begin() as conn:
+        for name in ("exit_reason", "stop_loss_at_exit", "take_profit_at_exit"):
+            conn.exec_driver_sql(f"ALTER TABLE trades DROP COLUMN {name}")
+    row = c.get("/api/trading/positions/recent-trades").json()[0]
+    assert row["exit_price"] == 92000.0
+    assert row["exit_reason"] is None
+    assert row["stop_loss_at_exit"] is None
+    assert row["take_profit_at_exit"] is None
+
+
+def test_recent_trades_carry_the_settled_round_trip(client):
+    c, sf = client
+    row_id = _write_trade(sf)
+    from trading.models import Trade
+
+    with sf() as session:
+        trade = session.get(Trade, row_id)
+        trade.exit_reason = "take_profit"
+        trade.stop_loss_at_exit = 94000.0
+        trade.take_profit_at_exit = 92000.0
+        session.commit()
     res = c.get("/api/trading/positions/recent-trades")
     assert res.status_code == 200
     rows = res.json()
@@ -465,6 +487,9 @@ def test_recent_trades_carry_the_settled_round_trip(client):
     assert row["fees"] == 1.5
     assert row["mode"] == "paper"
     assert row["gate_source"] == "kernel"
+    assert row["exit_reason"] == "take_profit"
+    assert row["stop_loss_at_exit"] == 94000.0
+    assert row["take_profit_at_exit"] == 92000.0
     assert isinstance(row["entry_time"], str)
     assert isinstance(row["exit_time"], str)
 

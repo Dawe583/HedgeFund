@@ -241,6 +241,10 @@ class Trade(Base):
     # (trade → signal → sizing chain). Nullable: rows predate the recording
     # seam, and an unanchored trade is honestly unanchored, never invented
     signal_time: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The web service may start before an independent paper book is migrated.
+    exit_reason: Mapped[str | None] = mapped_column(String(24), deferred=True)
+    stop_loss_at_exit: Mapped[float | None] = mapped_column(Float, deferred=True)
+    take_profit_at_exit: Mapped[float | None] = mapped_column(Float, deferred=True)
 
 
 
@@ -804,6 +808,9 @@ _SQLITE_MIGRATIONS: list[tuple[str, str, str]] = [
     ("strategy_versions", "approved_leverage", "FLOAT"),
     # M4 §8: the provenance chain's anchor — trades point at their signal bar
     ("trades", "signal_time", "DATETIME"),
+    ("trades", "exit_reason", "TEXT"),
+    ("trades", "stop_loss_at_exit", "FLOAT"),
+    ("trades", "take_profit_at_exit", "FLOAT"),
     # analysis F-3: venue identity separates tapes that share a symbol key
     ("candles", "venue", "TEXT DEFAULT ''"),
     ("candles", "instrument_type", "TEXT DEFAULT ''"),

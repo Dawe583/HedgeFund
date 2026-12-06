@@ -344,6 +344,9 @@ class TradingClosedTrade(BaseModel):
     qty: float
     entry_price: float
     exit_price: float
+    exit_reason: str | None = None
+    stop_loss_at_exit: float | None = None
+    take_profit_at_exit: float | None = None
     entry_time: dt.datetime
     exit_time: dt.datetime
     pnl: float

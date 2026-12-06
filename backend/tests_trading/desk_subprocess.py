@@ -227,6 +227,7 @@ def parity(db_path: str) -> None:
                 "qty": p.get("qty"),
                 "entry_price_net": p.get("entry_price_net"),
                 "exit_price_net": p.get("exit_price_net"),
+                "exit_role": (p.get("exit_fill") or {}).get("role"),
                 "pnl": p.get("pnl"),
             }
             for p in state.positions

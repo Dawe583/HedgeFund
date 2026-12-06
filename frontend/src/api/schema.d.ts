@@ -8829,6 +8829,8 @@ export interface components {
             exit_dev_ticks: number | null;
             /** Exit Price */
             exit_price: number;
+            /** Exit Reason */
+            exit_reason?: string | null;
             /**
              * Exit Time
              * Format: date-time
@@ -8857,8 +8859,12 @@ export interface components {
             };
             /** Signal Time */
             signal_time?: string | null;
+            /** Stop Loss At Exit */
+            stop_loss_at_exit?: number | null;
             /** Symbol */
             symbol: string;
+            /** Take Profit At Exit */
+            take_profit_at_exit?: number | null;
         };
         /**
          * TradingDeskRiskBudget

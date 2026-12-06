@@ -31,6 +31,7 @@ import {
   MacroPanel,
   NewsFeed,
   OptionsPanel,
+  PaperAllocationPanel,
   QuotePanel,
   RecapPanel,
   ScreenerPanel,
@@ -55,11 +56,12 @@ const DEFAULT_LAYOUT: Layouts = {
     { i: "crypto", x: 0, y: 16, w: 4, h: 5 },
     { i: "macro", x: 4, y: 16, w: 4, h: 5 },
     { i: "options", x: 8, y: 16, w: 4, h: 6 },
-    { i: "econ", x: 0, y: 21, w: 4, h: 5 },
+    { i: "allocation", x: 0, y: 21, w: 4, h: 5 },
+    { i: "econ", x: 0, y: 26, w: 4, h: 5 },
     { i: "earnings", x: 4, y: 21, w: 4, h: 5 },
-    { i: "insider", x: 8, y: 22, w: 4, h: 5 },
-    { i: "recap", x: 0, y: 26, w: 6, h: 5 },
-    { i: "sectors", x: 6, y: 26, w: 6, h: 3 },
+    { i: "insider", x: 8, y: 21, w: 4, h: 5 },
+    { i: "recap", x: 4, y: 26, w: 4, h: 5 },
+    { i: "sectors", x: 8, y: 26, w: 4, h: 3 },
   ],
 };
 
@@ -67,7 +69,17 @@ function readLayout(): Layouts {
   try {
     const raw = localStorage.getItem(LAYOUT_KEY);
     const parsed = raw ? (JSON.parse(raw) as Layouts) : null;
-    if (parsed?.lg?.length) return parsed;
+    if (parsed?.lg?.length) {
+      // A saved layout predating a new panel must not hide it forever: keep
+      // the user's positions and append only panels they have never placed.
+      for (const bp of Object.keys(DEFAULT_LAYOUT) as (keyof Layouts)[]) {
+        const defaults = DEFAULT_LAYOUT[bp] ?? [];
+        const existing = parsed[bp] ?? [];
+        const placed = new Set(existing.map((item) => item.i));
+        parsed[bp] = [...existing, ...defaults.filter((item) => !placed.has(item.i))];
+      }
+      return parsed;
+    }
   } catch {
     /* a broken saved layout is not a page failure */
   }
@@ -340,6 +352,7 @@ export default function TerminalWorkspace() {
     { id: "heatmap", title: "Heatmap", node: <HeatmapPanel /> },
     { id: "crypto", title: "Crypto", node: <CryptoPanel onPick={setSymbol} /> },
     { id: "macro", title: "Macro", node: <MacroPanel /> },
+    { id: "allocation", title: "Quant allocation", node: <PaperAllocationPanel /> },
     { id: "options", title: "Options", node: <OptionsPanel symbol={symbol} /> },
     { id: "econ", title: "Economic calendar", node: <EconCalendarPanel /> },
     { id: "earnings", title: "Earnings calendar", node: <EarningsCalendarPanel /> },

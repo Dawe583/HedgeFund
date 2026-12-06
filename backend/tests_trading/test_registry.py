@@ -24,6 +24,7 @@ from trading.models import (
 )
 from trading.registry import (
     TransitionRefused,
+    register_paper_experiment,
     register_version,
     roster,
     transition,
@@ -238,3 +239,20 @@ def test_runner_roster_specs_from_paper_version(tmp_path):
     assert spec.strategy_cls is ScalpTrend
     assert spec.strategy_params == PARAMS
     engine.dispose()
+
+
+def test_paper_experiment_is_on_roster_but_never_promotable(session):
+    vid = register_paper_experiment(
+        session,
+        "datamom",
+        "DataMomentum",
+        __import__("trading.bots.data_momentum", fromlist=["DataMomentum"]).DataMomentum,
+        timeframe="1h",
+        universe=["BTCUSDT"],
+        params={},
+    )
+    entry, = roster(session)
+    assert entry["version_id"] == vid
+    assert entry["params"]["paper_only"] is True
+    with pytest.raises(TransitionRefused, match="paper_only experiment cannot be promoted"):
+        transition(session, vid, "candidate_live")

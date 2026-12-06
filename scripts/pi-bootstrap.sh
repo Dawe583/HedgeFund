@@ -97,7 +97,10 @@ else
   note "fill in backend/.env: OPENROUTER_API_KEY (openrouter.ai/keys), TRADING_ENGINE_TOKEN (openssl rand -hex 32), HEDGEFUND_BACKUP_DEST (the Mac, e.g. $(id -un)@<mac-tailnet-name>:HedgeFund-backups/) — then restart: sudo systemctl restart hedgefund-web hedgefund-engine"
 fi
 
-say "5/7 systemd units + journald cap"
+say "5/7 paper roster, systemd units + journald cap"
+mkdir -p "$REPO/backend/data/hyperliquid-paper"
+(cd "$REPO/backend" && uv run python ../scripts/register_datamom.py "$REPO/backend/data/hyperliquid-paper/desk.db") || die "paper-only roster registration failed — the engine would boot empty, so this bootstrap stops here"
+ok "paper-only DataMomentum roster present (explicitly not validated alpha; promotion remains refused)"
 bash "$REPO/scripts/pi-install-units.sh" "$REPO"
 units_dir="$REPO/deploy/systemd"
 
@@ -108,10 +111,10 @@ sudo mkdir -p /var/log/journal
 sudo systemd-tmpfiles --create --prefix /var/log/journal 2>/dev/null || true
 sudo systemctl restart systemd-journald
 ok "journald capped at 100M, persistent"
-sudo systemctl enable hedgefund-web.service hedgefund-engine.service hedgefund-snapshots.service hedgefund-backup.timer hedgefund-ops-check.timer
-sudo systemctl restart hedgefund-web.service hedgefund-engine.service hedgefund-snapshots.service
-sudo systemctl start hedgefund-backup.timer hedgefund-ops-check.timer
-ok "units enabled: web + engine restart on boot, backup every 15 min, ops check hourly"
+sudo systemctl enable hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-snapshots.service hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer hedgefund-ops-check.timer
+sudo systemctl restart hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-snapshots.service
+sudo systemctl start hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer hedgefund-ops-check.timer
+ok "units enabled: web + engine + market data restart on boot, predictions and alerts every 15-60 min, backup every 15 min, ops check hourly"
 echo "   (the ops-check timer is installed NOW — §5's ScalpFX lesson: 'deferred to a maintenance window' means never)"
 
 say "6/7 node (checked, not installed)"
@@ -150,6 +153,11 @@ cat <<'EOF'
  - ssh toward the Mac for backup push:  ssh-keygen (if none) + ssh-copy-id
    <mac-user>@<mac-tailnet-name> — test with BatchMode so the backup script's
    non-interactive ssh works:  ssh -o BatchMode=yes <mac> true
+ - optional cloud sync/alerts: fill SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
+   HFSYNC_DATASET and/or TRADING_ALERT_WEBHOOK_URL in backend/.env, then:
+   sudo systemctl enable --now hedgefund-sync.service
+   (alerts need no enable step; their timer is already installed and egress-off
+   is deliberate while the webhook is empty)
  - SD-card measures (§8), deliberately NOT automated — each is a judgment call
    on a system being booted from:
      * the real fix is USB-SSD boot; if deferred: high-endurance card,

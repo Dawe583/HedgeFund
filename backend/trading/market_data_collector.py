@@ -18,17 +18,21 @@ from app import market_data
 
 log = logging.getLogger("market_data_collector")
 BASE = "http://127.0.0.1:5830"
-SYMBOLS = ["BTC-USD", "ETH-USD", "SOL-USD", "^GSPC", "NVDA", "GC=F", "AAPL", "MSFT"]
+# The exact universe the Hyperliquid paper roster trades. xyz symbols are the
+# venue's own stock/index/gold perps, so the collector stays useful even where
+# Yahoo/Nasdaq/Stooq are unreachable.
+SYMBOLS = ["BTC-USD", "ETH-USD", "SOL-USD", "xyz:SP500", "xyz:NVDA", "xyz:GOLD"]
 OPTION_SYMBOLS = ["AAPL", "NVDA"]
+EARNINGS_SYMBOLS = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "LLY", "JPM"]
 
 
-def _get(path: str) -> object:
-    response = httpx.get(BASE + path, timeout=25.0)
+def _get(path: str, base: str = BASE) -> object:
+    response = httpx.get(base.rstrip("/") + path, timeout=25.0)
     response.raise_for_status()
     return response.json()
 
 
-def collect_once() -> tuple[int, int]:
+def collect_once(base: str = BASE) -> tuple[int, int]:
     market_data.init_db()
     jobs: list[tuple[str, str, str | None]] = [
         ("status", "/api/market/status?probe=1", None),
@@ -42,7 +46,7 @@ def collect_once() -> tuple[int, int]:
         ("screener", "/api/market/screener", None),
         ("sectors", "/api/market/sectors", None),
         ("recap", "/api/market/recap", None),
-        ("calendar", "/api/market/calendar", None),
+        ("calendar", "/api/market/calendar?symbols=" + quote(",".join(EARNINGS_SYMBOLS), safe=","), None),
         ("econ-calendar", "/api/market/econ-calendar", None),
     ]
     for symbol in SYMBOLS:
@@ -58,7 +62,7 @@ def collect_once() -> tuple[int, int]:
     errors: list[str] = []
     for kind, path, symbol in jobs:
         try:
-            payload = _get(path)
+            payload = _get(path, base)
             market_data.record(kind, payload, symbol)
             ok += 1
         except Exception as exc:  # noqa: BLE001 — one provider must not stop the loop
@@ -74,12 +78,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--interval", type=int, default=60)
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--base-url", default=BASE, help="local app API the collector reads")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     while True:
         started = time.monotonic()
         try:
-            collect_once()
+            collect_once(args.base_url)
         except Exception:  # noqa: BLE001 — the loop survives a broken collector
             log.exception("collector cycle failed")
         if args.once:

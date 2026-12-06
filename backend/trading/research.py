@@ -37,10 +37,12 @@ import pandas as pd
 from sqlalchemy import inspect
 
 
+from trading.symbols import canonical_symbol
 from trading.backtest.engine import BTConfig, BarsPerYear
 from trading.bots import BreakoutVol, HFTMomentum, MeanRev, ScalpTrend
 from trading.bots.model_decision_bot import ModelDecision
 from trading.bots.rust_quant_bot import RustQuantEnsemble
+from trading.bots.trad_asset_orderflow import TradAssetOrderFlow
 from trading.config import get_settings
 from trading.features import build_features
 from trading.funding import COLUMN as FUNDING_COLUMN, attach_funding
@@ -53,7 +55,8 @@ from trading.models import (
     make_engine,
     make_session_factory,
 )
-from trading.storage import instrument_for_venue, load_candles_df, upsert_candles
+from trading.quant_data import attach_quant_context
+from trading.storage import attach_orderflow, instrument_for_venue, load_candles_df, upsert_candles
 from trading.validation import bootstrap_sharpe_ci, monte_carlo_test, walk_forward_analysis
 from trading.validation.models import TradeRecord
 
@@ -142,6 +145,19 @@ STRATEGIES: dict[str, dict] = {
         "symbols": ["BTCUSDT"],
         "description": "Mean-reversion strategy on 15m bars; fades overextensions back to the mean.",
     },
+    "tradflow": {
+        "key": "tradflow",
+        "cls": TradAssetOrderFlow,
+        "name": "TradAssetOrderFlow",
+        "timeframe": "1h",
+        "symbols": ["xyz:GOLD", "xyz:SILVER", "xyz:XYZ100"],
+        "description": (
+            "R traditional-asset quant engine: measured signed order flow, L2 "
+            "microstructure, venue derivatives telemetry and causal macro context "
+            "for gold, silver and the XYZ US-100 index. Signed-flow coverage is "
+            "mandatory; forward-collected data only, never inferred from candles."
+        ),
+    },
     "modeldecision": {
         "key": "modeldecision",
         "cls": ModelDecision,
@@ -183,10 +199,10 @@ async def _ingest(symbol: str, timeframe: str, days: int, db_url: str, market: s
     sf = make_session_factory(engine)
     with sf() as session:
         inserted = upsert_candles(
-            session, symbol.upper(), timeframe, rows,
+            session, canonical_symbol(symbol), timeframe, rows,
             venue=venue, instrument_type=instrument_for_venue(venue),
         )
-        _record_ingest_run(session, symbol.upper(), timeframe, venue, rows, inserted, source=f"binance-{market}/fallback")
+        _record_ingest_run(session, canonical_symbol(symbol), timeframe, venue, rows, inserted, source=f"binance-{market}/fallback")
     engine.dispose()
     return (inserted, venue)
 
@@ -252,11 +268,11 @@ def cmd_predict(args: argparse.Namespace) -> int:
     from trading.ml_forecast import artifact_for
     from trading.search import load_frame
 
-    df = load_frame(args.db, args.symbol.upper(), args.timeframe)
+    df = load_frame(args.db, canonical_symbol(args.symbol), args.timeframe)
     if getattr(args, "rolling", False):
         from trading.ml_rolling import rolling_predictions_cached
 
-        preds = rolling_predictions_cached(df, args.symbol.upper(), args.timeframe, horizon=6, window=2000, cadence=24)
+        preds = rolling_predictions_cached(df, canonical_symbol(args.symbol), args.timeframe, horizon=6, window=2000, cadence=24)
         pred = float(preds.iloc[-1])
         import math as _m
 
@@ -268,7 +284,7 @@ def cmd_predict(args: argparse.Namespace) -> int:
         print(
             json.dumps(
                 {
-                    "symbol": args.symbol.upper(),
+                    "symbol": canonical_symbol(args.symbol),
                     "timeframe": args.timeframe,
                     "bar_close_time": str(df.index[-1]),
                     "horizon_bars": 6,
@@ -281,7 +297,7 @@ def cmd_predict(args: argparse.Namespace) -> int:
             )
         )
         return 0
-    art = artifact_for(args.symbol.upper(), args.timeframe, args.db)
+    art = artifact_for(canonical_symbol(args.symbol), args.timeframe, args.db)
     row = df.iloc[-1]
     import math
 
@@ -300,7 +316,7 @@ def cmd_predict(args: argparse.Namespace) -> int:
     print(
         json.dumps(
             {
-                "symbol": args.symbol.upper(),
+                "symbol": canonical_symbol(args.symbol),
                 "timeframe": args.timeframe,
                 "bar_close_time": str(df.index[-1]),
                 "horizon_bars": art["horizon"],
@@ -329,10 +345,10 @@ def cmd_ingest_funding(args: argparse.Namespace) -> int:
     init_schema(engine)
     sf = make_session_factory(engine)
     with sf() as session:
-        inserted = upsert_funding_rates(session, args.symbol.upper(), rows)
+        inserted = upsert_funding_rates(session, canonical_symbol(args.symbol), rows)
     engine.dispose()
     print(json.dumps({"ingested": inserted, "venue": "binance", "kind": "funding",
-                      "symbol": args.symbol.upper(), "days": args.days, "db": args.db}))
+                      "symbol": canonical_symbol(args.symbol), "days": args.days, "db": args.db}))
     return 0
 
 
@@ -375,12 +391,12 @@ def cmd_ingest_yahoo(args: argparse.Namespace) -> int:
     sf = make_session_factory(engine)
     with sf() as session:
         inserted = upsert_candles(
-            session, args.symbol.upper(), args.timeframe, rows,
+            session, canonical_symbol(args.symbol), args.timeframe, rows,
             venue="yahoo", instrument_type="equity",
         )
-        _record_ingest_run(session, args.symbol.upper(), args.timeframe, "yahoo", rows, inserted, source="yfinance")
+        _record_ingest_run(session, canonical_symbol(args.symbol), args.timeframe, "yahoo", rows, inserted, source="yfinance")
     engine.dispose()
-    print(json.dumps({"ingested": inserted, "venue": "yahoo", "symbol": args.symbol.upper(),
+    print(json.dumps({"ingested": inserted, "venue": "yahoo", "symbol": canonical_symbol(args.symbol),
                       "timeframe": args.timeframe, "days": args.days, "db": args.db}))
     return 0
 
@@ -392,7 +408,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             {
                 "ingested": inserted,
                 "venue": venue,
-                "symbol": args.symbol.upper(),
+                "symbol": canonical_symbol(args.symbol),
                 "market": args.market,
                 "timeframe": args.timeframe,
                 "days": args.days,
@@ -450,7 +466,7 @@ def join_funding(df: pd.DataFrame, research_db: str, symbol: str, timeframe: str
                 return df
             tape = pd.read_sql(
                 "SELECT funding_time, rate, mark_price FROM funding_rates WHERE symbol = ? ORDER BY funding_time",
-                conn, params=(symbol.upper(),),
+                conn, params=(canonical_symbol(symbol),),
             )
     finally:
         engine.dispose()
@@ -503,7 +519,7 @@ def load_exec_frame(
                 return None, None
         sf = make_session_factory(engine)
         with sf() as session:
-            tape = load_candles_df(session, symbol.upper(), EXEC_TIMEFRAME, venue=venue)
+            tape = load_candles_df(session, canonical_symbol(symbol), EXEC_TIMEFRAME, venue=venue)
     finally:
         engine.dispose()
     if tape.empty:
@@ -561,7 +577,9 @@ def validate_core(
         data_engine = make_engine(research_db)
         data_sf = make_session_factory(data_engine)
         with data_sf() as session:
-            raw = load_candles_df(session, symbol.upper(), timeframe)
+            raw = load_candles_df(session, canonical_symbol(symbol), timeframe)
+            raw = attach_orderflow(raw, session, canonical_symbol(symbol), timeframe)
+            raw = attach_quant_context(raw, session, canonical_symbol(symbol))
         data_engine.dispose()
         if raw.empty:
             raise SystemExit(
@@ -641,10 +659,10 @@ def validate_core(
         raise ValueError("pass either cfg or risk_profile/approved_leverage, not both")
     if cfg is None:
         _, cfg = resolve_risk_config(
-            risk_profile, leverage=approved_leverage, symbols=[symbol.upper()]
+            risk_profile, leverage=approved_leverage, symbols=[canonical_symbol(symbol)]
         )
     if risk_profile is not None:
-        risk_policy_info = version_risk_summary(risk_profile, cfg.leverage, [symbol.upper()])
+        risk_policy_info = version_risk_summary(risk_profile, cfg.leverage, [canonical_symbol(symbol)])
     else:
         risk_policy_info = {
             "declared": False,
@@ -660,11 +678,11 @@ def validate_core(
             "flatten_on_kill": cfg.flatten_on_kill,
         }
     result = run_kernel_backtest(
-        df, strategy, cfg, timeframe, symbol=symbol.upper(),
+        df, strategy, cfg, timeframe, symbol=canonical_symbol(symbol),
         exec_df=exec_df, exec_timeframe=exec_tf,
     )
 
-    records = trades_to_records(result.trades, symbol.upper())
+    records = trades_to_records(result.trades, canonical_symbol(symbol))
     initial = float(cfg.initial_equity)
     validation_payload_extra = {
         "freshness": freshness,
@@ -713,7 +731,7 @@ def validate_core(
             from trading.validation.random_entries import random_entries_test
 
             entries_null = random_entries_test(
-                df, strategy, cfg, timeframe, seed=seed, symbol=symbol.upper(),
+                df, strategy, cfg, timeframe, seed=seed, symbol=canonical_symbol(symbol),
                 exec_df=exec_df, exec_timeframe=exec_tf,
             )
             validation_payload["entries_null"] = entries_null
@@ -757,7 +775,7 @@ def validate_core(
             # coarse-measured null; stated here, never hidden.
             gen = synthetic_path_mc(
                 df, _fresh, cfg, timeframe,
-                symbol=symbol.upper(),
+                symbol=canonical_symbol(symbol),
                 n_simulations=16, seed=seed, observed_sharpe=observed,
             )
             validation_payload["synthetic_mc"] = gen
@@ -947,7 +965,7 @@ def validate_strategy(
         ]
         run = BacktestRun(
             bot=bot_key,
-            symbol=symbol.upper(),
+            symbol=canonical_symbol(symbol),
             timeframe=timeframe,
             strategy=spec["name"],
             params_json=json.dumps(params),
@@ -965,7 +983,7 @@ def validate_strategy(
         session.flush()
         row = BacktestValidation(
             bot=bot_key,
-            symbol=symbol.upper(),
+            symbol=canonical_symbol(symbol),
             timeframe=timeframe,
             strategy=spec["name"],
             params_json=json.dumps(params),
@@ -999,7 +1017,7 @@ def validate_strategy(
         "verdict": verdict,
         "bot": bot_key,
         "strategy": spec["name"],
-        "symbol": symbol.upper(),
+        "symbol": canonical_symbol(symbol),
         "timeframe": timeframe,
         "seed": seed,
         "trades": n_trades,

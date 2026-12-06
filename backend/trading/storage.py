@@ -4,13 +4,13 @@ import datetime as dt
 import logging
 
 import pandas as pd
-from sqlalchemy import delete, select
+from sqlalchemy import case, delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from trading.models import Candle, make_engine, make_session_factory
+from trading.models import Candle, OrderFlowBar, make_engine, make_session_factory
 
 log = logging.getLogger(__name__)
 
@@ -207,6 +207,175 @@ def load_candles_df(
     return out
 
 
+def upsert_orderflow_bars(
+    session: Session,
+    symbol: str,
+    timeframe: str,
+    rows: list[dict],
+    *,
+    venue: str,
+    instrument_type: str,
+) -> int:
+    """Idempotently write measured per-bar flow, preserving unknowns as NULL.
+
+    A websocket observation can enrich a candle-staged row, so the upsert
+    updates measured columns while never inventing signed flow for rows whose
+    source did not observe trades.
+    """
+    if not rows:
+        return 0
+    from trading.models import OrderFlowBar
+
+    fresh = [
+        {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "venue": r.get("venue") or venue,
+            "instrument_type": r.get("instrument_type") or instrument_type,
+            "open_time": r["open_time"],
+            "volume": float(r.get("volume") or 0.0),
+            "trade_count": r.get("trade_count"),
+            "buy_volume": r.get("buy_volume"),
+            "sell_volume": r.get("sell_volume"),
+            "signed_volume": r.get("signed_volume"),
+            "signed_coverage": r.get("signed_coverage"),
+            "book_imbalance": r.get("book_imbalance"),
+            "book_spread_bps": r.get("book_spread_bps"),
+            "book_micro_skew_bps": r.get("book_micro_skew_bps"),
+            "book_bid_depth": r.get("book_bid_depth"),
+            "book_ask_depth": r.get("book_ask_depth"),
+            "book_samples": int(r.get("book_samples") or 0),
+            "source": r.get("source") or "",
+        }
+        for r in rows
+    ]
+    inserted = 0
+    for i in range(0, len(fresh), 70):
+        chunk = fresh[i:i + 70]
+        stmt = _insert_stmt(session, OrderFlowBar).values(chunk)
+        update = {}
+        for key in (
+            "volume", "trade_count", "buy_volume", "sell_volume", "signed_volume",
+            "signed_coverage", "book_imbalance", "book_spread_bps", "book_micro_skew_bps", "book_bid_depth",
+            "book_ask_depth", "book_samples", "source", "instrument_type",
+        ):
+            inserted_value = getattr(stmt.excluded, key)
+            if key in {
+                "buy_volume", "sell_volume", "signed_volume", "signed_coverage", "book_imbalance",
+                "book_spread_bps", "book_micro_skew_bps", "book_bid_depth", "book_ask_depth",
+            }:
+                update[key] = case(
+                    (inserted_value.isnot(None), inserted_value),
+                    else_=getattr(OrderFlowBar, key),
+                )
+            else:
+                update[key] = inserted_value
+        try:
+            result = session.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["symbol", "timeframe", "venue", "open_time"],
+                    set_=update,
+                )
+            )
+            session.commit()
+            inserted += int(result.rowcount or 0)
+        except (IntegrityError, NotImplementedError):
+            session.rollback()
+            for row in chunk:
+                existing = session.scalar(
+                    select(OrderFlowBar).where(
+                        OrderFlowBar.symbol == row["symbol"],
+                        OrderFlowBar.timeframe == row["timeframe"],
+                        OrderFlowBar.venue == row["venue"],
+                        OrderFlowBar.open_time == row["open_time"],
+                    )
+                )
+                if existing is None:
+                    session.add(OrderFlowBar(**row))
+                    inserted += 1
+                else:
+                    for key, value in row.items():
+                        if key in {"symbol", "timeframe", "venue", "open_time"}:
+                            continue
+                        if value is None and key in {
+                            "buy_volume", "sell_volume", "signed_volume", "signed_coverage", "book_imbalance",
+                            "book_spread_bps", "book_micro_skew_bps", "book_bid_depth", "book_ask_depth",
+                        }:
+                            continue
+                        setattr(existing, key, value)
+            session.commit()
+    return inserted
+
+
+def load_orderflow_df(
+    session,
+    symbol: str,
+    timeframe: str,
+    *,
+    venue: str | None = None,
+) -> pd.DataFrame:
+    """Load measured flow rows for exactly the candle venue selected.
+
+    Old research databases predate the table; absence means no measurement,
+    not zero flow. The caller decides whether its strategy can honestly run
+    without the signed columns.
+    """
+    from sqlalchemy import inspect
+    from trading.models import OrderFlowBar
+
+    if not inspect(session.get_bind()).has_table(OrderFlowBar.__tablename__):
+        return pd.DataFrame()
+    q = select(OrderFlowBar).where(
+        OrderFlowBar.symbol == symbol,
+        OrderFlowBar.timeframe == timeframe,
+    )
+    if venue is not None:
+        q = q.where(OrderFlowBar.venue == venue)
+    rows = session.execute(q.order_by(OrderFlowBar.open_time)).scalars().all()
+    if not rows:
+        return pd.DataFrame()
+    out = pd.DataFrame(
+        [
+            {
+                "open_time": row.open_time,
+                "flow_volume": row.volume,
+                "trade_count": row.trade_count,
+                "buy_volume": row.buy_volume,
+                "sell_volume": row.sell_volume,
+                "signed_volume": row.signed_volume,
+                "signed_coverage_stored": row.signed_coverage,
+                "book_imbalance": row.book_imbalance,
+                "book_spread_bps": row.book_spread_bps,
+                "book_micro_skew_bps": row.book_micro_skew_bps,
+                "book_bid_depth": row.book_bid_depth,
+                "book_ask_depth": row.book_ask_depth,
+                "book_samples": row.book_samples,
+                "flow_source": row.source,
+            }
+            for row in rows
+        ]
+    ).set_index("open_time")
+    out.index = pd.to_datetime(out.index, utc=True)
+    return out
+
+
+def attach_orderflow(frame: pd.DataFrame, session, symbol: str, timeframe: str, *, venue: str | None = None) -> pd.DataFrame:
+    """Left-join measured flow onto candles; provenance stays in attrs."""
+    if frame.empty:
+        return frame
+    flow = load_orderflow_df(
+        session, symbol, timeframe, venue=venue or frame.attrs.get("venue") or None,
+    )
+    if flow.empty:
+        return frame
+    out = frame.copy()
+    out.index = pd.to_datetime(out.index, utc=True)
+    out = out.join(flow, how="left")
+    out.attrs.update(frame.attrs)
+    out.attrs["orderflow_rows"] = int(flow.notna().any(axis=1).sum())
+    return out
+
+
 def instrument_for_venue(venue: str) -> str:
     """Venue tag → what the tape prices. Crypto perp venues are perp by
     construction (Hyperliquid lists perpetuals only; ccxt's binanceusdm is
@@ -235,11 +404,14 @@ def clear_candles(session, symbol: str, timeframe: str, venue: str | None = None
 __all__ = [
     "TRADING_VENUE",
     "VENUE_PREFERENCE",
+    "attach_orderflow",
     "clear_candles",
     "load_candles_df",
+    "load_orderflow_df",
     "make_engine",
     "make_session_factory",
     "upsert_candles",
+    "upsert_orderflow_bars",
 ]
 
 

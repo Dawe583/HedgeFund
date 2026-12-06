@@ -61,6 +61,7 @@ def paper_experiments() -> dict:
     validated alpha: registration writes state paper with a paper_only
     marker, and the lifecycle refuses promotion."""
     from trading.bots.data_momentum import DataMomentum
+    from trading.bots.trad_asset_orderflow import TradAssetOrderFlow
 
     return {
         "datamom": {
@@ -70,7 +71,18 @@ def paper_experiments() -> dict:
             "timeframe": "1h",
             "symbols": ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
             "description": "Paper-only EMA spread allocator — not validated alpha.",
-        }
+        },
+        "tradflow": {
+            "key": "tradflow",
+            "cls": TradAssetOrderFlow,
+            "name": "TradAssetOrderFlow",
+            "timeframe": "1h",
+            "symbols": ["xyz:GOLD", "xyz:SILVER", "xyz:XYZ100"],
+            "description": (
+                "Paper-only traditional-asset quant/order-flow engine — not validated "
+                "alpha until signed-flow history completes Phase-A/B."
+            ),
+        },
     }
 
 
@@ -131,6 +143,11 @@ def parse_args(argv=None):
         help="paper market-data venue (Hyperliquid uses a separate local book)",
     )
     p.add_argument(
+        "--research-db",
+        default=str(Path(__file__).resolve().parents[2] / "data" / "research.db"),
+        help="quant-data research database used for causal macro/order-flow enrichment",
+    )
+    p.add_argument(
         "--stale-after",
         type=float,
         default=None,
@@ -183,6 +200,7 @@ def build_desk(args):
             feed_stale_after_s=args.stale_after,
             halt_sentinel_path=paper_dir / "HALT",
             control_session_factory=control_factory,
+            research_db=f"sqlite:///{Path(args.research_db).expanduser().resolve()}",
         )
     from trading.desk.live import build_production_desk, seed_drop_forming_bar
 

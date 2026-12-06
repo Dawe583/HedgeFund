@@ -996,3 +996,44 @@ def rust_quant_1h_candidates(symbols=("BTCUSDT", "ETHUSDT", "SOLUSDT")) -> list[
 
 GRIDS["Q2"] = rust_quant_1h_candidates
 FAMILY_BUDGETS["Q2-rust-quant-1h"] = 16  # declared before measurement: 12 cells + 4 reserve
+
+
+# F8 — traditional-asset order flow on HIP-3 xyz markets. The sampling
+# frame is deliberately small because signed-flow history is forward-collected:
+# two competing mechanisms x two intensity gates x two delta gates = 8 cells.
+# Coverage is fixed high by default; lowering it would measure missing data,
+# not alpha. Symbols stay exact-case because HIP-3 dex prefixes are case-sensitive.
+TRAD_ASSET_SYMBOLS = ("xyz:GOLD", "xyz:SILVER", "xyz:XYZ100")
+F8_INTENSITY_Z = (1.25, 1.5)
+F8_DELTA_Z = (1.0, 1.25)
+
+
+def trad_asset_orderflow_candidates(symbols=TRAD_ASSET_SYMBOLS) -> list[Candidate]:
+    from trading.bots.trad_asset_orderflow import TradAssetOrderFlow
+
+    out: list[Candidate] = []
+    for mode in ("absorption", "continuation"):
+        for intensity in F8_INTENSITY_Z:
+            for delta in F8_DELTA_Z:
+                params = {
+                    "mode": mode,
+                    "intensity_z_min": intensity,
+                    "delta_z_min": delta,
+                    "coverage_min": 0.80,
+                    "macro_filter": True,
+                }
+                name = f"tradflow-{mode[:3]}-i{intensity}-d{delta}"
+                out.append(Candidate(
+                    family="R-trad-orderflow",
+                    name=name,
+                    bot_key="tradflow",
+                    params=params,
+                    make=lambda p: TradAssetOrderFlow(**p),
+                    symbols=list(symbols),
+                    timeframe="1h",
+                ))
+    return out
+
+
+GRIDS["R"] = trad_asset_orderflow_candidates
+FAMILY_BUDGETS["R-trad-orderflow"] = 8

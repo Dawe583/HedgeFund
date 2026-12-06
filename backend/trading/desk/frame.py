@@ -31,7 +31,7 @@ class IncrementalFrame:
     evaluation, inside `on_bar`.
     """
 
-    def __init__(self, interval_ns: int | None = None, backfill=None):
+    def __init__(self, interval_ns: int | None = None, backfill=None, enrich=None, flow_writer=None):
         """
         interval_ns: the bar interval in nanoseconds. When given, incoming
         bar timestamps are normalized to the bar-open key and missing bars
@@ -52,6 +52,9 @@ class IncrementalFrame:
         self._last_open_ns: int | None = None
         self._interval_ns = interval_ns
         self._backfill = backfill
+        self._enrich = enrich
+        self._flow_writer = flow_writer
+        self._flow_buckets: dict[int, dict] = {}
         self.missed_bars = 0  # closed bars never recovered — the soak's failure metric
         self.backfilled_bars = 0  # closed bars the stream missed but REST recovered
 
@@ -61,6 +64,88 @@ class IncrementalFrame:
             {"open": [], "high": [], "low": [], "close": [], "volume": []},
             index=pd.DatetimeIndex([], tz="UTC"),
         )
+
+    def _base_row(self, r) -> dict:
+        getter = r.get if isinstance(r, dict) else lambda key, default=None: getattr(r, key, default)
+        return {
+            "open": float(getter("open")),
+            "high": float(getter("high")),
+            "low": float(getter("low")),
+            "close": float(getter("close")),
+            "volume": float(getter("volume", 0.0) or 0.0),
+        }
+
+    def _extra_row(self, ts: pd.Timestamp, seed_row: dict | None = None) -> dict:
+        extra = {k: v for k, v in (seed_row or {}).items() if k not in {"open_time", "open", "high", "low", "close", "volume"}}
+        if self._enrich is not None:
+            try:
+                for key, value in (self._enrich(ts) or {}).items():
+                    if value is not None:
+                        extra[key] = value
+            except Exception:
+                log.exception("frame enrichment failed at %s", ts)
+        return extra
+
+    def _flow_bucket(self, open_ns: int) -> dict:
+        return self._flow_buckets.setdefault(open_ns, {
+            "buy_volume": 0.0, "sell_volume": 0.0, "trade_count": 0,
+            "imb_sum": 0.0, "spread_sum": 0.0, "skew_sum": 0.0,
+            "bid_depth_sum": 0.0, "ask_depth_sum": 0.0, "book_samples": 0,
+        })
+
+    def add_trade_flow(self, ts_event: int, size: float, buyer_initiated: bool | None) -> None:
+        """Record one live aggressive trade in its containing bar."""
+        if self._interval_ns is None or size <= 0:
+            return
+        open_ns = (int(ts_event) // self._interval_ns) * self._interval_ns
+        bucket = self._flow_bucket(open_ns)
+        if buyer_initiated is True:
+            bucket["buy_volume"] += float(size)
+        elif buyer_initiated is False:
+            bucket["sell_volume"] += float(size)
+        bucket["trade_count"] += 1
+
+    def add_quote_flow(self, ts_event: int, bid: float, ask: float, bid_size: float, ask_size: float) -> None:
+        """Record one L1 quote as executable microstructure evidence."""
+        if self._interval_ns is None or bid <= 0 or ask <= bid:
+            return
+        open_ns = (int(ts_event) // self._interval_ns) * self._interval_ns
+        bucket = self._flow_bucket(open_ns)
+        denom = bid_size + ask_size
+        if denom <= 0:
+            return
+        mid = (bid + ask) / 2
+        micro = (bid * ask_size + ask * bid_size) / denom
+        bucket["imb_sum"] += (bid_size - ask_size) / denom
+        bucket["spread_sum"] += (ask - bid) / mid * 10_000
+        bucket["skew_sum"] += (micro - mid) / mid * 10_000
+        bucket["bid_depth_sum"] += bid_size
+        bucket["ask_depth_sum"] += ask_size
+        bucket["book_samples"] += 1
+
+    def _flow_extra(self, open_ns: int) -> dict:
+        bucket = self._flow_buckets.get(open_ns)
+        if not bucket:
+            return {}
+        samples = bucket["book_samples"]
+        buy = bucket["buy_volume"]
+        sell = bucket["sell_volume"]
+        out = {
+            "trade_count": bucket["trade_count"] or None,
+            "buy_volume": buy if bucket["trade_count"] else None,
+            "sell_volume": sell if bucket["trade_count"] else None,
+            "signed_volume": buy - sell if bucket["trade_count"] else None,
+        }
+        if samples:
+            out.update({
+                "book_imbalance": bucket["imb_sum"] / samples,
+                "book_spread_bps": bucket["spread_sum"] / samples,
+                "book_micro_skew_bps": bucket["skew_sum"] / samples,
+                "book_bid_depth": bucket["bid_depth_sum"] / samples,
+                "book_ask_depth": bucket["ask_depth_sum"] / samples,
+                "book_samples": samples,
+            })
+        return out
 
     def seed(self, rows: list[dict]) -> None:
         """Bulk-load history before the node starts. Rows carry open_time,
@@ -74,15 +159,9 @@ class IncrementalFrame:
             if ts in existing:
                 continue
             self._index.append(ts)
-            self._rows.append(
-                {
-                    "open": float(r["open"]),
-                    "high": float(r["high"]),
-                    "low": float(r["low"]),
-                    "close": float(r["close"]),
-                    "volume": float(r.get("volume", 0.0)),
-                }
-            )
+            row = self._base_row(r)
+            row.update(self._extra_row(ts, r))
+            self._rows.append(row)
             existing.add(ts)
         if self._index:
             self._last_open_ns = int(self._index[-1].value)
@@ -135,15 +214,9 @@ class IncrementalFrame:
             if ts in existing:
                 continue
             self._index.append(ts)
-            self._rows.append(
-                {
-                    "open": float(r["open"]),
-                    "high": float(r["high"]),
-                    "low": float(r["low"]),
-                    "close": float(r["close"]),
-                    "volume": float(r.get("volume", 0.0)),
-                }
-            )
+            row = self._base_row(r)
+            row.update(self._extra_row(ts, r))
+            self._rows.append(row)
             existing.add(ts)
             n += 1
         return n
@@ -205,15 +278,23 @@ class IncrementalFrame:
         self._last_open_ns = open_ns
         ts = pd.Timestamp(open_ns, unit="ns", tz="UTC")
         self._index.append(ts)
-        self._rows.append(
-            {
-                "open": float(bar.open),
-                "high": float(bar.high),
-                "low": float(bar.low),
-                "close": float(bar.close),
-                "volume": float(bar.volume),
-            }
-        )
+        row = self._base_row(bar)
+        flow = self._flow_extra(open_ns)
+        if flow.get("signed_volume") is not None and row["volume"]:
+            flow["signed_coverage"] = ((flow.get("buy_volume") or 0.0) + (flow.get("sell_volume") or 0.0)) / row["volume"]
+        row.update(flow)
+        if self._flow_writer is not None and (flow.get("trade_count") or flow.get("book_samples")):
+            try:
+                self._flow_writer(ts, {**row, "open_time": ts})
+            except Exception:
+                log.exception("order-flow persistence failed at %s", ts)
+        row.update(self._extra_row(ts, None))
+        self._rows.append(row)
+        # The closed bucket is immutable once its bar has been appended; drop
+        # older fragments so partial/restart data cannot silently improve later.
+        for key in list(self._flow_buckets):
+            if key <= open_ns:
+                del self._flow_buckets[key]
         self._rebuild()
 
     def frame(self) -> pd.DataFrame:

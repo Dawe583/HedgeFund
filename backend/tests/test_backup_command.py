@@ -135,3 +135,32 @@ def test_paper_snapshot_copies_each_book_and_only_marks_complete_on_success(tmp_
     with pytest.raises(OSError, match="disk full"):
         backup.copy_paper_books(failed, tmp_path)
     assert not (failed / "complete").exists()
+
+
+def test_rotation_keeps_latest_success_and_ignores_other_files(tmp_path, monkeypatch):
+    root = tmp_path / "snapshots"
+    root.mkdir(mode=0o700)
+    old = root / "paper-20260101T000000000000Z"
+    old.mkdir()
+    (old / "complete").touch()
+    unrelated = root / "manual"
+    unrelated.mkdir()
+
+    def fail(directory, state_root):
+        directory.mkdir()
+        raise OSError("disk full")
+
+    monkeypatch.setattr(backup, "copy_paper_books", fail)
+    with pytest.raises(OSError, match="disk full"):
+        backup.rotate_paper_books(root, tmp_path, keep=1)
+    assert set(root.iterdir()) == {old, unrelated}
+
+    def succeed(directory, state_root):
+        directory.mkdir()
+        (directory / "complete").touch()
+
+    monkeypatch.setattr(backup, "copy_paper_books", succeed)
+    backup.rotate_paper_books(root, tmp_path, keep=1)
+    assert not old.exists()
+    assert unrelated.is_dir()
+    assert len(list(root.glob("paper-*/complete"))) == 1

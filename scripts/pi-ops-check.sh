@@ -36,7 +36,7 @@ check_unit() {
   fi
 }
 
-for unit in hedgefund-web hedgefund-engine hedgefund-engine-crypto hedgefund-market-data hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer; do
+for unit in hedgefund-web hedgefund-engine hedgefund-engine-crypto hedgefund-market-data hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer hedgefund-paper-backup.timer; do
   check_unit "$unit"
 done
 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" check_unit hedgefund-engine-tradflow --user
@@ -51,24 +51,38 @@ fi
 # --- engine heartbeat -------------------------------------------------------
 # The engine is healthy when a worker reports running and its heartbeat is
 # fresh. /api/trading/status owns that decision; use the same answer here.
-status=$(curl -fsS -m 8 "http://localhost:$WEB_PORT/api/trading/status?venue=hyperliquid" 2>/dev/null || echo '{}')
-engine=$(printf '%s' "$status" | python3 -c '
+for book in main crypto tradflow; do
+  status=$(curl -fsS -m 8 "http://localhost:$WEB_PORT/api/trading/status?book=$book" 2>/dev/null || echo '{}')
+  engine=$(printf '%s' "$status" | python3 -c '
 import json, sys
 try:
     print(json.load(sys.stdin).get("engine_state", "unknown"))
 except Exception:
     print("unknown")' 2>/dev/null)
-if [ "$engine" = running ]; then
-  log "ok: engine heartbeat fresh (engine_state=running)"
-else
-  critf "engine_state=$engine — heartbeat stale or engine down"
-fi
+  if [ "$engine" = running ]; then
+    log "ok: $book heartbeat fresh (engine_state=running)"
+  else
+    critf "$book engine_state=$engine — heartbeat stale or engine down"
+  fi
+done
 
 # --- backup freshness --------------------------------------------------------
 # stamp: the newest local copy, written by pi-backup.sh. It must be younger
 # than the timer period plus slack (15 min + restart/tick noise).
 root="$HOME/hedgefund-backups"
 now=$(date -u +%s)
+paper_stamp=$(find "$HOME/hedgefund-paper-backups" -mindepth 2 -maxdepth 2 -name complete \
+  -path '*/paper-*/complete' -type f -printf '%T@\n' 2>/dev/null | sort -nr | head -1)
+if [ -z "$paper_stamp" ]; then
+  critf "no completed local paper book snapshot"
+else
+  paper_age=$(( now - ${paper_stamp%%.*} ))
+  if [ "$paper_age" -gt 5400 ]; then
+    critf "newest local paper book snapshot is ${paper_age}s old"
+  else
+    log "ok: newest local paper book snapshot is ${paper_age}s old"
+  fi
+fi
 if [ -f "$root/stamp" ]; then
   age=$(( now - $(cat "$root/stamp") ))
   if [ "$age" -le 2400 ]; then

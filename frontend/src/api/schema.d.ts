@@ -16260,6 +16260,7 @@ export interface operations {
     trading_status_api_trading_status_get: {
         parameters: {
             query?: {
+                book?: ("main" | "crypto" | "tradflow") | null;
                 venue?: "default" | "hyperliquid";
             };
             header?: never;

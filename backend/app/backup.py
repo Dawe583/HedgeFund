@@ -20,8 +20,12 @@ pre-migration copies follow.
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import sys
+import tempfile
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 
 from app.database import _database_file, _sqlite_copy
@@ -66,15 +70,40 @@ def copy_paper_books(directory: Path, state_root: Path) -> None:
     (directory / "complete").touch(exist_ok=False)
 
 
+def rotate_paper_books(root: Path, state_root: Path, *, keep: int = 24) -> None:
+    """Publish a full generation before retiring any previous generation."""
+    if keep < 1:
+        raise ValueError("at least one paper snapshot must be retained")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.is_symlink() or root.stat().st_mode & 0o077:
+        raise ValueError("paper snapshot root must be a private directory")
+    name = datetime.now(UTC).strftime("paper-%Y%m%dT%H%M%S%fZ")
+    with tempfile.TemporaryDirectory(prefix=".pending-", dir=root) as staging:
+        snapshot = Path(staging) / name
+        copy_paper_books(snapshot, state_root)
+        snapshot.rename(root / name)
+    completed = sorted(
+        entry for entry in root.iterdir()
+        if entry.name != name and re.fullmatch(r"paper-\d{8}T\d{12}Z", entry.name)
+        and not entry.is_symlink() and (entry / "complete").is_file()
+    )
+    for expired in completed[:max(0, len(completed) - keep + 1)]:
+        shutil.rmtree(expired)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if len(args) == 3 and args[0] == "--paper":
         copy_paper_books(Path(args[1]), Path(args[2]))
         return 0
+    if len(args) == 3 and args[0] == "--rotate-paper":
+        rotate_paper_books(Path(args[1]), Path(args[2]))
+        return 0
     if len(args) != 1 or args[0] in ("-h", "--help"):
         print(__doc__.strip().splitlines()[0])
         print("usage: python -m app.backup TARGET")
         print("       python -m app.backup --paper TARGET_DIRECTORY STATE_ROOT")
+        print("       python -m app.backup --rotate-paper PRIVATE_ROOT STATE_ROOT")
         return 2 if len(args) != 1 else 0
     copy_database(Path(args[0]))
     return 0

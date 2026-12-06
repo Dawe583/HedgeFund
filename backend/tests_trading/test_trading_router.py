@@ -1024,6 +1024,8 @@ def test_hyperliquid_venue_reads_isolated_book_funding_and_shared_killswitch(cli
         assert st_def["venue"] == "default"
         assert st_def["available_venues"] == ["default", "hyperliquid"]
         assert st_def["engine_state"] == "offline"
+        assert c.get("/api/trading/status?book=main").json()["engine_state"] == "running"
+        assert c.get("/api/trading/status?book=crypto").json()["engine_state"] == "offline"
 
         # Positions: strictly isolated + booked funding_pnl surfaced
         pos_hl = c.get("/api/trading/positions?venue=hyperliquid").json()

@@ -51,5 +51,8 @@ done
 Each book is a consistent SQLite snapshot; the three are not an atomic
 fund-wide transaction. A missing `complete` file means the set is incomplete.
 Do not send these snapshots off-host until the destination and scope are
-approved. Automating retention and exercising a Pi reboot remain separate
-acceptance checks.
+approved. The separate `hedgefund-paper-backup.timer` keeps the latest 24
+completed hourly generations in `~/hedgefund-paper-backups`, outside the
+wealth backup's rsync tree. Install both unit files and verify a manual first
+run before enabling the timer and the updated ops check. Exercising a Pi
+reboot remains a separate acceptance check.

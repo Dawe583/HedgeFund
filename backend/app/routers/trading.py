@@ -579,9 +579,12 @@ def model_registry(db: Session = Depends(get_trading_db)) -> dict:
 @router.get("/status", response_model=TradingStatus)
 def trading_status(
     venue: TradingVenue = Query(default="default"),
-    db: Session | None = Depends(get_venue_db),
+    book: Literal["main", "crypto", "tradflow"] | None = Query(default=None),
+    db: Session | None = Depends(get_chart_book_db),
 ) -> dict:
     """Engine state at a glance; offline is an answer, not a failure."""
+    if book is not None:
+        venue = "hyperliquid"
     available = _available_venues()
     if db is None:
         return {

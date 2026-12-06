@@ -26,9 +26,9 @@ def test_hip3_case_and_orderflow_survive_candle_restage(tmp_path):
         "close": 100.5,
         "volume": 100.0,
     }
-    upsert_candles(session, "xyz:GOLD", "1h", [candle], venue="hyperliquid", instrument_type="xyz_perp")
+    upsert_candles(session, "xyz:GOLD", "1h", [candle], venue="hyperliquid", instrument_type="perp")
     base = {**candle, "trade_count": 10, "source": "hyperliquid_candles"}
-    upsert_orderflow_bars(session, "xyz:GOLD", "1h", [base], venue="hyperliquid", instrument_type="xyz_perp")
+    upsert_orderflow_bars(session, "xyz:GOLD", "1h", [base], venue="hyperliquid", instrument_type="perp")
     measured = {
         **base,
         "buy_volume": 70.0,
@@ -38,9 +38,9 @@ def test_hip3_case_and_orderflow_survive_candle_restage(tmp_path):
         "book_samples": 4,
         "source": "hyperliquid_ws:trades+l2",
     }
-    upsert_orderflow_bars(session, "xyz:GOLD", "1h", [measured], venue="hyperliquid", instrument_type="xyz_perp")
+    upsert_orderflow_bars(session, "xyz:GOLD", "1h", [measured], venue="hyperliquid", instrument_type="perp")
     # A later candle-only refresh must not erase measured signed flow with NULLs.
-    upsert_orderflow_bars(session, "xyz:GOLD", "1h", [base], venue="hyperliquid", instrument_type="xyz_perp")
+    upsert_orderflow_bars(session, "xyz:GOLD", "1h", [base], venue="hyperliquid", instrument_type="perp")
     row = session.scalar(select(OrderFlowBar))
     assert row.symbol == "xyz:GOLD"
     assert row.signed_volume == 50.0
@@ -73,6 +73,59 @@ def test_macro_context_never_uses_availability_from_the_future(tmp_path):
     out = attach_quant_context(frame, session, "xyz:GOLD")
     assert pd.isna(out.iloc[0]["macro_rate_10y"])
     session.close()
+
+
+def test_hyperliquid_perp_funding_is_attached_and_certified(tmp_path):
+    session = session_for(tmp_path)
+    start = dt.datetime(2026, 12, 1, 0)
+    candles = []
+    for hour in range(3):
+        opened = start + dt.timedelta(hours=hour)
+        candles.append({
+            "open_time": opened, "open": 100.0, "high": 101.0,
+            "low": 99.0, "close": 100.5, "volume": 10.0,
+        })
+    upsert_candles(session, "xyz:GOLD", "1h", candles, venue="hyperliquid", instrument_type="perp")
+    from trading.storage import load_candles_df, upsert_funding_rates
+
+    upsert_funding_rates(session, "xyz:GOLD", [
+        {
+            "funding_time": start + dt.timedelta(hours=hour, milliseconds=15),
+            "rate": 0.00001,
+            "mark_price": 100.0,
+        }
+        for hour in range(4)
+    ])
+    frame = load_candles_df(session, "xyz:GOLD", "1h", venue="hyperliquid")
+
+    from trading.funding import COLUMN, funding_coverage_issue, funding_schedule
+    from trading.research import join_funding
+    from trading.kernel import TIMEFRAME_NS
+
+    joined = join_funding(frame, f"sqlite:///{tmp_path}/research.db", "xyz:GOLD", "1h")
+    assert COLUMN in joined
+    assert funding_coverage_issue(joined, funding_schedule(joined), TIMEFRAME_NS["1h"]) is None
+    session.close()
+
+
+def test_hurst_is_computed_in_return_space():
+    import numpy as np
+    from trading.quant_features import add_quant_features
+
+    rng = np.random.default_rng(7)
+    returns = rng.normal(0.0001, 0.001, 130)
+    close = 100 * np.exp(np.cumsum(returns))
+    idx = pd.date_range("2026-01-01", periods=len(close), freq="h", tz="UTC")
+    frame = pd.DataFrame({
+        "open": close, "high": close * 1.001, "low": close * 0.999,
+        "close": close, "volume": 100.0,
+    }, index=idx)
+
+    out = add_quant_features(frame)
+    values = out["hurst_96"].dropna()
+    assert len(values) > 20
+    assert 0.35 < values.median() < 0.65
+    assert values.max() < 0.75
 
 
 def test_external_series_use_conservative_release_lags():

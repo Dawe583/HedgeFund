@@ -68,7 +68,8 @@ def funding_coverage_issue(df: pd.DataFrame, events: list[Settlement], interval_
     gap and a historical regime change cannot safely be told apart. Permit
     minor timestamp jitter, but do not round the timestamps used in P&L.
     """
-    if df.attrs.get("instrument_type") != "perp" or df.empty:
+    instrument_type = str(df.attrs.get("instrument_type") or "")
+    if not (instrument_type == "perp" or instrument_type.endswith("_perp")) or df.empty:
         return None
     if len(events) < 2:
         return "missing settlement history or insufficient events to establish cadence"

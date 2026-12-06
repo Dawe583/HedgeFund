@@ -299,20 +299,45 @@ def attach_quant_context(frame: pd.DataFrame, session: Session, symbol: str) -> 
     return out
 
 
-async def fetch_funding_history_rows(symbol: str, days: int) -> list[dict]:
-    """Historical hourly HIP-3 funding/premium, publicly exposed by venue."""
+async def fetch_funding_history(symbol: str, days: int) -> list[dict]:
+    """Historical hourly HIP-3 funding rows, paginated rather than truncated."""
     end = dt.datetime.now(dt.UTC)
     start = end - dt.timedelta(days=days)
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.post(
-            "https://api.hyperliquid.xyz/info",
-            json={"type": "fundingHistory", "coin": symbol, "startTime": int(start.timestamp() * 1000)},
-        )
-        response.raise_for_status()
+    end_ms = int(end.timestamp() * 1000)
+    cursor_ms = int(start.timestamp() * 1000)
     rows = []
-    for item in response.json():
-        if item.get("coin") != symbol:
-            continue
+    async with httpx.AsyncClient(timeout=30) as client:
+        while cursor_ms < end_ms:
+            response = await client.post(
+                "https://api.hyperliquid.xyz/info",
+                json={
+                    "type": "fundingHistory",
+                    "coin": symbol,
+                    "startTime": cursor_ms,
+                    "endTime": end_ms,
+                },
+            )
+            response.raise_for_status()
+            page = response.json()
+            if not isinstance(page, list):
+                raise ValueError(f"unexpected Hyperliquid funding response for {symbol}")
+            for item in page:
+                if item.get("coin") == symbol:
+                    rows.append(item)
+            if len(page) < 500:
+                break
+            next_cursor = max(int(item["time"]) for item in page) + 1
+            if next_cursor <= cursor_ms:
+                raise ValueError(f"Hyperliquid funding pagination did not advance for {symbol}")
+            cursor_ms = next_cursor
+    dedup = {int(item["time"]): item for item in rows}
+    return [dedup[key] for key in sorted(dedup)]
+
+
+async def fetch_funding_history_rows(symbol: str, days: int) -> list[dict]:
+    """Funding/premium as point-in-time quant series rows."""
+    rows = []
+    for item in await fetch_funding_history(symbol, days):
         stamp = dt.datetime.fromtimestamp(int(item["time"]) / 1000, dt.UTC).replace(tzinfo=None)
         for field, source in (("funding", "fundingRate"), ("premium", "premium")):
             if item.get(source) is None:

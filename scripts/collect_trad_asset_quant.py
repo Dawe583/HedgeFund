@@ -30,7 +30,7 @@ from trading.config import get_settings
 from trading.feeds.hyperliquid import book_features, fetch_candles, parse_l2
 from trading.models import init_schema, make_engine, make_session_factory
 from trading.quant_data import FRED_SERIES, fetch_cot_positioning, fetch_fred_series, fetch_funding_history_rows, fetch_news_attention, fred_rows, upsert_series_points, venue_context_rows
-from trading.storage import upsert_candles, upsert_orderflow_bars
+from trading.storage import upsert_candles, upsert_funding_rates, upsert_orderflow_bars
 
 log = logging.getLogger("collect-trad-asset-quant")
 SYMBOLS = ["xyz:GOLD", "xyz:SILVER", "xyz:XYZ100"]
@@ -115,6 +115,29 @@ async def fetch_asset_contexts(symbols: list[str]) -> dict[str, dict]:
     }
 
 
+def funding_event_rows(funding_rows: list[dict], candles: list[dict]) -> list[dict]:
+    """Convert venue funding history to kernel settlement events.
+
+    Hyperliquid does not expose the historical oracle mark in fundingHistory.
+    As in the live desk, the 1h trade-candle open at the settlement hour is
+    the documented mark approximation; coverage remains explicit downstream.
+    """
+    marks = {
+        int(row["open_time"].timestamp() * 1000) // TF_MS: float(row["open"])
+        for row in candles
+    }
+    out = []
+    for row in funding_rows:
+        if not row["series_key"].endswith(".funding"):
+            continue
+        stamp = row["ts"].replace(tzinfo=dt.UTC)
+        mark = marks.get(int(stamp.timestamp() * 1000) // TF_MS)
+        if mark is None or mark <= 0:
+            continue
+        out.append({"funding_time": row["ts"], "rate": float(row["value"]), "mark_price": mark})
+    return out
+
+
 def merge_flow_rows(candles: list[dict], buckets: dict[dt.datetime, dict]) -> list[dict]:
     """Join measured flow to the total candle volume; never fabricate coverage."""
     candle_by_time = {row["open_time"].replace(tzinfo=None): row for row in candles}
@@ -166,14 +189,18 @@ async def run_once(args) -> None:
             log.info("%s venue context points inserted=%d", symbol, count)
 
         for symbol in symbols:
+            funding_rows = []
             try:
-                funding_rows = await fetch_funding_history_rows(symbol, args.days)
+                # Candle history is hour-floor aligned and can begin up to one
+                # settlement before the precise funding start timestamp; one
+                # extra day keeps the evaluation boundary certifiable.
+                funding_rows = await fetch_funding_history_rows(symbol, args.days + 1)
                 log.info("%s funding history points inserted=%d", symbol, upsert_series_points(session, funding_rows))
             except Exception as exc:
                 log.warning("%s funding history failed: %s", symbol, exc)
             candles = await fetch_candles(symbol, "1h", days=args.days)
             upserted = upsert_candles(
-                session, symbol, "1h", candles, venue="hyperliquid", instrument_type="xyz_perp"
+                session, symbol, "1h", candles, venue="hyperliquid", instrument_type="perp"
             )
             staged = upsert_orderflow_bars(
                 session,
@@ -189,19 +216,23 @@ async def run_once(args) -> None:
                     for row in candles
                 ],
                 venue="hyperliquid",
-                instrument_type="xyz_perp",
+                instrument_type="perp",
             )
-            log.info("%s candles fetched=%d inserted=%d orderflow staged=%d", symbol, len(candles), upserted, staged)
+            funding_inserted = upsert_funding_rates(session, symbol, funding_event_rows(funding_rows, candles))
+            log.info(
+                "%s candles fetched=%d inserted=%d orderflow staged=%d funding events=%d",
+                symbol, len(candles), upserted, staged, funding_inserted,
+            )
 
         if args.flow_seconds > 0:
             collected = await asyncio.gather(*(collect_flow(symbol, args.flow_seconds) for symbol in symbols))
             # Refresh candles after collection so the most recently closed bar is available.
             for symbol, buckets in zip(symbols, collected):
                 candles = await fetch_candles(symbol, "1h", days=2)
-                upsert_candles(session, symbol, "1h", candles, venue="hyperliquid", instrument_type="xyz_perp")
+                upsert_candles(session, symbol, "1h", candles, venue="hyperliquid", instrument_type="perp")
                 rows = merge_flow_rows(candles, buckets)
                 written = upsert_orderflow_bars(
-                    session, symbol, "1h", rows, venue="hyperliquid", instrument_type="xyz_perp"
+                    session, symbol, "1h", rows, venue="hyperliquid", instrument_type="perp"
                 )
                 log.info("%s signed buckets measured=%d writable=%d written=%d", symbol, len(buckets), len(rows), written)
 

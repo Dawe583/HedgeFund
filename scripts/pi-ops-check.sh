@@ -24,14 +24,22 @@ warn() { log "WARN: $*"; }
 critf() { log "CRIT: $*"; crit=1; }
 
 # --- services ---------------------------------------------------------------
-for unit in hedgefund-web hedgefund-engine hedgefund-market-data hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer; do
-  state=$(systemctl is-active "$unit" 2>/dev/null || echo unknown)
+check_unit() {
+  unit=$1
+  shift
+  state=$(systemctl "$@" is-active "$unit" 2>/dev/null)
   if [ "$state" = active ]; then
-    log "ok: $unit is active"
+    restarts=$(systemctl "$@" show "$unit" --property=NRestarts --value 2>/dev/null)
+    log "ok: $unit is active (restarts=${restarts:-n/a})"
   else
-    critf "$unit is $state"
+    critf "$unit is ${state:-unknown}"
   fi
+}
+
+for unit in hedgefund-web hedgefund-engine hedgefund-engine-crypto hedgefund-market-data hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer; do
+  check_unit "$unit"
 done
+XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" check_unit hedgefund-engine-tradflow --user
 
 # --- web health -------------------------------------------------------------
 if curl -fsS -m 8 "http://localhost:$WEB_PORT/api/health" >/dev/null 2>&1; then
@@ -43,7 +51,7 @@ fi
 # --- engine heartbeat -------------------------------------------------------
 # The engine is healthy when a worker reports running and its heartbeat is
 # fresh. /api/trading/status owns that decision; use the same answer here.
-status=$(curl -fsS -m 8 "http://localhost:$WEB_PORT/api/trading/status" 2>/dev/null || echo '{}')
+status=$(curl -fsS -m 8 "http://localhost:$WEB_PORT/api/trading/status?venue=hyperliquid" 2>/dev/null || echo '{}')
 engine=$(printf '%s' "$status" | python3 -c '
 import json, sys
 try:

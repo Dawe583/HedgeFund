@@ -29,3 +29,27 @@ control, not a source of alpha.
 
 Order of work: recovery and reconciliation first; capture the tick tape in
 parallel; validate strategies only after enough clean evidence accumulates.
+
+## Local paper restore drill
+
+Run from the backend directory on the Pi, with the parent target directory
+private to the service user. Do not point the target at a running book.
+
+```sh
+umask 077
+mkdir -p "$HOME/hedgefund-paper-drill"
+snapshot="$HOME/hedgefund-paper-drill/$(date -u +%Y%m%dT%H%M%SZ)"
+uv run --no-sync python -m app.backup --paper "$snapshot" "$HOME/HedgeFund/backend"
+test -f "$snapshot/complete"
+for book in main crypto tradflow; do
+  test "$(sqlite3 -batch -readonly "$snapshot/$book.db" 'PRAGMA integrity_check;')" = ok || exit 1
+  sqlite3 -batch -readonly "$snapshot/$book.db" \
+    'SELECT count(*) FROM open_positions; SELECT count(*) FROM trades;'
+done
+```
+
+Each book is a consistent SQLite snapshot; the three are not an atomic
+fund-wide transaction. A missing `complete` file means the set is incomplete.
+Do not send these snapshots off-host until the destination and scope are
+approved. Automating retention and exercising a Pi reboot remain separate
+acceptance checks.

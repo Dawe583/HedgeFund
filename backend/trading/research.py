@@ -454,10 +454,13 @@ def trades_to_records(trades: list[dict], symbol: str) -> list[TradeRecord]:
 
 
 def join_funding(df: pd.DataFrame, research_db: str, symbol: str, timeframe: str) -> pd.DataFrame:
-    """Attach Binance USD-M settlement history only to that venue's perps."""
-    if FUNDING_COLUMN in df or df.empty or (
-        df.attrs.get("instrument_type"), df.attrs.get("venue")
-    ) != ("perp", "binance-usdm"):
+    """Attach settlement history only to perpetual venues whose tape it belongs to."""
+    if FUNDING_COLUMN in df or df.empty:
+        return df
+    instrument_type = df.attrs.get("instrument_type")
+    venue = df.attrs.get("venue")
+    is_perp = instrument_type == "perp" or str(instrument_type).endswith("_perp")
+    if not is_perp or venue not in ("binance-usdm", "hyperliquid"):
         return df
     engine = make_engine(research_db)
     try:

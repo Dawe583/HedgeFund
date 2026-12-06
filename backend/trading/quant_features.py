@@ -103,7 +103,11 @@ def add_quant_features(out: pd.DataFrame) -> pd.DataFrame:
     log_lc = np.log(low / close.replace(0, np.nan))
     rs = log_ho * log_hc + log_lo * log_lc
     out["rv_rogers_satchell"] = np.sqrt(rs.rolling(48).mean().clip(lower=0))
-    out["hurst_96"] = close.rolling(96).apply(_hurst_window, raw=True)
+    # Hurst is a memory statistic of returns, not price levels: applying
+    # rescaled range directly to a nonstationary close makes ordinary trends
+    # look permanently persistent and can veto nearly every absorption entry.
+    log_returns = np.log(close / close.shift(1).replace(0, np.nan))
+    out["hurst_96"] = log_returns.rolling(96).apply(_hurst_window, raw=True)
 
     # External macro/context inputs are slow-moving observations attached by
     # availability time. Their 24h changes are causal and comparable across assets.

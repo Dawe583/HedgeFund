@@ -185,7 +185,7 @@ def make_orderflow_writer(symbol: str, timeframe: str, research_db: str):
         try:
             measured = {**row, "open_time": open_time, "source": "hyperliquid_live:trades+l1"}
             upsert_orderflow_bars(
-                session, symbol, timeframe, [measured], venue="hyperliquid", instrument_type="xyz_perp"
+                session, symbol, timeframe, [measured], venue="hyperliquid", instrument_type="perp"
             )
         finally:
             session.close()

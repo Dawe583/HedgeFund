@@ -11,7 +11,10 @@ The usable keyless source is Hyperliquid's public HIP-3 API:
 - exact markets: `xyz:GOLD`, `xyz:SILVER`, `xyz:XYZ100` (the XYZ US-100 index,
   used here as the Nasdaq-100 proxy);
 - REST candles include OHLCV and trade count;
-- `fundingHistory` exposes hourly funding and premium history;
+- paginated `fundingHistory` exposes hourly funding and premium history; the
+  collector also writes kernel funding-settlement events. Because the endpoint
+  does not expose the historical oracle mark, the mark approximation is the
+  hourly trade-candle open at the settlement hour, matching the live desk;
 - public websockets expose trades with buyer/seller aggressor and L2 books;
 - Nautilus live quote/trade ticks expose top-of-book execution telemetry.
 
@@ -21,6 +24,15 @@ CVD. Signed flow, coverage and book state accrue only from the moment the
 collector/desk starts. This means honest Phase-A/B validation is forward-only;
 the implementation must not claim validation before enough measured history
 exists.
+
+A second validation constraint is execution ordering. Hyperliquid funding
+settles hourly, while kernel protective exits are stamped at the containing
+candle close. On a 1h tape every protective exit shares its bar with at least
+one settlement, so the existing fail-closed funding validation can mark the run
+untestable even when funding coverage is complete. A finer execution tape
+shrinks that ambiguity window but does not eliminate it; certifiable validation
+needs sufficiently fine execution evidence or a deliberately documented
+boundary-ordering model, never silent omission of funding.
 
 ## Implemented collection
 

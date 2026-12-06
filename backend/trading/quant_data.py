@@ -26,24 +26,24 @@ FRED_BASE = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 
 # Free FRED series covering rates, real rates, inflation expectations, money
 # market liquidity, credit, broad dollar, growth/inflation and labour macro.
-FRED_SERIES: dict[str, dict[str, str]] = {
+FRED_SERIES: dict[str, dict[str, object]] = {
     "macro.rate.3m": {"fred": "DGS3MO", "unit": "pct"},
     "macro.rate.2y": {"fred": "DGS2", "unit": "pct"},
     "macro.rate.10y": {"fred": "DGS10", "unit": "pct"},
     "macro.rate.30y": {"fred": "DGS30", "unit": "pct"},
     "macro.real.10y": {"fred": "DFII10", "unit": "pct"},
     "macro.inflation.breakeven10y": {"fred": "T10YIE", "unit": "pct"},
-    "macro.money.sofr": {"fred": "SOFR", "unit": "pct"},
-    "macro.money.rrp": {"fred": "RRPONTSYD", "unit": "usd_bn"},
-    "macro.credit.hy_oas": {"fred": "BAMLH0A0HYM2", "unit": "pct"},
-    "macro.credit.ig_oas": {"fred": "BAMLC0A0CM", "unit": "pct"},
-    "macro.financial_conditions": {"fred": "NFCI", "unit": "index"},
-    "macro.dollar.broad": {"fred": "DTWEXBGS", "unit": "index"},
-    "macro.growth.industrial_production": {"fred": "INDPRO", "unit": "index"},
-    "macro.inflation.cpi": {"fred": "CPIAUCSL", "unit": "index"},
-    "macro.inflation.pce": {"fred": "PCEPI", "unit": "index"},
-    "macro.labour.unemployment": {"fred": "UNRATE", "unit": "pct"},
-    "macro.labour.payrolls": {"fred": "PAYEMS", "unit": "thousands"},
+    "macro.money.sofr": {"fred": "SOFR", "unit": "pct", "lag_hours": 48},
+    "macro.money.rrp": {"fred": "RRPONTSYD", "unit": "usd_bn", "lag_hours": 48},
+    "macro.credit.hy_oas": {"fred": "BAMLH0A0HYM2", "unit": "pct", "lag_hours": 48},
+    "macro.credit.ig_oas": {"fred": "BAMLC0A0CM", "unit": "pct", "lag_hours": 48},
+    "macro.financial_conditions": {"fred": "NFCI", "unit": "index", "lag_hours": 240},
+    "macro.dollar.broad": {"fred": "DTWEXBGS", "unit": "index", "lag_hours": 192},
+    "macro.growth.industrial_production": {"fred": "INDPRO", "unit": "index", "lag_hours": 1080},
+    "macro.inflation.cpi": {"fred": "CPIAUCSL", "unit": "index", "lag_hours": 1080},
+    "macro.inflation.pce": {"fred": "PCEPI", "unit": "index", "lag_hours": 1080},
+    "macro.labour.unemployment": {"fred": "UNRATE", "unit": "pct", "lag_hours": 960},
+    "macro.labour.payrolls": {"fred": "PAYEMS", "unit": "thousands", "lag_hours": 960},
     "volatility.vix": {"fred": "VIXCLS", "unit": "index"},
     "volatility.vxn": {"fred": "VXNCLS", "unit": "index"},
 }
@@ -123,9 +123,9 @@ async def fetch_fred_series(series_id: str, start: dt.date, end: dt.date | None 
     return frame.dropna()
 
 
-def fred_rows(series_key: str, frame: pd.DataFrame, *, lag_hours: int = 36) -> list[dict]:
+def fred_rows(series_key: str, frame: pd.DataFrame, *, lag_hours: int | None = None) -> list[dict]:
     meta = FRED_SERIES[series_key]
-    lag = pd.Timedelta(hours=lag_hours)
+    lag = pd.Timedelta(hours=lag_hours if lag_hours is not None else int(meta.get("lag_hours", 36)))
     return [
         {
             "series_key": series_key,
@@ -193,8 +193,9 @@ async def fetch_cot_positioning() -> list[dict]:
     """Current weekly CFTC COT positioning, keyless public CSV.
 
     The report is published weekly for Tuesday positions. We conservatively
-    make it available two days after its nominal date; the exact publication
-    hour is not represented in the text file.
+    make it available Friday evening UTC, three days after its nominal Tuesday
+    date plus a publication-margin buffer; the exact publication hour is not
+    represented in the text file.
     """
     rows: list[dict] = []
     async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers={"user-agent": "Mozilla/5.0"}) as client:
@@ -214,7 +215,7 @@ async def fetch_cot_positioning() -> list[dict]:
             rows.append({
                 "series_key": f"cot.{asset}.spec_net_oi",
                 "ts": stamp,
-                "available_time": (report_date + pd.Timedelta(days=2)).to_pydatetime().replace(tzinfo=None),
+                "available_time": (report_date + pd.Timedelta(days=3, hours=22)).to_pydatetime().replace(tzinfo=None),
                 "value": net,
                 "source": f"cftc:{spec['file']}:{spec['match']}",
                 "unit": "net_positions_per_oi",
@@ -222,7 +223,7 @@ async def fetch_cot_positioning() -> list[dict]:
             rows.append({
                 "series_key": f"cot.{asset}.open_interest",
                 "ts": stamp,
-                "available_time": (report_date + pd.Timedelta(days=2)).to_pydatetime().replace(tzinfo=None),
+                "available_time": (report_date + pd.Timedelta(days=3, hours=22)).to_pydatetime().replace(tzinfo=None),
                 "value": open_interest,
                 "source": f"cftc:{spec['file']}:{spec['match']}",
                 "unit": "contracts",
@@ -319,7 +320,7 @@ async def fetch_funding_history_rows(symbol: str, days: int) -> list[dict]:
             rows.append({
                 "series_key": f"venue.hyperliquid.{symbol}.{field}",
                 "ts": stamp,
-                "available_time": stamp,
+                "available_time": stamp + dt.timedelta(minutes=1),
                 "value": float(item[source]),
                 "source": "hyperliquid:fundingHistory",
                 "unit": "native",

@@ -48,9 +48,11 @@ It collects, without keys:
 | News attention/NLP | Google News RSS | 24h headline count and transparent lexicon sentiment |
 
 Every external point has both `ts` and `available_time`; research and the live
-frame use `available_time <= bar_open`. FRED observations lag their nominal
-timestamps by 36h and COT by two days, so the engine does not use revisions or
-unpublished data.
+frame use `available_time <= bar_open`. FRED observations use series-specific
+publication lags (36h for same/next-day market series, longer for credit,
+weekly and monthly releases), COT is usable only after Friday-evening
+publication, and venue funding is delayed past the settlement boundary, so the
+engine does not use revisions or unpublished data.
 
 ## How the engine uses the requested categories
 

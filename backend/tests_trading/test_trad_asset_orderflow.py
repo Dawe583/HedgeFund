@@ -75,6 +75,16 @@ def test_macro_context_never_uses_availability_from_the_future(tmp_path):
     session.close()
 
 
+def test_external_series_use_conservative_release_lags():
+    from trading.quant_data import fred_rows
+
+    frame = pd.DataFrame({"ts": [pd.Timestamp("2026-12-01", tz="UTC")], "value": [1.0]})
+    weekly = fred_rows("macro.financial_conditions", frame)[0]
+    daily = fred_rows("macro.rate.10y", frame)[0]
+    assert weekly["available_time"] - weekly["ts"] >= dt.timedelta(days=10)
+    assert daily["available_time"] - daily["ts"] >= dt.timedelta(hours=36)
+
+
 def flow_frame(signed_volume=-100.0, coverage=0.9):
     n = 120
     return pd.DataFrame({

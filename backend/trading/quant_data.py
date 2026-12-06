@@ -285,7 +285,15 @@ def attach_quant_context(frame: pd.DataFrame, session: Session, symbol: str) -> 
             key = f"news.{cot_asset}.{metric}"
             out = _merge_asof(out, load_series_frame(session, key), f"news_{metric}")
     upper = symbol.upper()
-    out["asset_class"] = "precious_metal" if any(x in upper for x in ("GOLD", "SILVER")) else "equity_index"
+    if any(x in upper for x in ("GOLD", "SILVER")):
+        asset_class = "precious_metal"
+    elif "XYZ100" in upper or "NASDAQ" in upper or "NDX" in upper:
+        asset_class = "equity_index"
+    elif upper.endswith("USDT") or upper.endswith("USD") or ":" in upper:
+        asset_class = "crypto"
+    else:
+        asset_class = ""
+    out["asset_class"] = asset_class
     out.attrs.update(frame.attrs)
     return out
 

@@ -42,6 +42,7 @@ def _hurst_window(values: np.ndarray) -> float:
 
 def add_quant_features(out: pd.DataFrame) -> pd.DataFrame:
     """Add market, volatility, trend-memory and external-context features."""
+    original_attrs = dict(out.attrs)
     close = out["close"].astype(float)
     high = out["high"].astype(float)
     low = out["low"].astype(float)
@@ -123,4 +124,7 @@ def add_quant_features(out: pd.DataFrame) -> pd.DataFrame:
             additions[f"{column}_z96"] = (rolling - rolling.rolling(96).mean()) / rolling.rolling(96).std()
     if additions:
         out = pd.concat([out, pd.DataFrame(additions, index=out.index)], axis=1)
+    # pandas concat does not propagate attrs; venue/instrument provenance is
+    # what lets funding certification distinguish a perp tape from cash equity.
+    out.attrs.update(original_attrs)
     return out

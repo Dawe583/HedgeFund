@@ -6,7 +6,14 @@ from sqlalchemy import select
 from trading.bots.trad_asset_orderflow import TradAssetOrderFlow
 from trading.models import OrderFlowBar, init_schema, make_engine, make_session_factory
 from trading.quant_data import upsert_series_points, attach_quant_context
-from trading.storage import attach_orderflow, upsert_candles, upsert_orderflow_bars
+from trading.storage import (
+    attach_orderflow,
+    certify_orderflow_event_tape,
+    load_orderflow_events_df,
+    upsert_candles,
+    upsert_orderflow_bars,
+    upsert_orderflow_events,
+)
 
 
 def session_for(tmp_path):
@@ -196,3 +203,139 @@ def test_live_frame_carries_signed_trade_and_quote_flow():
     assert row["trade_count"] == 2
     assert row["book_samples"] == 1
     assert row["book_spread_bps"] > 0
+
+
+def test_execution_tape_is_idempotent_and_certifies_exact_bars(tmp_path):
+    session = session_for(tmp_path)
+    opened = dt.datetime(2026, 1, 1, 0)
+    start_ns = int(pd.Timestamp(opened, tz="UTC").value)
+    hour_ns = 3_600_000_000_000
+    upsert_candles(
+        session, "xyz:GOLD", "1h",
+        [{
+            "open_time": opened + dt.timedelta(hours=hour), "open": 100.0, "high": 101.0,
+            "low": 99.0, "close": 100.0, "volume": 3.0,
+        } for hour in range(2)],
+        venue="hyperliquid", instrument_type="perp",
+    )
+    upsert_orderflow_bars(
+        session, "xyz:GOLD", "1h",
+        [{"open_time": opened, "volume": 3.0, "trade_count": 2, "source": "hyperliquid_candles"}],
+        venue="hyperliquid", instrument_type="perp",
+    )
+    rows = [
+        {"ts_event": start_ns + 1, "price": 100.0, "size": 1.0, "side": "buyer", "event_key": "t-1"},
+        {"ts_event": start_ns + 2, "price": 100.0, "size": 2.0, "side": "seller", "event_key": "t-2"},
+    ]
+    assert upsert_orderflow_events(session, "xyz:GOLD", rows, venue="hyperliquid", instrument_type="perp") == 2
+    assert upsert_orderflow_events(session, "xyz:GOLD", rows, venue="hyperliquid", instrument_type="perp") == 0
+
+    stored = load_orderflow_events_df(
+        session, "xyz:GOLD", venue="hyperliquid", start_ns=start_ns, end_ns=start_ns + hour_ns
+    )
+    assert list(stored["event_key"]) == ["t-1", "t-2"]
+    result = certify_orderflow_event_tape(
+        session, "xyz:GOLD", "1h", venue="hyperliquid",
+        start_ns=start_ns, end_ns=start_ns + hour_ns,
+    )
+    assert result["certified"] is True
+    assert result["certified_bars"] == 1
+    assert result["events"] == 2
+
+    # One duplicated venue message is idempotent, but a missing raw fill changes
+    # the certified count and must keep the tape unusable for exact validation.
+    result = certify_orderflow_event_tape(
+        session, "xyz:GOLD", "1h", venue="hyperliquid",
+        start_ns=start_ns, end_ns=start_ns + 2 * hour_ns,
+    )
+    assert result["certified"] is False
+    assert "complete grid" in result["reason"]
+
+    upsert_orderflow_bars(
+        session, "xyz:GOLD", "1h",
+        [{"open_time": opened + dt.timedelta(hours=1), "volume": 1.0, "trade_count": 1}],
+        venue="hyperliquid", instrument_type="perp",
+    )
+    result = certify_orderflow_event_tape(
+        session, "xyz:GOLD", "1h", venue="hyperliquid",
+        start_ns=start_ns, end_ns=start_ns + 2 * hour_ns,
+    )
+    assert result["certified"] is False
+    assert result["bars"] == 2 and result["certified_bars"] == 1
+    session.close()
+
+
+def test_research_loads_only_a_certified_tick_tape(tmp_path):
+    session = session_for(tmp_path)
+    opened = dt.datetime(2026, 1, 1, 0)
+    start_ns = int(pd.Timestamp(opened, tz="UTC").value)
+    hour_ns = 3_600_000_000_000
+    upsert_candles(
+        session, "xyz:GOLD", "1h",
+        [{"open_time": opened, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 3.0}],
+        venue="hyperliquid", instrument_type="perp",
+    )
+    upsert_orderflow_bars(
+        session, "xyz:GOLD", "1h",
+        [{"open_time": opened, "volume": 3.0, "trade_count": 2}],
+        venue="hyperliquid", instrument_type="perp",
+    )
+    upsert_orderflow_events(
+        session, "xyz:GOLD",
+        [
+            {"ts_event": start_ns + 1, "price": 100.0, "size": 1.0, "side": "buyer", "event_key": "t-1"},
+            {"ts_event": start_ns + 2, "price": 100.0, "size": 2.0, "side": "seller", "event_key": "t-2"},
+        ],
+        venue="hyperliquid", instrument_type="perp",
+    )
+    session.close()
+
+    from trading.research import load_certified_tick_tape
+
+    db = f"sqlite:///{tmp_path}/research.db"
+    events, certification = load_certified_tick_tape(
+        db, "xyz:GOLD", "1h", "hyperliquid", start_ns, start_ns + hour_ns
+    )
+    assert certification["certified"] is True
+    assert events is not None and len(events) == 2
+
+    events, certification = load_certified_tick_tape(
+        db, "xyz:GOLD", "1h", "hyperliquid", start_ns, start_ns + 2 * hour_ns
+    )
+    assert events is None
+    assert certification["certified"] is False
+
+
+def test_live_frame_writes_raw_tick_before_aggregating_it():
+    from trading.desk.frame import IncrementalFrame
+
+    written = []
+    flushed = []
+
+    def write(event):
+        written.append(event)
+
+    write.flush = lambda: flushed.append(len(written))
+    hour_ns = 3_600_000_000_000
+    frame = IncrementalFrame(interval_ns=hour_ns, flow_event_writer=write)
+    open_ns = 1_800_000_000_000_000_000 // hour_ns * hour_ns
+    frame.add_trade_flow(open_ns + 1, 7.0, True, price=100.5, event_key="t-1")
+
+    assert written == [{
+        "ts_event": open_ns + 1,
+        "event_type": "trade",
+        "price": 100.5,
+        "size": 7.0,
+        "side": "buyer",
+        "event_key": "t-1",
+        "source": "hyperliquid_live:trades",
+    }]
+
+    class Bar:
+        open = high = close = 100.5
+        low = 100.0
+        volume = 7.0
+        ts_event = open_ns
+
+    frame.on_bar_close(Bar())
+    assert flushed == [1]

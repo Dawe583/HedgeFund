@@ -75,6 +75,7 @@ def random_entries_test(
     min_hold: int = 4,
     exec_df=None,
     exec_timeframe: str | None = None,
+    exec_ticks=None,
 ) -> dict:
     """Run the candidate and the matched random-entry control on the same
     frame. Returns the candidate's Sharpe, the control distribution, and
@@ -90,7 +91,7 @@ def random_entries_test(
     rng = np.random.default_rng(seed)
 
     actual = run_kernel_backtest(df, candidate_instance, cfg, timeframe, symbol=symbol,
-                                 exec_df=exec_df, exec_timeframe=exec_timeframe)
+                                 exec_df=exec_df, exec_timeframe=exec_timeframe, exec_ticks=exec_ticks)
     actual_sharpe = float(actual.metrics.get("sharpe", 0.0))
     trades = actual.trades
     if len(trades) < 5:
@@ -152,7 +153,7 @@ def random_entries_test(
             holds_map[b] = int(perm_holds[j % len(perm_holds)])
         control = _RandomControl(entries, holds_map, stop_atr, tp_rr)
         sim = run_kernel_backtest(df, control, cfg, timeframe, symbol=symbol,
-                                  exec_df=exec_df, exec_timeframe=exec_timeframe)
+                                  exec_df=exec_df, exec_timeframe=exec_timeframe, exec_ticks=exec_ticks)
         sim_sharpes.append(float(sim.metrics.get("sharpe", 0.0)))
 
     arr = np.array(sim_sharpes)

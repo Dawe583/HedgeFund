@@ -99,6 +99,39 @@ class OrderFlowBar(Base):
     )
 
 
+class OrderFlowEvent(Base):
+    """One forward-collected execution-tape event beside the aggregated flow bars.
+
+    Trade rows are the exact evidence candle OHLC cannot supply: when the market
+    traded, at which price, how much, and which side initiated when the venue
+    publishes it. `ts_event` is epoch nanoseconds because funding ordering is a
+    millisecond-precision question and SQLite datetimes round-trip coarsely.
+    `event_key` is the venue trade id/hash when available, otherwise a stable
+    digest of the observation, so collectors can restart without duplicating
+    evidence. Absence of rows is missing evidence — never zero market activity.
+    """
+
+    __tablename__ = "orderflow_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32))
+    venue: Mapped[str] = mapped_column(String(32), default="")
+    instrument_type: Mapped[str] = mapped_column(String(16), default="")
+    ts_event: Mapped[int] = mapped_column(Integer, index=True)  # epoch ns
+    event_type: Mapped[str] = mapped_column(String(16), default="trade")
+    price: Mapped[float] = mapped_column(Float)
+    size: Mapped[float] = mapped_column(Float)
+    side: Mapped[str | None] = mapped_column(String(8), nullable=True)  # buyer | seller
+    event_key: Mapped[str] = mapped_column(String(128))
+    source: Mapped[str] = mapped_column(String(48), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    __table_args__ = (
+        Index("ix_orderflow_events_unique", "symbol", "venue", "event_type", "event_key", unique=True),
+        Index("ix_orderflow_events_series_time", "symbol", "venue", "event_type", "ts_event"),
+    )
+
+
 class QuantSeriesPoint(Base):
     """Point-in-time external quant input used by research engines.
 

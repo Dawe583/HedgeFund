@@ -56,7 +56,14 @@ from trading.models import (
     make_session_factory,
 )
 from trading.quant_data import attach_quant_context
-from trading.storage import attach_orderflow, instrument_for_venue, load_candles_df, upsert_candles
+from trading.storage import (
+    attach_orderflow,
+    certify_orderflow_event_tape,
+    instrument_for_venue,
+    load_candles_df,
+    load_orderflow_events_df,
+    upsert_candles,
+)
 from trading.validation import bootstrap_sharpe_ci, monte_carlo_test, walk_forward_analysis
 from trading.validation.models import TradeRecord
 
@@ -547,6 +554,43 @@ def exec_covering(tape: pd.DataFrame | None, window: pd.DataFrame, timeframe: st
 
 
 
+def load_certified_tick_tape(
+    research_db: str,
+    symbol: str,
+    timeframe: str,
+    venue: str | None,
+    start_ns: int,
+    end_ns: int,
+) -> tuple[pd.DataFrame | None, dict]:
+    """Load the execution tape only when it reconciles as complete evidence.
+
+    The certification window is measured in whole signal bars. The tape is not
+    partially trusted: one bar whose websocket collection cannot reconcile to
+    the venue's official trade count/volume means no exact execution mode for
+    that validation window, preserving the fail-closed OHLC funding check.
+    """
+    if not venue:
+        return None, {"certified": False, "reason": "candle venue unknown"}
+    engine = make_engine(research_db)
+    try:
+        sf = make_session_factory(engine)
+        with sf() as session:
+            canonical = canonical_symbol(symbol)
+            certification = certify_orderflow_event_tape(
+                session, canonical, timeframe, venue=venue, start_ns=start_ns, end_ns=end_ns,
+            )
+            if not certification.get("certified"):
+                return None, certification
+            events = load_orderflow_events_df(
+                session, canonical, venue=venue, start_ns=start_ns, end_ns=end_ns, event_type="trade",
+            )
+    finally:
+        engine.dispose()
+    if events.empty:
+        return None, {**certification, "certified": False, "reason": "certified window contains no trade events"}
+    return events, certification
+
+
 def validate_core(
     strategy,
     bot_key: str,
@@ -632,30 +676,39 @@ def validate_core(
         )
     exec_note: str | None = None
     exec_df = exec_tf = None
-    tape, tape_tf = load_exec_frame(research_db, symbol, timeframe, df.attrs.get("venue"))
-    if exec_covering(tape, df, timeframe):
-        # the exec span must reach the last signal CLOSE, not just the last
-        # open: FineExecutionFrame validates end coverage on close instants,
-        # and the revealing close of the final coarse bar is the close after
-        # its final fine bar. Trailing rows beyond it are harmless — the
-        # kernel records post-window fills without booking them.
-        end_ns = df.index[-1].value + TIMEFRAME_NS[timeframe]
-        tape_ns = tape.index.values.astype("datetime64[ns]").view("int64")
-        span = tape[(tape_ns >= df.index[0].value) & (tape_ns < end_ns)]
-        span.attrs.update(tape.attrs)
-        exec_df, exec_tf = span, tape_tf
+    exec_ticks = None
+    window_start_ns = int(df.index[0].value)
+    window_end_ns = int(df.index[-1].value) + TIMEFRAME_NS[timeframe]
+    exec_ticks, tick_certification = load_certified_tick_tape(
+        research_db, symbol, timeframe, df.attrs.get("venue"), window_start_ns, window_end_ns,
+    )
+    if exec_ticks is not None:
+        exec_note = None
     else:
-        if TIMEFRAME_NS[EXEC_TIMEFRAME] >= TIMEFRAME_NS[timeframe]:
-            exec_note = (
-                f"exec_floor: the signal timeframe is already {EXEC_TIMEFRAME}-fine — "
-                "the store holds no finer tape, so this run is at the execution floor"
-            )
+        tape, tape_tf = load_exec_frame(research_db, symbol, timeframe, df.attrs.get("venue"))
+        if exec_covering(tape, df, timeframe):
+            # the exec span must reach the last signal CLOSE, not just the last
+            # open: FineExecutionFrame validates end coverage on close instants,
+            # and the revealing close of the final coarse bar is the close after
+            # its final fine bar. Trailing rows beyond it are harmless — the
+            # kernel records post-window fills without booking them.
+            end_ns = df.index[-1].value + TIMEFRAME_NS[timeframe]
+            tape_ns = tape.index.values.astype("datetime64[ns]").view("int64")
+            span = tape[(tape_ns >= df.index[0].value) & (tape_ns < end_ns)]
+            span.attrs.update(tape.attrs)
+            exec_df, exec_tf = span, tape_tf
         else:
-            exec_note = (
-                "exec_fallback: no covering fine tape — protective exits fill at "
-                "coarse closes and the settlement ambiguity window stays coarse-wide"
-            )
-            log.warning("validate_core: %s %s %s", symbol, timeframe, exec_note)
+            if TIMEFRAME_NS[EXEC_TIMEFRAME] >= TIMEFRAME_NS[timeframe]:
+                exec_note = (
+                    f"exec_floor: the signal timeframe is already {EXEC_TIMEFRAME}-fine — "
+                    "the store holds no finer tape, so this run is at the execution floor"
+                )
+            else:
+                exec_note = (
+                    "exec_fallback: no covering fine tape — protective exits fill at "
+                    "coarse closes and the settlement ambiguity window stays coarse-wide"
+                )
+                log.warning("validate_core: %s %s %s", symbol, timeframe, exec_note)
 
     bars_per_year = BarsPerYear.get(timeframe, 8_760)
     if cfg is not None and (risk_profile is not None or approved_leverage is not None):
@@ -682,7 +735,7 @@ def validate_core(
         }
     result = run_kernel_backtest(
         df, strategy, cfg, timeframe, symbol=canonical_symbol(symbol),
-        exec_df=exec_df, exec_timeframe=exec_tf,
+        exec_df=exec_df, exec_timeframe=exec_tf, exec_ticks=exec_ticks,
     )
 
     records = trades_to_records(result.trades, canonical_symbol(symbol))
@@ -701,9 +754,10 @@ def validate_core(
         # is the wiring's: what tape was offered, what mode ran, and any
         # degradation stated in words.
         "execution": {
-            "mode": "fine" if exec_df is not None else "coarse",
+            "mode": "certified_ticks" if exec_ticks is not None else ("fine" if exec_df is not None else "coarse"),
             "timeframe": exec_tf,
             "note": exec_note,
+            "tick_certification": tick_certification,
             **(result.metrics.get("execution_stream") or {}),
         },
     }
@@ -735,7 +789,7 @@ def validate_core(
 
             entries_null = random_entries_test(
                 df, strategy, cfg, timeframe, seed=seed, symbol=canonical_symbol(symbol),
-                exec_df=exec_df, exec_timeframe=exec_tf,
+                exec_df=exec_df, exec_timeframe=exec_tf, exec_ticks=exec_ticks,
             )
             validation_payload["entries_null"] = entries_null
             p_entries = entries_null.get("p_value_entries")

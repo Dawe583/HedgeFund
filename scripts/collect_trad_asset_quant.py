@@ -30,7 +30,7 @@ from trading.config import get_settings
 from trading.feeds.hyperliquid import book_features, fetch_candles, parse_l2
 from trading.models import init_schema, make_engine, make_session_factory
 from trading.quant_data import FRED_SERIES, fetch_cot_positioning, fetch_fred_series, fetch_funding_history_rows, fetch_news_attention, fred_rows, upsert_series_points, venue_context_rows
-from trading.storage import upsert_candles, upsert_funding_rates, upsert_orderflow_bars
+from trading.storage import upsert_candles, upsert_funding_rates, upsert_orderflow_bars, upsert_orderflow_events
 
 log = logging.getLogger("collect-trad-asset-quant")
 SYMBOLS = ["xyz:GOLD", "xyz:SILVER", "xyz:XYZ100"]
@@ -41,8 +41,14 @@ def bucket_start(ms: int) -> dt.datetime:
     return dt.datetime.fromtimestamp((ms // TF_MS) * TF_MS / 1000, dt.UTC).replace(tzinfo=None)
 
 
-async def collect_flow(symbol: str, seconds: int) -> dict[dt.datetime, dict]:
-    """Collect signed trades and L2 snapshots into closed hourly buckets."""
+async def collect_flow(symbol: str, seconds: int, session=None) -> dict[dt.datetime, dict]:
+    """Collect signed trades and L2 snapshots into closed hourly buckets.
+
+    Every raw trade is also appended to `orderflow_events` in batches. The
+    aggregate remains the feature input; the raw tape is the execution-ordering
+    evidence funding validation needs. Events lost to a crash or disconnect are
+    not backfilled or estimated — they make the containing bar uncertifiable.
+    """
     buckets: dict[dt.datetime, dict] = defaultdict(
         lambda: {
             "buy_volume": 0.0, "sell_volume": 0.0, "trades": 0,
@@ -50,6 +56,21 @@ async def collect_flow(symbol: str, seconds: int) -> dict[dt.datetime, dict]:
             "bid_depth_sum": 0.0, "ask_depth_sum": 0.0, "book_samples": 0,
         }
     )
+    events: list[dict] = []
+
+    def flush_events() -> None:
+        if session is None or not events:
+            return
+        batch, events[:] = events[:], []
+        try:
+            written = upsert_orderflow_events(
+                session, symbol, batch, venue="hyperliquid", instrument_type="perp"
+            )
+            log.info("%s execution tape events written=%d batch=%d", symbol, written, len(batch))
+        except Exception:
+            # The validation impact is fail-closed: missing events cannot certify.
+            log.exception("%s execution tape write failed; affected bars stay uncertifiable", symbol)
+
     deadline = asyncio.get_running_loop().time() + seconds
     try:
         async with websockets.connect("wss://api.hyperliquid.xyz/ws", ping_interval=20) as ws:
@@ -70,9 +91,23 @@ async def collect_flow(symbol: str, seconds: int) -> dict[dt.datetime, dict]:
                         if trade.get("coin") != symbol:
                             continue
                         size = float(trade.get("sz") or 0)
-                        if size <= 0:
+                        price = float(trade.get("px") or 0)
+                        if size <= 0 or price <= 0:
                             continue
-                        bucket = buckets[bucket_start(int(trade["time"]))]
+                        ts_ms = int(trade["time"])
+                        side = {"B": "buyer", "A": "seller"}.get(trade.get("side"))
+                        events.append({
+                            "ts_event": ts_ms * 1_000_000,
+                            "event_type": "trade",
+                            "price": price,
+                            "size": size,
+                            "side": side,
+                            "event_key": trade.get("hash"),
+                            "source": "hyperliquid_ws:trades",
+                        })
+                        if len(events) >= 500:
+                            flush_events()
+                        bucket = buckets[bucket_start(ts_ms)]
                         # Hyperliquid marks the taker side: B = buyer-initiated,
                         # A = seller-initiated. Unknown sides stay out of signed flow.
                         if trade.get("side") == "B":
@@ -96,6 +131,7 @@ async def collect_flow(symbol: str, seconds: int) -> dict[dt.datetime, dict]:
                     bucket["book_samples"] += 1
     except (OSError, websockets.WebSocketException) as exc:
         log.warning("%s websocket collection stopped early: %s", symbol, exc)
+    flush_events()
     return dict(buckets)
 
 
@@ -152,7 +188,10 @@ def merge_flow_rows(candles: list[dict], buckets: dict[dt.datetime, dict]) -> li
             {
                 "open_time": candle["open_time"],
                 "volume": candle["volume"],
-                "trade_count": candle.get("trade_count") or flow["trades"],
+                # The tape-certification baseline must be venue truth. Never
+                # substitute the collector's own count here: that would make
+                # completeness circular exactly when the venue count is absent.
+                "trade_count": candle.get("trade_count"),
                 "buy_volume": buy,
                 "sell_volume": sell,
                 "signed_volume": buy - sell,
@@ -225,7 +264,7 @@ async def run_once(args) -> None:
             )
 
         if args.flow_seconds > 0:
-            collected = await asyncio.gather(*(collect_flow(symbol, args.flow_seconds) for symbol in symbols))
+            collected = await asyncio.gather(*(collect_flow(symbol, args.flow_seconds, session) for symbol in symbols))
             # Refresh candles after collection so the most recently closed bar is available.
             for symbol, buckets in zip(symbols, collected):
                 candles = await fetch_candles(symbol, "1h", days=2)

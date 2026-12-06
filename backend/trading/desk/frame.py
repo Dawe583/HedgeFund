@@ -31,7 +31,7 @@ class IncrementalFrame:
     evaluation, inside `on_bar`.
     """
 
-    def __init__(self, interval_ns: int | None = None, backfill=None, enrich=None, flow_writer=None):
+    def __init__(self, interval_ns: int | None = None, backfill=None, enrich=None, flow_writer=None, flow_event_writer=None):
         """
         interval_ns: the bar interval in nanoseconds. When given, incoming
         bar timestamps are normalized to the bar-open key and missing bars
@@ -54,6 +54,7 @@ class IncrementalFrame:
         self._backfill = backfill
         self._enrich = enrich
         self._flow_writer = flow_writer
+        self._flow_event_writer = flow_event_writer
         self._flow_buckets: dict[int, dict] = {}
         self.missed_bars = 0  # closed bars never recovered — the soak's failure metric
         self.backfilled_bars = 0  # closed bars the stream missed but REST recovered
@@ -93,10 +94,35 @@ class IncrementalFrame:
             "bid_depth_sum": 0.0, "ask_depth_sum": 0.0, "book_samples": 0,
         })
 
-    def add_trade_flow(self, ts_event: int, size: float, buyer_initiated: bool | None) -> None:
+    def add_trade_flow(
+        self,
+        ts_event: int,
+        size: float,
+        buyer_initiated: bool | None,
+        price: float | None = None,
+        event_key: str | None = None,
+    ) -> None:
         """Record one live aggressive trade in its containing bar."""
         if self._interval_ns is None or size <= 0:
             return
+        if self._flow_event_writer is not None and price is not None and price > 0:
+            side = None
+            if buyer_initiated is True:
+                side = "buyer"
+            elif buyer_initiated is False:
+                side = "seller"
+            try:
+                self._flow_event_writer({
+                    "ts_event": int(ts_event),
+                    "event_type": "trade",
+                    "price": float(price),
+                    "size": float(size),
+                    "side": side,
+                    "event_key": event_key,
+                    "source": "hyperliquid_live:trades",
+                })
+            except Exception:
+                log.exception("order-flow event persistence failed at %s", ts_event)
         open_ns = (int(ts_event) // self._interval_ns) * self._interval_ns
         bucket = self._flow_bucket(open_ns)
         if buyer_initiated is True:
@@ -288,6 +314,12 @@ class IncrementalFrame:
                 self._flow_writer(ts, {**row, "open_time": ts})
             except Exception:
                 log.exception("order-flow persistence failed at %s", ts)
+        flush_events = getattr(self._flow_event_writer, "flush", None)
+        if flush_events is not None:
+            try:
+                flush_events()
+            except Exception:
+                log.exception("order-flow event flush failed at %s", ts)
         row.update(self._extra_row(ts, None))
         self._rows.append(row)
         # The closed bucket is immutable once its bar has been appended; drop

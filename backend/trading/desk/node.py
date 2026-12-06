@@ -107,6 +107,7 @@ class DeskNode:
         frame_backfills: dict[str, object] | None = None,
         frame_enrichments: dict[str, object] | None = None,
         flow_writers: dict[str, object] | None = None,
+        flow_event_writers: dict[str, object] | None = None,
         halt_sentinel_path: Path | None = None,
         control_session_factory=None,
         funding_feeds: dict[str, object] | None = None,
@@ -133,6 +134,7 @@ class DeskNode:
         self.frame_backfills = frame_backfills or {}
         self.frame_enrichments = frame_enrichments or {}
         self.flow_writers = flow_writers or {}
+        self.flow_event_writers = flow_event_writers or {}
         # per-bot factory(start_ns) -> kernel funding_feed; absent means no funding
         self.funding_feeds = funding_feeds or {}
         if initial_equity is None:
@@ -893,6 +895,7 @@ class DeskNode:
                 backfill=self.frame_backfills.get(spec.bot),
                 enrich=self.frame_enrichments.get(spec.bot),
                 flow_writer=self.flow_writers.get(spec.bot),
+                flow_event_writer=self.flow_event_writers.get(spec.bot),
             )
             history = self.seed_history(spec.symbol, spec.timeframe)
             if history:

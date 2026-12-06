@@ -153,8 +153,8 @@ cat <<'EOF'
  - ssh toward the Mac for backup push:  ssh-keygen (if none) + ssh-copy-id
    <mac-user>@<mac-tailnet-name> — test with BatchMode so the backup script's
    non-interactive ssh works:  ssh -o BatchMode=yes <mac> true
- - optional cloud sync/alerts: fill SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
-   HFSYNC_DATASET and/or TRADING_ALERT_WEBHOOK_URL in backend/.env, then:
+ - optional cloud sync/alerts: copy the lines you use from
+   deploy/operator-env.example into backend/.env, then:
    sudo systemctl enable --now hedgefund-sync.service
    (alerts need no enable step; their timer is already installed and egress-off
    is deliberate while the webhook is empty)

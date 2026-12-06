@@ -1046,6 +1046,11 @@ def test_hyperliquid_venue_reads_isolated_book_funding_and_shared_killswitch(cli
         # Recent trades, signals, panels, divergence are strictly HL book
         trades_hl = c.get("/api/trading/positions/recent-trades?venue=hyperliquid").json()
         assert [t["bot"] for t in trades_hl] == ["hl-ctrl"]
+        assert c.get("/api/trading/positions?book=main").json()[0]["bot"] == "hl-ctrl"
+        assert c.get("/api/trading/positions?book=crypto").json() == []
+        assert c.get("/api/trading/positions?book=tradflow").json() == []
+        assert c.get("/api/trading/positions?book=unknown").status_code == 422
+        assert c.get("/api/trading/positions/recent-trades?book=main&limit=1").json() == trades_hl
         sigs_hl = c.get("/api/trading/signals/today?venue=hyperliquid").json()["signals"]
         assert [s["bot"] for s in sigs_hl] == ["hl-ctrl"]
         panels_hl = c.get("/api/trading/strategy-panels?venue=hyperliquid").json()

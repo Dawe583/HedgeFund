@@ -1073,7 +1073,7 @@ _BINANCE_RANGE_TO_KLINE = {
 
 def _fetch_binance_history(symbol: str, range_key: str) -> list[dict]:
     cfg = _BINANCE_RANGE_TO_KLINE.get(range_key, _BINANCE_RANGE_TO_KLINE["6M"])
-    pair = symbol.upper() + "USDT"
+    pair = symbol.upper().replace("/", "") if "/" in symbol else _crypto_base(symbol) + "USDT"
     rows = _fetch_binance(f"/api/v3/klines?symbol={pair}&interval={cfg['interval']}&limit={cfg['limit']}")
     return [
         {
@@ -1449,7 +1449,11 @@ _HL_INFO = "https://api.hyperliquid.xyz/info"
 
 
 def _crypto_base(symbol: str) -> str:
-    return symbol.upper().replace("-USD", "").replace("USDT", "")
+    s = symbol.upper()
+    for suffix in ("/USDT", "/USD", "-USDT", "-USD", "USDT"):
+        if s.endswith(suffix):
+            return s.removesuffix(suffix)
+    return s
 
 
 def _is_crypto_symbol(symbol: str) -> bool:
@@ -1521,7 +1525,7 @@ def _fetch_hyperliquid_quote(symbol: str) -> dict:
 def _fetch_hyperliquid_history(symbol: str, range_key: str) -> list[dict]:
     coin, _dex = _hyperliquid_coin(symbol)
     interval = "1h" if range_key in ("1D", "5D", "1M") else "1d"
-    days = {"1D": 2, "5D": 7, "1M": 35, "6M": 190, "YTD": 370, "1Y": 370, "5Y": 1900, "MAX": 4000}.get(range_key, 190)
+    days = {"1D": 2, "5D": 7, "1M": 35, "3M": 90, "6M": 190, "YTD": 370, "1Y": 370, "5Y": 1900, "MAX": 4000}.get(range_key, 190)
     start = int((dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).timestamp() * 1000)
     data = _http_post_json(_HL_INFO, {"type": "candleSnapshot", "req": {
         "coin": coin, "interval": interval, "startTime": start,
@@ -1610,6 +1614,7 @@ _YAHOO_RANGES = {
     "1D": ("1d", "5m"),
     "5D": ("5d", "15m"),
     "1M": ("1mo", "1d"),
+    "3M": ("3mo", "1d"),
     "6M": ("6mo", "1d"),
     "YTD": ("ytd", "1d"),
     "1Y": ("1y", "1d"),
@@ -1623,6 +1628,8 @@ def _yahoo_range(range_key: str) -> tuple[str, str]:
 
 
 def get_history(symbol: str, range_key: str) -> list[dict]:
+    if "/" in symbol:
+        return _with_fallback([("binance", lambda: _fetch_binance_history(symbol, range_key))])
     if _is_vix(symbol):
         return _vix_history(range_key)
     if _is_hyperliquid_symbol(symbol):

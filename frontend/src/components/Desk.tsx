@@ -137,10 +137,9 @@ export default function Desk() {
 
       {section === "positions" && (
         <>
-          <PositionsChart />
+          <PositionsChart symbol={symbol} onPick={setSymbol} />
           <SectorsStrip />
           <div className="grid gap-4 xl:grid-cols-2">
-            <MarketChart symbol={symbol} />
             <ScreenerPanel onPick={setSymbol} />
           </div>
         </>

@@ -209,8 +209,13 @@ export async function getQuotes(symbols: string): Promise<Quote[]> {
   return (await api.get("/api/market/quotes", { params: { symbols } })).data;
 }
 
-export async function getHistory(symbol: string, range: string): Promise<Candle[]> {
-  return (await api.get(`/api/market/history/${encodeURIComponent(symbol)}`, { params: { range } })).data;
+export async function getHistory(symbol: string, range: string, paperPerp = false): Promise<Candle[]> {
+  if (symbol.includes("/")) {
+    return (await api.get("/api/market/history", { params: { symbol, range } })).data;
+  }
+  return (await api.get(`/api/market/history/${encodeURIComponent(symbol)}`, {
+    params: paperPerp ? { range, paper_perp: true } : { range },
+  })).data;
 }
 
 export async function searchSymbols(q: string): Promise<SearchHit[]> {

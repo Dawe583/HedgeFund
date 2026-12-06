@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
 import { locale } from "../ui";
 
+export const monochromeCandles = {
+  upColor: "#fff", downColor: "#000",
+  borderUpColor: "#000", borderDownColor: "#000", borderVisible: true,
+  wickUpColor: "#000", wickDownColor: "#000",
+};
+
+export const noChartGrid = { vertLines: { visible: false }, horzLines: { visible: false } };
+
 /** The one fetch hook every panel shares: last result kept, failure flagged
     separately, so a refused provider reads as "unavailable", not "empty". */
 export function useFetch<T>(load: () => Promise<T>, deps: unknown[], refreshMs?: number) {

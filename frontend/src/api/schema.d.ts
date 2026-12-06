@@ -1487,6 +1487,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Pair History */
+        get: operations["get_pair_history_api_market_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/history/{symbol}": {
         parameters: {
             query?: never;
@@ -3220,7 +3237,7 @@ export interface paths {
         };
         /**
          * List Recent Trades
-         * @description The last 25 settled round-trips — evidence the desk actually traded,
+         * @description Recent settled round-trips — evidence the desk actually traded,
          *     newest first. Same empty-is-honest contract as /positions.
          */
         get: operations["list_recent_trades_api_trading_positions_recent_trades_get"];
@@ -13035,9 +13052,42 @@ export interface operations {
             };
         };
     };
+    get_pair_history_api_market_history_get: {
+        parameters: {
+            query: {
+                range?: string;
+                symbol: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketCandle"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_history_api_market_history__symbol__get: {
         parameters: {
             query?: {
+                paper_perp?: boolean;
                 range?: string;
             };
             header?: never;
@@ -15937,6 +15987,7 @@ export interface operations {
     list_positions_api_trading_positions_get: {
         parameters: {
             query?: {
+                book?: ("main" | "crypto" | "tradflow") | null;
                 venue?: "default" | "hyperliquid";
             };
             header?: never;
@@ -15968,6 +16019,8 @@ export interface operations {
     list_recent_trades_api_trading_positions_recent_trades_get: {
         parameters: {
             query?: {
+                book?: ("main" | "crypto" | "tradflow") | null;
+                limit?: number;
                 venue?: "default" | "hyperliquid";
             };
             header?: never;

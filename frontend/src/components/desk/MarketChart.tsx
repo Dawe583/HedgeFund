@@ -14,6 +14,7 @@ import { cssToken, onThemePaint } from "../../viz/chartTheme";
 import { Panel } from "./Panel";
 import { LiveQuoteStrip } from "./OrderBook";
 import { useHyperliquidStream } from "./hyperliquid";
+import { monochromeCandles, noChartGrid } from "./common";
 
 /* The desk's price chart: one lightweight-charts canvas with the candle
    series, a volume histogram on an overlay scale, overlay indicators drawn as
@@ -41,7 +42,7 @@ function chartColors() {
   const olive = cssToken("--color-olive", "#6b7a3a");
   return {
     layout: { textColor: faint },
-    grid: { vertLines: { color: hair }, horzLines: { color: hair } },
+    grid: noChartGrid,
     timeScale: { borderColor: hair },
     rightPriceScale: { borderColor: hair },
     up, down, olive,
@@ -177,19 +178,13 @@ export default function MarketChart({ symbol, height = 380, children }: {
     const chart: IChartApi = createChart(host.current, {
       width: host.current.clientWidth,
       height,
-      layout: { background: { color: "transparent" }, ...c.layout, fontSize: 10, fontFamily: "Archivo, sans-serif" },
+      layout: { background: { color: "#f5f3ed" }, textColor: "#555", fontSize: 10, fontFamily: "Archivo, sans-serif", attributionLogo: true },
       grid: c.grid,
       rightPriceScale: c.rightPriceScale,
       timeScale: c.timeScale,
       crosshair: { horzLine: { labelVisible: true } },
     });
-    const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: c.up,
-      downColor: c.down,
-      wickUpColor: c.up,
-      wickDownColor: c.down,
-      borderVisible: false,
-    });
+    const candleSeries = chart.addSeries(CandlestickSeries, monochromeCandles);
     candleSeries.setData(candles.map((k) => ({
       time: k.time as UTCTimestamp,
       open: k.open,
@@ -229,9 +224,7 @@ export default function MarketChart({ symbol, height = 380, children }: {
       if (host.current) chart.applyOptions({ width: host.current.clientWidth });
     });
     ro.observe(host.current);
-    const stopTheme = onThemePaint(() => chart.applyOptions(chartColors()));
     return () => {
-      stopTheme();
       ro.disconnect();
       chart.remove();
       liveCandle.current = null;

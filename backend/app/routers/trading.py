@@ -17,6 +17,7 @@ import json
 from math import isfinite
 from pathlib import Path
 from functools import lru_cache
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import TypeAdapter
@@ -132,12 +133,27 @@ def get_venue_db(
     if venue == "default":
         yield default_db
         return
-    path = _hyperliquid_db_path()
+    yield from _read_paper_book(_hyperliquid_db_path())
+
+
+def get_chart_book_db(
+    book: Literal["main", "crypto", "tradflow"] | None = Query(default=None),
+    venue_db: Session | None = Depends(get_venue_db),
+):
+    if book is None:
+        yield venue_db
+        return
+    main = _hyperliquid_db_path()
+    path = main if book == "main" else main.parents[2] / f"data-{book}" / "hyperliquid-paper" / "desk.db"
+    yield from _read_paper_book(path)
+
+
+def _read_paper_book(path: Path):
     if not path.exists():
         yield None
         return
     engine = create_engine(
-        f"sqlite:///{path}",
+        f"sqlite:///file:{path.as_posix()}?mode=ro&uri=true",
         connect_args={"check_same_thread": False},
         poolclass=NullPool,
     )
@@ -654,7 +670,7 @@ def _position_payload(row: OpenPosition, now: dt.datetime, funding_pnl: float | 
 
 
 @router.get("/positions", response_model=list[TradingPosition])
-def list_positions(db: Session | None = Depends(get_venue_db)) -> list[dict]:
+def list_positions(db: Session | None = Depends(get_chart_book_db)) -> list[dict]:
     """Every open position the desk has written. Empty is the honest answer
     both for "no engine ever ran" and for "the engine runs flat" — the row
     set IS the state; the engine lamp on /status is how the two read apart."""
@@ -673,14 +689,17 @@ def list_positions(db: Session | None = Depends(get_venue_db)) -> list[dict]:
 
 
 @router.get("/positions/recent-trades", response_model=list[TradingClosedTrade])
-def list_recent_trades(db: Session | None = Depends(get_venue_db)) -> list[dict]:
-    """The last 25 settled round-trips — evidence the desk actually traded,
+def list_recent_trades(
+    db: Session | None = Depends(get_chart_book_db),
+    limit: int = Query(default=25, ge=1, le=500),
+) -> list[dict]:
+    """Recent settled round-trips — evidence the desk actually traded,
     newest first. Same empty-is-honest contract as /positions."""
     if db is None or not _tables_present(db):
         return []
     try:
         rows = (
-            db.execute(select(Trade).order_by(Trade.exit_time.desc()).limit(25))
+            db.execute(select(Trade).order_by(Trade.exit_time.desc()).limit(limit))
             .scalars()
             .all()
         )
@@ -702,7 +721,11 @@ def list_recent_trades(db: Session | None = Depends(get_venue_db)) -> list[dict]
             sig_rows = (
                 db.execute(
                     select(SignalRecord)
-                    .where(SignalRecord.outcome == "entered")
+                    .where(
+                        SignalRecord.outcome == "entered",
+                        SignalRecord.bot.in_({r.bot for r in rows}),
+                        SignalRecord.bar_time.in_({r.signal_time for r in rows if r.signal_time is not None}),
+                    )
                     .order_by(SignalRecord.id)
                 )
                 .scalars()

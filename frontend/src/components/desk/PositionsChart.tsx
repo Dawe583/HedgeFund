@@ -9,9 +9,8 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { getHistory, type Candle } from "../../api/market";
-import { getRecentTrades, getTradingPositions, type TradingPosition, type TradingClosedTrade } from "../../api/trading";
-import { cssToken, onThemePaint } from "../../viz/chartTheme";
-import { priceFmt } from "./common";
+import { getRecentTrades, getTradingPositions, type PaperChartBook, type TradingPosition, type TradingClosedTrade } from "../../api/trading";
+import { monochromeCandles, noChartGrid, priceFmt } from "./common";
 import { Panel } from "./Panel";
 
 /* The positions chart David asked for: a TradingView-style candle chart of
@@ -28,29 +27,44 @@ function ts(iso: string | null | undefined): UTCTimestamp | null {
   return Number.isNaN(t) ? null : (t as UTCTimestamp);
 }
 
-export default function PositionsChart() {
+const BOOKS = ["main", "crypto", "tradflow"] as const;
+const RANGES = ["5D", "1M", "3M", "1Y", "MAX"] as const;
+
+function instrumentKey(symbol: string) {
+  return symbol.toUpperCase().replace(/-(USD|USDT)$|USDT$/, "");
+}
+
+export default function PositionsChart({ symbol, onPick }: { symbol: string; onPick: (s: string) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<TradingPosition[] | null>(null);
   const [closed, setClosed] = useState<TradingClosedTrade[] | null>(null);
-  const [symbol, setSymbol] = useState<string | null>(null);
+  const [book, setBook] = useState<PaperChartBook>("main");
+  const [range, setRange] = useState<(typeof RANGES)[number]>("1M");
   const [candles, setCandles] = useState<Candle[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [ledgerFailed, setLedgerFailed] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    Promise.all([getTradingPositions(), getRecentTrades()]).then(
+    setOpen(null);
+    setClosed(null);
+    setLedgerFailed(false);
+    const load = () => Promise.all([getTradingPositions(undefined, book), getRecentTrades(undefined, book)]).then(
       ([p, t]) => {
         if (!alive) return;
         setOpen(p);
         setClosed(t);
-        setSymbol((cur) => cur ?? p[0]?.symbol ?? t[0]?.symbol ?? null);
+        setLedgerFailed(false);
       },
-      () => alive && setFailed("Position data unavailable right now."),
+      () => alive && setLedgerFailed(true),
     );
+    void load();
+    const timer = window.setInterval(load, 60_000);
     return () => {
       alive = false;
+      window.clearInterval(timer);
     };
-  }, []);
+  }, [book]);
 
   const symbols = useMemo(() => {
     const s = new Set<string>();
@@ -58,56 +72,59 @@ export default function PositionsChart() {
     closed?.forEach((t) => s.add(t.symbol));
     return [...s];
   }, [open, closed]);
+  const paperSymbol = symbols.find((s) => instrumentKey(s) === instrumentKey(symbol));
+  const ledgerReady = open !== null || ledgerFailed;
 
   useEffect(() => {
-    if (!symbol) return;
+    if (!ledgerReady) return;
     let alive = true;
     setCandles(null);
     setFailed(null);
-    getHistory(symbol, "3M").then(
-      (d) => alive && setCandles(d),
+    const load = () => getHistory(paperSymbol ?? symbol, range, paperSymbol !== undefined).then(
+      (d) => {
+        if (!alive) return;
+        setCandles(d);
+        setFailed(null);
+      },
       () => alive && setFailed(`No price history for ${symbol} right now.`),
     );
+    void load();
+    const timer = window.setInterval(load, 60_000);
     return () => {
       alive = false;
+      window.clearInterval(timer);
     };
-  }, [symbol]);
+  }, [symbol, range, paperSymbol, ledgerReady]);
 
   const leg = useMemo(() => {
     if (!symbol) return null;
     return {
-      open: (open ?? []).filter((p) => p.symbol === symbol),
-      closed: (closed ?? []).filter((t) => t.symbol === symbol),
+      open: (open ?? []).filter((p) => paperSymbol !== undefined && instrumentKey(p.symbol) === instrumentKey(symbol)),
+      closed: (closed ?? []).filter((t) => paperSymbol !== undefined && instrumentKey(t.symbol) === instrumentKey(symbol)),
     };
-  }, [symbol, open, closed]);
+  }, [symbol, open, closed, paperSymbol]);
 
   useEffect(() => {
     if (!host.current || !candles || candles.length < 2 || !leg) return;
     const c = {
-      faint: cssToken("--color-ink-faint", "#999"),
-      hair: cssToken("--color-hair", "#e5e2da"),
-      up: cssToken("--color-up", "#2f6b2f"),
-      down: cssToken("--color-down", "#a33b3b"),
-      olive: cssToken("--color-olive", "#6b7a3a"),
-      ink: cssToken("--color-ink", "#222"),
+      faint: "#555", hair: "#d0cdc4", up: "#286139", down: "#a12c2b", olive: "#656419", ink: "#222",
     };
     const chart: IChartApi = createChart(host.current, {
       width: host.current.clientWidth,
       height: 400,
       layout: {
-        background: { color: "transparent" },
+        background: { color: "#f5f3ed" },
         textColor: c.faint,
         fontSize: 10,
         fontFamily: "Archivo, sans-serif",
+        attributionLogo: true,
       },
-      grid: { vertLines: { color: c.hair }, horzLines: { color: c.hair } },
+      grid: noChartGrid,
       rightPriceScale: { borderColor: c.hair },
-      timeScale: { borderColor: c.hair },
+      timeScale: { borderColor: c.hair, timeVisible: range === "1M" || range === "5D" },
       crosshair: { horzLine: { labelVisible: true } },
     });
-    const series = chart.addSeries(CandlestickSeries, {
-      upColor: c.up, downColor: c.down, wickUpColor: c.up, wickDownColor: c.down, borderVisible: false,
-    });
+    const series = chart.addSeries(CandlestickSeries, monochromeCandles);
     series.setData(candles.map((k) => ({
       time: k.time as UTCTimestamp, open: k.open, high: k.high, low: k.low, close: k.close,
     })));
@@ -134,37 +151,24 @@ export default function PositionsChart() {
       });
     }
 
-    // Markers: open entries at signal/open time, closed entries + exits at
-    // their times. Above/below follows the trade side so the direction reads
-    // off the shape of the marker.
     const markers: SeriesMarker<UTCTimestamp>[] = [];
+    const interval = Math.min(...candles.slice(1).map((k, i) => k.time - candles[i].time).filter((width) => width > 0));
+    const mark = (iso: string | null | undefined, price: unknown, color: string, text: string, shape: "circle" | "square" = "circle") => {
+      const t = ts(iso);
+      if (t === null || typeof price !== "number" || !Number.isFinite(price)) return;
+      const index = candles.findLastIndex((k) => k.time <= t);
+      if (index < 0 || t - candles[index].time >= interval) return;
+      markers.push({ time: candles[index].time as UTCTimestamp, position: "atPriceMiddle", price, color, shape, text });
+    };
     for (const p of leg.open) {
-      const t = ts(p.opened_at);
-      if (t) markers.push({
-        time: t,
-        position: p.side === "short" ? "aboveBar" : "belowBar",
-        color: c.olive,
-        shape: p.side === "short" ? "arrowDown" : "arrowUp",
-        text: `open ${p.side}`,
-      });
+      mark(p.opened_at, p.entry_price, c.olive, `Open ${p.side}`);
     }
     for (const tr of leg.closed) {
-      const te = ts(tr.entry_time);
-      if (te) markers.push({
-        time: te,
-        position: tr.side === "short" ? "aboveBar" : "belowBar",
-        color: c.ink,
-        shape: "circle",
-        text: `in ${tr.side}`,
-      });
-      const tx = ts(tr.exit_time);
-      if (tx) markers.push({
-        time: tx,
-        position: tr.pnl >= 0 ? "aboveBar" : "belowBar",
-        color: tr.pnl >= 0 ? c.up : c.down,
-        shape: "square",
-        text: `out ${tr.pnl >= 0 ? "+" : ""}${priceFmt(tr.pnl)}`,
-      });
+      mark(tr.entry_time, tr.entry_price, c.ink, `Entry ${tr.side}`);
+      mark(tr.exit_time, tr.exit_price, tr.pnl >= 0 ? c.up : c.down, "Exit", "square");
+      const details = tr.signal_chain?.details as Record<string, unknown> | undefined;
+      mark(tr.entry_time, details?.stop_price, c.down, "SL at signal");
+      mark(tr.entry_time, details?.tp_price, c.up, "TP at signal");
     }
     markers.sort((a, b) => (a.time as number) - (b.time as number));
     if (markers.length) createSeriesMarkers(series, markers);
@@ -174,45 +178,45 @@ export default function PositionsChart() {
       if (host.current) chart.applyOptions({ width: host.current.clientWidth });
     });
     ro.observe(host.current);
-    const stopTheme = onThemePaint(() => chart.applyOptions({}));
     return () => {
-      stopTheme();
       ro.disconnect();
       chart.remove();
     };
-  }, [candles, leg]);
+  }, [candles, leg, range]);
 
   const openCount = leg?.open.length ?? 0;
   const closedCount = leg?.closed.length ?? 0;
 
   return (
     <Panel
-      title="Positions · entry / SL / TP"
+      title={`Trading history · ${symbol}`}
       note={
-        symbols.length ? (
           <span className="flex flex-wrap items-center gap-2">
-            {symbols.map((s) => (
-              <button key={s} onClick={() => setSymbol(s)}
-                className={symbol === s ? "font-semibold text-ink underline underline-offset-2" : "text-ink-faint hover:text-ink"}>
-                {s}
-              </button>
-            ))}
-            <span className="text-ink-faint">{openCount} open · {closedCount} closed</span>
+            <select aria-label="Paper book" value={book} onChange={(e) => setBook(e.target.value as PaperChartBook)}>
+              {BOOKS.map((b) => <option key={b} value={b}>{b}</option>)}
+            </select>
+            <select aria-label="Chart range" value={range} onChange={(e) => setRange(e.target.value as typeof range)}>
+              {RANGES.map((r) => <option key={r}>{r}</option>)}
+            </select>
+            <select aria-label="Traded instrument" value={symbols.includes(symbol) ? symbol : ""} onChange={(e) => e.target.value && onPick(e.target.value)}>
+              <option value="">Traded symbols</option>
+              {symbols.map((s) => <option key={s}>{s}</option>)}
+            </select>
           </span>
-        ) : undefined
       }
     >
       {failed ? (
         <p className="px-3 py-3 text-sm text-ink-faint">{failed}</p>
-      ) : !symbol ? (
-        <p className="px-3 py-3 text-sm text-ink-faint">
-          {open === null ? "Loading positions…" : "No positions or closed trades yet — the rails appear here as soon as the engine trades."}
-        </p>
       ) : !candles ? (
         <p className="px-3 py-3 text-sm text-ink-faint">Loading {symbol}…</p>
+      ) : candles.length < 2 ? (
+        <p className="px-3 py-3 text-sm text-ink-faint">Not enough price history for {symbol}.</p>
       ) : (
-        <div ref={host} style={{ height: 400 }} />
+        <div ref={host} role="img" aria-label={`${symbol} candles with paper trade markers`} style={{ height: 400 }} />
       )}
+      <p role="status" className="px-3 py-2 text-xs text-ink-soft">
+        {ledgerFailed ? "Paper ledger unavailable." : open === null ? "Loading paper ledger…" : `${openCount} open · ${closedCount} settled (up to 500 per book). Historical SL/TP appear only when recorded.`}
+      </p>
       {leg && leg.open.length > 0 && (
         <ul className="grid gap-px border-t border-hair bg-hair sm:grid-cols-2 lg:grid-cols-3">
           {leg.open.map((p) => (

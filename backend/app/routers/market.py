@@ -161,8 +161,23 @@ def get_quotes(symbols: str = Query(...)) -> list[dict]:
 
 
 @router.get("/history/{symbol}", response_model=list[sm.MarketCandle])
-def get_history(symbol: str, range: str = "6M") -> list[dict]:
+def get_history(symbol: str, range: str = "6M", *, paper_perp: bool = False) -> list[dict]:
     symbol = _symbol(symbol)
+    try:
+        if paper_perp:
+            return market._cached(
+                f"hist:hyperliquid:{symbol}:{range}", 60,
+                lambda: market._fetch_hyperliquid_history(symbol, range),
+            )
+        return market._cached(f"hist:{symbol}:{range}", 60, lambda: market.get_history(symbol, range))
+    except market.ProviderError as e:
+        raise _fail(e)
+
+
+@router.get("/history", response_model=list[sm.MarketCandle])
+def get_pair_history(symbol: str, range: str = "6M") -> list[dict]:
+    if not re.fullmatch(r"[A-Za-z0-9]{2,15}/[A-Za-z0-9]{2,15}", symbol):
+        raise HTTPException(status_code=400, detail="expected a base/quote pair")
     try:
         return market._cached(f"hist:{symbol}:{range}", 60, lambda: market.get_history(symbol, range))
     except market.ProviderError as e:

@@ -93,6 +93,7 @@ export interface BacktestTrade {
 export type Verdict = "validated" | "rejected" | null;
 
 export type TradingVenue = "default" | "hyperliquid";
+export type PaperChartBook = "main" | "crypto" | "tradflow";
 
 function venueQuery(venue?: TradingVenue): string {
   return venue === "hyperliquid" ? "?venue=hyperliquid" : "";
@@ -125,8 +126,8 @@ export type TradingPosition = Schemas["TradingPosition"];
 /** One settled round-trip — the recent-trades strip's evidence row. */
 export type TradingClosedTrade = Schemas["TradingClosedTrade"];
 
-export async function getTradingPositions(venue?: TradingVenue): Promise<TradingPosition[]> {
-  return (await api.get<TradingPosition[]>(`/api/trading/positions${venueQuery(venue)}`)).data;
+export async function getTradingPositions(venue?: TradingVenue, book?: PaperChartBook): Promise<TradingPosition[]> {
+  return (await api.get<TradingPosition[]>(`/api/trading/positions${book ? `?book=${book}` : venueQuery(venue)}`)).data;
 }
 
 /** The desk's rail state: per-bot kill-switch/drawdown, daily loss consumed,
@@ -143,8 +144,8 @@ export async function getTradingRails(venue?: TradingVenue): Promise<TradingRail
   return (await api.get<TradingRailsStatus>(`/api/trading/rails${venueQuery(venue)}`)).data;
 }
 
-export async function getRecentTrades(venue?: TradingVenue): Promise<TradingClosedTrade[]> {
-  return (await api.get<TradingClosedTrade[]>(`/api/trading/positions/recent-trades${venueQuery(venue)}`)).data;
+export async function getRecentTrades(venue?: TradingVenue, book?: PaperChartBook): Promise<TradingClosedTrade[]> {
+  return (await api.get<TradingClosedTrade[]>(`/api/trading/positions/recent-trades${book ? `?book=${book}&limit=500` : venueQuery(venue)}`)).data;
 }
 
 /** The slice-5 divergence surface: per bot, the declared drift budget, the

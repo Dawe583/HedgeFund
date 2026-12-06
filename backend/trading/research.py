@@ -40,6 +40,7 @@ from sqlalchemy import inspect
 from trading.backtest.engine import BTConfig, BarsPerYear
 from trading.bots import BreakoutVol, HFTMomentum, MeanRev, ScalpTrend
 from trading.bots.model_decision_bot import ModelDecision
+from trading.bots.rust_quant_bot import RustQuantEnsemble
 from trading.config import get_settings
 from trading.features import build_features
 from trading.funding import COLUMN as FUNDING_COLUMN, attach_funding
@@ -152,6 +153,19 @@ STRATEGIES: dict[str, dict] = {
             "entries trade only when the causal rolling ML forecaster confirms the "
             "direction, with model-disagreement vetoes recorded on the signals tape. "
             "Declare under a crypto risk profile; leverage up to 8x via crypto_high_risk."
+        ),
+    },
+    "rustquant": {
+        "key": "rustquant",
+        "cls": RustQuantEnsemble,
+        "name": "RustQuantEnsemble",
+        "timeframe": "4h",
+        "symbols": ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
+        "description": (
+            "Q family (2026-12-06): the Rust quant market-data engine — ensemble "
+            "multi-lookback momentum fused with continuation deviation, computed "
+            "causally in Rust (hedgefund_native.quant_ensemble_signals). Pure quant "
+            "market data only: closes and ATR, no funding, no ML artifacts."
         ),
     },
 }

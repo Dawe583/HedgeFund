@@ -63,7 +63,8 @@ export async function upload(token, pathname, body) {
     method: 'PUT',
     headers: {
       authorization: `Bearer ${token}`,
-      'x-api-version': '7',
+      'x-api-version': '12',
+      'x-vercel-blob-access': 'private',
       'x-content-type': 'application/json',
       'x-add-random-suffix': '0',
       'x-allow-overwrite': '1',

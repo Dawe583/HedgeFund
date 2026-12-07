@@ -29,9 +29,12 @@ export function snapshotKey(path, params = new URLSearchParams()) {
 
 let cachedSnapshot = { at: 0, url: '', body: null }
 
-async function loadSnapshot(url) {
+async function loadSnapshot(url, token) {
   if (cachedSnapshot.url === url && Date.now() - cachedSnapshot.at < 15_000) return cachedSnapshot.body
-  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10_000) })
+  const response = await fetch(url, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
+  })
   if (!response.ok) throw new Error(`snapshot ${response.status}`)
   const body = await response.json()
   cachedSnapshot = { at: Date.now(), url, body }
@@ -40,7 +43,7 @@ async function loadSnapshot(url) {
 
 // Serves GET requests from the read-only snapshot the paper host publishes to
 // Vercel Blob, so the hosted dashboard never needs a route into that host.
-export async function snapshot(request, snapshotUrl) {
+export async function snapshot(request, snapshotUrl, { token } = {}) {
   const url = new URL(request.url)
   const path = apiPath(url)
   if (!path) return problem(404, 'API route not found.')
@@ -62,9 +65,13 @@ export async function snapshot(request, snapshotUrl) {
   if (source.protocol !== 'https:' || source.username || source.password) {
     return problem(503, 'The HedgeFund snapshot is not connected.')
   }
+  const privateBlob = /^[a-z0-9]+\.private\.blob\.vercel-storage\.com$/.test(source.hostname)
+  if (privateBlob !== Boolean(token) || (privateBlob && source.port)) {
+    return problem(503, 'The HedgeFund snapshot is not connected.')
+  }
   let body
   try {
-    body = await loadSnapshot(source.href)
+    body = await loadSnapshot(source.href, token)
   } catch {
     return problem(502, 'The HedgeFund snapshot is unavailable.')
   }

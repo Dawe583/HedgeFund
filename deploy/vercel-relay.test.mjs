@@ -267,3 +267,34 @@ test('snapshot publisher discovers exact paper book views without fetching a nes
     assert.ok(views.includes(`/api/trading/positions/recent-trades?book=${book}&limit=500`))
   }
 })
+
+test('private snapshots use server-side auth and never send it to another host', async (t) => {
+  const { snapshot } = await import('./vercel-relay.mjs')
+  const request = new Request('https://dash.example/api/trading/status?book=tradflow')
+  const source = 'https://storeid.private.blob.vercel-storage.com/test/snapshot.json'
+  const fetchBlob = t.mock.method(globalThis, 'fetch', async (target, options) => {
+    assert.equal(target, source)
+    assert.equal(options.headers.Authorization, 'Bearer oidc-test')
+    assert.equal(options.redirect, 'error')
+    return Response.json({
+      responses: { '/api/trading/status?book=tradflow': { book: 'tradflow' } },
+    })
+  })
+  assert.equal((await snapshot(request, source)).status, 503)
+  assert.equal((await snapshot(request, 'https://other.example/x', { token: 'oidc-test' })).status, 503)
+  assert.equal(fetchBlob.mock.callCount(), 0)
+  const response = await snapshot(request, source, { token: 'oidc-test' })
+  assert.deepEqual(await response.json(), { book: 'tradflow' })
+  assert.equal(response.headers.get('authorization'), null)
+  assert.equal(fetchBlob.mock.callCount(), 1)
+})
+
+test('Pi publisher requests private Blob storage explicitly', async (t) => {
+  const { upload } = await import('./snapshot-publisher.mjs')
+  t.mock.method(globalThis, 'fetch', async (_target, options) => {
+    assert.equal(options.headers['x-vercel-blob-access'], 'private')
+    assert.equal(options.headers.authorization, 'Bearer publisher-test')
+    return Response.json({ url: 'https://storeid.private.blob.vercel-storage.com/test/snapshot.json' })
+  })
+  assert.match(await upload('publisher-test', 'test/snapshot.json', {}), /\.private\.blob\.vercel-storage\.com/)
+})

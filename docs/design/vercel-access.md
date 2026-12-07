@@ -61,7 +61,10 @@ When no protected origin is reachable from Vercel (for example while the paper
 desks run on a temporary host), the dashboard project can serve a read-only
 snapshot instead of relaying:
 
-1. On the Pi, the gateway listens on `127.0.0.1:5830`. The publisher runs as
+1. Connect a **private** Vercel Blob store to the dashboard project with OIDC.
+   Keep Vercel Deployment Protection on and verify unauthenticated requests
+   cannot reach the dashboard API. Use that private store's write token on the Pi.
+   The gateway listens on `127.0.0.1:5830`. The publisher runs as
    `hedgefund-snapshots.service` with `HEDGEFUND_SNAPSHOT_SOURCE` set accordingly.
    For manual use, the publisher command is:
    `BLOB_READ_WRITE_TOKEN=... HEDGEFUND_SNAPSHOT_PREFIX=<random 16+ chars> node deploy/snapshot-publisher.mjs`.
@@ -77,8 +80,9 @@ snapshot instead of relaying:
    configured it goes straight to the configured snapshot. Writes never use
    snapshots, and the UI labels the snapshot's publication time.
 
-The legacy public Blob URL is only unguessable, not authenticated. Do not use
-that mode for private ledger data. Use an authenticated server-side store or
-explicitly restrict what the publisher exports before enabling a public URL.
-Never enable Funnel just to connect the dashboard. Set a publish interval
-compatible with the Blob operation budget.
+Set `HEDGEFUND_SNAPSHOT_URL` to the private delivery URL the first successful
+publish returns. The dashboard function uses its server-side `VERCEL_OIDC_TOKEN`
+for that host only; never copy that token to the browser. The old public URL is
+not an authenticated store and must not be used for private ledger data. Never
+enable Funnel just to connect the dashboard. Set a publish interval compatible
+with the Blob operation budget.

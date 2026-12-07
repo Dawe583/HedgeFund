@@ -125,6 +125,19 @@ def add_quant_features(out: pd.DataFrame) -> pd.DataFrame:
             additions[column] = numeric
             rolling = numeric.diff(24)
             additions[f"{column}_chg24"] = rolling
+            if column.startswith(("macro_", "vol_", "cot_")):
+                # Daily and weekly releases: 96 hourly rows hold about four
+                # distinct daily changes, so that z-score is a four-point
+                # statistic. Standardise at the release cadence instead, and
+                # let a series that stopped updating lapse to no opinion.
+                # shortcut: a release that repeats the previous value is not
+                # seen as a release; upgrade when release times reach the frame.
+                change = numeric[numeric.ne(numeric.shift())].dropna().diff()
+                spread = change.rolling(20, min_periods=10)
+                additions[f"{column}_z96"] = (
+                    ((change - spread.mean()) / spread.std()).reindex(numeric.index).ffill(limit=192)
+                )
+                continue
             additions[f"{column}_z96"] = (rolling - rolling.rolling(96).mean()) / rolling.rolling(96).std()
     if additions:
         out = pd.concat([out, pd.DataFrame(additions, index=out.index)], axis=1)

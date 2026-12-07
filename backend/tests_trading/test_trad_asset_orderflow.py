@@ -166,8 +166,9 @@ def flow_frame(signed_volume=-100.0, coverage=0.9):
 
 
 def test_orderflow_bot_requires_signed_coverage():
-    df = flow_frame(coverage=0.5)
-    assert TradAssetOrderFlow().signal(len(df) - 1, df) is None
+    for coverage in (0.5, 1.1):
+        df = flow_frame(coverage=coverage)
+        assert TradAssetOrderFlow().signal(len(df) - 1, df) is None
 
 
 def test_orderflow_bot_absorption_signal():
@@ -339,3 +340,56 @@ def test_live_frame_writes_raw_tick_before_aggregating_it():
 
     frame.on_bar_close(Bar())
     assert flushed == [1]
+
+
+def test_trade_intensity_measures_bursts_not_the_clock():
+    import numpy as np
+
+    from trading.features import build_features
+
+    index = pd.date_range("2026-10-05", periods=24 * 7 * 6, freq="1h", tz="UTC")
+    jitter = np.random.default_rng(7).normal(1.0, 0.05, len(index))
+    session = np.where(np.isin(index.hour, (13, 14, 15)), 4000.0, 1000.0)
+    counts = session * jitter
+    burst = len(index) - 20  # a 04:00 bar, far from the daily session peak
+    assert index[burst].hour == 4
+    counts[burst] *= 4
+    frame = pd.DataFrame(
+        {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0,
+         "trade_count": counts, "asset_class": "precious_metal"},
+        index=index,
+    )
+    z = build_features(frame)["trade_intensity_z"]
+    last_week = z.iloc[-24 * 7:]
+    assert z.iloc[burst] > 3
+    # the daily session peak is four times the overnight count, yet it is ordinary
+    assert abs(last_week[np.isin(last_week.index.hour, (13, 14, 15))].mean()) < 0.5
+
+
+def test_macro_z_score_is_measured_per_release_not_per_hour():
+    import numpy as np
+
+    from trading.quant_features import add_quant_features
+
+    index = pd.date_range("2026-10-05", periods=24 * 45, freq="1h", tz="UTC")
+    daily = np.cumsum(np.random.default_rng(3).normal(0.0, 0.05, 30))
+    values = np.repeat(daily, 24)
+    # the series stops updating after 30 releases
+    series = np.concatenate([values, np.full(len(index) - len(values), values[-1])])
+    frame = pd.DataFrame(
+        {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0, "macro_real_10y": series},
+        index=index,
+    )
+    z = add_quant_features(frame)["macro_real_10y_z96"]
+    assert z.iloc[: 24 * 10].isna().all()  # fewer than ten releases is no opinion
+    day = z.iloc[24 * 20: 24 * 21]
+    assert day.notna().all() and day.nunique() == 1
+    assert z.iloc[24 * 29 + 192 + 1:].isna().all()  # a stale series lapses
+
+
+def test_macro_veto_is_equally_strict_for_metals_and_indices():
+    bot = TradAssetOrderFlow()
+    adverse_index = {"macro_real_10y_z96": 1.0, "macro_dollar_z96": 1.0, "macro_hy_oas_z96": 1.0, "vol_vix_z96": 1.0}
+    adverse_metal = {**adverse_index, "macro_hy_oas_z96": -1.0, "vol_vix_z96": -1.0, "asset_class": "precious_metal"}
+    assert bot._macro_alignment(adverse_index, "long") == -1.0
+    assert bot._macro_alignment(adverse_metal, "long") == -1.0

@@ -88,8 +88,20 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     if "trade_count" in out:
         trades = out["trade_count"].astype(float)
         out["avg_trade_size"] = out["volume"] / trades.replace(0, np.nan)
+        # Trade counts are right-skewed and seasonal: US-session hours carry
+        # 2-4x the overnight count and weekends about a third (measured on the
+        # HIP-3 tape, tradflow-estimator-audit-2026-12-07.md). A raw z-score
+        # therefore fires on the clock; measure the log count against the same
+        # hour of the week over the previous four weeks instead.
+        activity = trades
+        if "asset_class" in out and isinstance(out.index, pd.DatetimeIndex):
+            activity = np.log1p(trades.where(trades >= 0))
+            slot = out.index.dayofweek * 24 + out.index.hour
+            activity = activity - activity.groupby(slot).transform(
+                lambda s: s.shift(1).rolling(4, min_periods=3).median()
+            )
         out["trade_intensity_z"] = (
-            (trades - trades.rolling(96).mean()) / trades.rolling(96).std()
+            (activity - activity.rolling(96).mean()) / activity.rolling(96).std()
         )
     if {"buy_volume", "sell_volume", "volume"}.issubset(out.columns):
         observed = out["buy_volume"].astype(float) + out["sell_volume"].astype(float)

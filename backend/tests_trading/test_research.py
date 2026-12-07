@@ -25,6 +25,22 @@ from trading.validation import bootstrap_sharpe_ci, monte_carlo_test, walk_forwa
 from trading.validation.models import TradeRecord
 
 
+@pytest.mark.parametrize(("bootstrap", "windows", "expected"), [
+    ({"ci_lower": None}, {"n_windows": 3, "profitable_windows": 3}, "rejected"),
+    ({"ci_lower": float("nan")}, {"n_windows": 3, "profitable_windows": 3}, "rejected"),
+    ({"ci_lower": 0.1}, {"n_windows": 0, "profitable_windows": 0}, "rejected"),
+    ({"ci_lower": 0.1}, {"n_windows": 3, "profitable_windows": 2}, "validated"),
+])
+def test_gate_requires_finite_bootstrap_and_walk_forward_evidence(monkeypatch, bootstrap, windows, expected):
+    from trading import research
+
+    monkeypatch.setattr(research, "monte_carlo_test", lambda *a, **kw: {"p_value_sharpe": 0.9})
+    monkeypatch.setattr(research, "bootstrap_sharpe_ci", lambda *a, **kw: bootstrap)
+    monkeypatch.setattr(research, "walk_forward_analysis", lambda *a, **kw: windows)
+    result = research.gate_stats([], [], 15000, 42, 8760, 30, 30)
+    assert result["verdict"] == expected
+
+
 def _synthetic_ohlcv(n=700, seed=11, freq="4h"):
     # high/low must enclose BOTH open and close: the kernel validates OHLC
     # consistency per bar and refuses a frame whose wicks don't cover the body

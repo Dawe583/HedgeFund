@@ -77,7 +77,9 @@ class TradAssetOrderFlow(BaseStrategy):
         headwind = sum(headwind_parts) / len(headwind_parts) if headwind_parts else 0.0
         stress = sum(stress_parts) / len(stress_parts) if stress_parts else 0.0
         if row.get("asset_class") == "precious_metal":
-            pressure = (headwind + headwind - stress) / 2.0
+            # Weights sum to one in magnitude, as in the equity branch, so the
+            # veto threshold below is equally strict for both asset classes.
+            pressure = (headwind + headwind - stress) / 3.0
         else:
             pressure = (headwind + stress) / 2.0
         return -pressure if side == "long" else pressure
@@ -134,7 +136,7 @@ class TradAssetOrderFlow(BaseStrategy):
                 return None
             signed = finite(row.get("signed_volume"))
             coverage = values["signed_coverage"]
-            if not math.isfinite(signed) or coverage < self.coverage_min:
+            if not math.isfinite(signed) or not self.coverage_min <= coverage <= 1.000001:
                 return None
             intensity = values["trade_intensity_z"]
             delta_z = values["flow_delta_z"]

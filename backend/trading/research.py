@@ -14,7 +14,8 @@ Database layout (documented decision):
 
 The gate (design §7): a strategy is VALIDATED only when all of these hold —
   1. trade count >= min_trades (default 30, else the statistics mean nothing)
-  2. Monte Carlo permutation p-value for Sharpe < 0.05
+  2. Monte Carlo diagnostics are present (the order-permutation Sharpe
+     p-value is diagnostic, not a test for edge)
   3. bootstrap Sharpe 95% CI lower bound > 0
   4. walk-forward consistency: majority of windows profitable
 Otherwise REJECTED, and the row says exactly which check failed. The seed is
@@ -903,13 +904,17 @@ def gate_stats(records, equity, initial, seed, bars_per_year, min_trades, n_trad
     ci_lo = bs.get("ci_lower")
     if "error" in bs:
         reasons.append(f"bootstrap inconclusive: {bs['error']}")
-    elif ci_lo is not None and ci_lo <= 0:
+    elif ci_lo is None or not math.isfinite(ci_lo):
+        reasons.append("bootstrap inconclusive: missing or non-finite Sharpe confidence bound")
+    elif ci_lo <= 0:
         reasons.append(f"bootstrap Sharpe CI lower {ci_lo} <= 0")
     wf_pos = wf.get("profitable_windows", 0)
     wf_total = wf.get("n_windows", 0)
     if "error" in wf:
         reasons.append(f"walk-forward inconclusive: {wf['error']}")
-    elif wf_total and wf_pos <= wf_total / 2:
+    elif not wf_total:
+        reasons.append("walk-forward inconclusive: no windows")
+    elif wf_pos <= wf_total / 2:
         reasons.append(f"walk-forward consistency {wf_pos}/{wf_total} windows profitable (majority required)")
 
     verdict = "validated" if not reasons else "rejected"

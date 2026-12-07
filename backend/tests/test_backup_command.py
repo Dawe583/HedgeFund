@@ -189,3 +189,24 @@ def test_second_rotation_cannot_remove_an_active_stage(tmp_path):
         with pytest.raises(SystemExit, match="another rotation is running"):
             backup.rotate_paper_books(root, tmp_path)
     assert active.is_dir()
+
+
+def test_restore_drill_requires_complete_snapshot_and_new_destination(tmp_path):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    target = tmp_path / "restored"
+    with pytest.raises(SystemExit, match="no complete marker"):
+        backup.restore_paper_drill(snapshot, target)
+    assert not target.exists()
+
+    for i, book in enumerate(backup.PAPER_BOOKS, 1):
+        with closing(sqlite3.connect(snapshot / f"{book}.db")) as db, db:
+            db.executescript("CREATE TABLE open_positions (id); CREATE TABLE trades (id);")
+            db.executemany("INSERT INTO trades VALUES (?)", [(n,) for n in range(i)])
+    (snapshot / "complete").touch()
+    assert backup.main(["--restore-paper-drill", str(snapshot), str(target)]) == 0
+    assert (target / "complete").is_file()
+    assert target.stat().st_mode & 0o077 == 0
+    assert [(target / f"{book}.db").is_file() for book in backup.PAPER_BOOKS] == [True] * 3
+    with pytest.raises(FileExistsError):
+        backup.restore_paper_drill(snapshot, target)

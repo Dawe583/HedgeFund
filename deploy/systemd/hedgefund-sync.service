@@ -19,6 +19,7 @@ WorkingDirectory=/home/dawe/HedgeFund/backend
 EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
 ExecStart=/home/dawe/.local/bin/uv run python -m app.hfsync daemon --interval 300
 Restart=always
+RestartPreventExitStatus=2
 RestartSec=30
 
 [Install]

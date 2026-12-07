@@ -270,9 +270,8 @@ def client_from_env() -> SyncClient:
     key = os.getenv("HFSYNC_SERVICE_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
     dataset = os.getenv("HFSYNC_DATASET") or str(DEFAULT_DATASET)
     if not url or not key:
-        raise SystemExit(
-            "set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY "
-            "(the service key — the store refuses the publishable one)")
+        log.error("set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY before enabling cloud sync")
+        raise SystemExit(2)
     return SyncClient(url, key, dataset)
 
 

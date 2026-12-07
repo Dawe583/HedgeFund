@@ -22,13 +22,16 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
-from contextlib import suppress
+from contextlib import closing, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
 from app.database import _database_file, _sqlite_copy
+
+PAPER_BOOKS = ("main", "crypto", "tradflow")
 
 
 def copy_database(target: Path, *, source: Path | None = None) -> None:
@@ -59,7 +62,7 @@ def copy_database(target: Path, *, source: Path | None = None) -> None:
 def copy_paper_books(directory: Path, state_root: Path) -> None:
     books = {
         book: state_root / folder / "hyperliquid-paper" / "desk.db"
-        for book, folder in (("main", "data"), ("crypto", "data-crypto"), ("tradflow", "data-tradflow"))
+        for book, folder in zip(PAPER_BOOKS, ("data", "data-crypto", "data-tradflow"), strict=True)
     }
     missing = [book for book, path in books.items() if not path.is_file()]
     if missing:
@@ -75,6 +78,26 @@ def copy_paper_books(directory: Path, state_root: Path) -> None:
     for book, source in books.items():
         copy_database(directory / f"{book}.db", source=source)
     (directory / "complete").touch(exist_ok=False)
+
+
+def restore_paper_drill(snapshot: Path, target: Path) -> None:
+    """Reopen a complete generation in a new directory, never in a live book."""
+    if not (snapshot / "complete").is_file():
+        raise SystemExit("restore refused: snapshot has no complete marker")
+    for book in PAPER_BOOKS:
+        if not (snapshot / f"{book}.db").is_file():
+            raise SystemExit(f"restore refused: snapshot lacks {book}.db")
+    target.mkdir(mode=0o700, exist_ok=False)
+    for book in PAPER_BOOKS:
+        restored = target / f"{book}.db"
+        copy_database(restored, source=snapshot / restored.name)
+        with closing(sqlite3.connect(f"{restored.resolve().as_uri()}?mode=ro", uri=True)) as db:
+            if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise SystemExit(f"restore failed integrity check: {book}")
+            positions = db.execute("SELECT count(*) FROM open_positions").fetchone()[0]
+            trades = db.execute("SELECT count(*) FROM trades").fetchone()[0]
+            print(f"{book}: integrity ok; open_positions={positions}; trades={trades}")
+    (target / "complete").touch(exist_ok=False)
 
 
 def rotate_paper_books(root: Path, state_root: Path, *, keep: int = 24) -> None:
@@ -121,11 +144,15 @@ def main(argv: list[str] | None = None) -> int:
     if len(args) == 3 and args[0] == "--rotate-paper":
         rotate_paper_books(Path(args[1]), Path(args[2]))
         return 0
+    if len(args) == 3 and args[0] == "--restore-paper-drill":
+        restore_paper_drill(Path(args[1]), Path(args[2]))
+        return 0
     if len(args) != 1 or args[0] in ("-h", "--help"):
         print(__doc__.strip().splitlines()[0])
         print("usage: python -m app.backup TARGET")
         print("       python -m app.backup --paper TARGET_DIRECTORY STATE_ROOT")
         print("       python -m app.backup --rotate-paper PRIVATE_ROOT STATE_ROOT")
+        print("       python -m app.backup --restore-paper-drill SNAPSHOT NEW_DIRECTORY")
         return 2 if len(args) != 1 else 0
     copy_database(Path(args[0]))
     return 0

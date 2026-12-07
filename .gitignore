@@ -12,6 +12,7 @@
 data.db
 *.db-shm
 *.db-wal
+/supabase/.temp/
 backend/data/*
 !backend/data/ledger_snapshot.json
 

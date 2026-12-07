@@ -22,9 +22,10 @@ control, not a source of alpha.
 4. **Research and allocation.** Use identical execution assumptions in replay
    and shadow mode. Compare TradFlow and DataMomentum with the control and
    passive baselines on held-out periods. Require at least 30 trades,
-   permutation p < 0.05, a positive lower 95% bootstrap Sharpe bound and a
-   profitable majority of walk-forward folds before calling a result
-   validated. Aggregate common exposures across all three books before
+   a positive lower 95% block-bootstrap Sharpe bound and a profitable majority
+   of walk-forward folds. Assess edge against random entries and on untouched
+   Phase B data; the order-permutation Sharpe p-value is diagnostic, not a
+   veto. Aggregate common exposures across all three books before
    allocating additional paper capital.
 
 Order of work: recovery and reconciliation first; capture the tick tape in
@@ -40,12 +41,8 @@ umask 077
 mkdir -p "$HOME/hedgefund-paper-drill"
 snapshot="$HOME/hedgefund-paper-drill/$(date -u +%Y%m%dT%H%M%SZ)"
 uv run --no-sync python -m app.backup --paper "$snapshot" "$HOME/HedgeFund/backend"
-test -f "$snapshot/complete"
-for book in main crypto tradflow; do
-  test "$(sqlite3 -batch -readonly "$snapshot/$book.db" 'PRAGMA integrity_check;')" = ok || exit 1
-  sqlite3 -batch -readonly "$snapshot/$book.db" \
-    'SELECT count(*) FROM open_positions; SELECT count(*) FROM trades;'
-done
+uv run --no-sync python -m app.backup --restore-paper-drill "$snapshot" "$snapshot-restored"
+test -f "$snapshot-restored/complete"
 ```
 
 Each book is a consistent SQLite snapshot; the three are not an atomic
@@ -65,3 +62,31 @@ check its journal and inspect the copied databases before running
 `sudo systemctl enable --now hedgefund-paper-backup.timer`. Let the service
 create the private snapshot root. Confirm TradFlow's user manager survives
 logout with `loginctl show-user dawe -p Linger`.
+
+## Existing Pi release acceptance
+
+1. Record the exact deployed commit and effective working directory and command
+   for web, Main, Crypto and TradFlow. Inspect installed unit locations with
+   `systemctl show -p FragmentPath -p DropInPaths -p WorkingDirectory UNIT`
+   (use `systemctl --user` for TradFlow). Do not replace custom units with the
+   single-book bootstrap or run the old single-engine deploy blindly.
+2. Confirm three distinct existing book paths under the state root, one worker
+   per book, and no parallel cron launcher. Keep the original paper balances
+   and book IDs. Confirm live trading is false and the crypto leverage cap is
+   at most 8x before starting the release. Protect databases, WAL files,
+   lock files, HALT files and env files from any code copy.
+3. Stage the branch in a separate release directory, build there, and run the
+   backup/restore drill against the current state root before switching any
+   process. The scheduled backup unit must use that same state root; use a
+   systemd override if the Pi's checkout layout differs. Preserve the
+   previous release and switch only the verified code path.
+4. Verify `/api/health` and each `/api/trading/status?book=...`. Run the ops
+   check and confirm the backup timer's next run. Check that each expected
+   bot processes a newly closed bar and no longer reports a stale feed.
+   A service reported as active is not proof of new market data.
+5. Certify a fresh TradFlow tape window for each market using the read-only
+   command in the estimator audit. Exercise a logout and a controlled reboot,
+   then verify books, open positions and automatic restarts. Test Vercel
+   separately: authenticated Pi-first request, then fallback without Tailscale
+   from a test browser. A fallback must show the actual snapshot timestamp;
+   neither the Pi API nor the private snapshot may become public.

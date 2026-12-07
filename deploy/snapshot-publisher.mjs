@@ -8,14 +8,17 @@
 import { snapshotKey } from './vercel-relay.mjs'
 
 const VENUES = ['default', 'hyperliquid']
+const BOOKS = ['main', 'crypto', 'tradflow']
 const BLOB_API = 'https://blob.vercel-storage.com'
 
 export async function discoverRequests(source) {
-  const spec = await (await fetch(new URL('/openapi.json', source))).json()
+  const spec = await (await fetch(new URL('/openapi.json', source), {
+    signal: AbortSignal.timeout(10_000),
+  })).json()
   const requests = []
   for (const [path, ops] of Object.entries(spec.paths ?? {})) {
     const op = ops.get
-    if (!op || path.includes('{') || !path.startsWith('/api/')) continue
+    if (!op || path.includes('{') || !path.startsWith('/api/') || path.startsWith('/api/hosted/')) continue
     const params = op.parameters ?? []
     if (params.some((param) => param.required)) continue
     const types = Object.keys(op.responses?.['200']?.content ?? {})
@@ -23,6 +26,13 @@ export async function discoverRequests(source) {
     requests.push(snapshotKey(path))
     if (params.some((param) => param.name === 'venue')) {
       for (const venue of VENUES.slice(1)) requests.push(snapshotKey(path, new URLSearchParams({ venue })))
+    }
+    if (params.some((param) => param.name === 'book')) {
+      for (const book of BOOKS) {
+        const query = new URLSearchParams({ book })
+        if (path === '/api/trading/positions/recent-trades') query.set('limit', '500')
+        requests.push(snapshotKey(path, query))
+      }
     }
   }
   return requests

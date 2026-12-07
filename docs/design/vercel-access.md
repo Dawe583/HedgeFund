@@ -61,18 +61,24 @@ When no protected origin is reachable from Vercel (for example while the paper
 desks run on a temporary host), the dashboard project can serve a read-only
 snapshot instead of relaying:
 
-1. On the paper host, run the gateway on `127.0.0.1:8000` and the publisher:
+1. On the Pi, the gateway listens on `127.0.0.1:5830`. The publisher runs as
+   `hedgefund-snapshots.service` with `HEDGEFUND_SNAPSHOT_SOURCE` set accordingly.
+   For manual use, the publisher command is:
    `BLOB_READ_WRITE_TOKEN=... HEDGEFUND_SNAPSHOT_PREFIX=<random 16+ chars> node deploy/snapshot-publisher.mjs`.
    It discovers every parameter-free JSON `GET` route from `/openapi.json`
-   (plus `?venue=hyperliquid` where supported), fetches them, and overwrites
+   (plus explicit venue and paper-book views where supported), fetches them, and overwrites
    one bundle at `<prefix>/snapshot.json` every
    `HEDGEFUND_SNAPSHOT_INTERVAL_SECONDS` (default 60). The host only makes
    outbound HTTPS requests.
-2. On the dashboard project, set `HEDGEFUND_SNAPSHOT_URL` to the bundle URL the
-   publisher prints on its first upload. When it is set, `api/relay.mjs`
-   answers `GET` requests from the bundle and rejects every write with 405.
+2. Set the dashboard's build-time `VITE_API_BASE_URL` to the Pi's private
+   Tailscale origin. When direct reads fail or time out, the browser retries via
+   its own Vercel origin. That relay tries the configured protected API first,
+   then uses `HEDGEFUND_SNAPSHOT_URL` on a server error. If no protected API is
+   configured it goes straight to the configured snapshot. Writes never use
+   snapshots, and the UI labels the snapshot's publication time.
 
-The prefix is the only thing keeping the public Blob URL unguessable; treat it
-like a credential and rotate it if it leaks. Each upload is one Blob advanced
-operation, so on the Hobby plan raise the interval to stay inside the monthly
-quota. Unset `HEDGEFUND_SNAPSHOT_URL` to return to the live relay.
+The legacy public Blob URL is only unguessable, not authenticated. Do not use
+that mode for private ledger data. Use an authenticated server-side store or
+explicitly restrict what the publisher exports before enabling a public URL.
+Never enable Funnel just to connect the dashboard. Set a publish interval
+compatible with the Blob operation budget.

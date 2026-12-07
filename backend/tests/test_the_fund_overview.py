@@ -9,6 +9,7 @@ a mapping pointed at air. Every name and amount is invented.
 from __future__ import annotations
 
 import datetime
+import sqlite3
 
 import pytest
 
@@ -313,6 +314,100 @@ def test_a_cash_only_statement_is_a_statement(client, engine_tables):
     assert recon["statement_positions"] is None or recon["statement_positions"] == 0
     assert recon["statement_total"] == 800
     assert recon["gap"] == pytest.approx(0)
+
+
+# --- the paper books: three isolated engines, marked beside the ledger -------
+
+
+# The columns `_paper_books` reads, and nothing else. Invented books under
+# tmp_path: a real desk.db is the owner's own record and is never opened here.
+BOOK_SCHEMA = """
+create table equity_points (id integer primary key, bot text not null, ts text not null, equity real not null);
+create table open_positions (id integer primary key, symbol text not null, side text not null, qty real not null, entry_price real not null);
+create table trades (id integer primary key, pnl real not null);
+create table candles (symbol text not null, open_time integer not null, close real not null);
+"""
+
+
+def _paper_book(root, folder: str, points: list[tuple[str, float]], positions: list[tuple[str, float, float]] = ()):
+    """One paper book, laid out as the desks write it: `<root>/<folder>/hyperliquid-paper/desk.db`."""
+    path = root / folder / "hyperliquid-paper" / "desk.db"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.executescript(BOOK_SCHEMA)
+    con.executemany("insert into equity_points (bot, ts, equity) values ('portfolio', ?, ?)", points)
+    con.executemany("insert into open_positions (symbol, side, qty, entry_price) values (?, 'long', ?, ?)", positions)
+    con.commit()
+    con.close()
+    return path
+
+
+def _today_at(hour: int) -> str:
+    """A timestamp on the current UTC day, so `date(ts)=date('now')` holds."""
+    return datetime.datetime.now(datetime.UTC).replace(
+        hour=hour, minute=0, second=0, microsecond=0
+    ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _only_these_books(monkeypatch, tmp_path, root):
+    monkeypatch.setenv("TRADING_DATA_DIR", str(root / "data"))
+    # No candle store to fall back on, so a position without a mark in its own
+    # book stays unpriced — the state this test counts.
+    import quant.store as quant_store
+
+    monkeypatch.setattr(quant_store, "DB_PATH", tmp_path / "absent-quant.db")
+
+
+def test_three_paper_books_are_reported_and_summed(client, monkeypatch, tmp_path):
+    """Main, crypto and TradFlow are three isolated books; the overview counts
+    all three, and a book's equity stays beside ledger wealth, never inside it."""
+    root = tmp_path / "state"
+    _paper_book(root, "data", [(_today_at(12), 1000.0), (_today_at(13), 1050.0)],
+                positions=[("MAINCO", 1.0, 100.0)])
+    con = sqlite3.connect(root / "data" / "hyperliquid-paper" / "desk.db")
+    con.execute("insert into candles (symbol, open_time, close) values ('MAINCO', 1, 100.0)")
+    con.commit()
+    con.close()
+    _paper_book(root, "data-crypto", [(_today_at(12), 2000.0)], positions=[("CRYPTOC", 1.0, 7.0)])
+    _paper_book(root, "data-tradflow", [(_today_at(12), 500.0)])
+    _only_these_books(monkeypatch, tmp_path, root)
+
+    overview = _overview(client)
+    paper = overview["paper"]
+    assert paper["available"] is True
+    assert paper["main_equity"] == 1050
+    assert paper["crypto_equity"] == 2000
+    assert paper["tradflow_equity"] == 500
+    assert paper["total_equity"] == 3550
+    assert paper["day_pnl"] == 50
+    assert paper["open_positions"] == 2
+    assert paper["unpriced_positions"] == 1
+    # D13: the books are a comparison line, not ledger wealth.
+    assert overview["total_wealth"]["net_worth"] == 0
+
+
+def test_a_paper_book_missing_from_disk_is_skipped_not_invented(client, monkeypatch, tmp_path):
+    root = tmp_path / "state"
+    _paper_book(root, "data", [(_today_at(12), 1050.0)])
+    _only_these_books(monkeypatch, tmp_path, root)
+
+    paper = _overview(client)["paper"]
+    assert paper["available"] is True
+    assert paper["main_equity"] == 1050
+    assert paper["crypto_equity"] is None
+    assert paper["tradflow_equity"] is None
+    assert paper["total_equity"] == 1050
+    assert paper["day_pnl"] is None
+
+
+def test_paper_equity_without_a_record_is_not_inferred_from_default_capital(client, monkeypatch, tmp_path):
+    root = tmp_path / "state"
+    _paper_book(root, "data", [], positions=[("MAINCO", 1.0, 100.0)])
+    _only_these_books(monkeypatch, tmp_path, root)
+    paper = _overview(client)["paper"]
+    assert paper["available"] is False
+    assert paper["total_equity"] is None
+    assert paper["open_positions"] == 1
 
 
 # --- the mapping itself ------------------------------------------------------

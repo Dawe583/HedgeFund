@@ -93,6 +93,7 @@ function overview(over: {
       total_equity: null,
       main_equity: null,
       crypto_equity: null,
+      tradflow_equity: null,
       day_pnl: null,
       open_positions: 0,
       unpriced_positions: 0,

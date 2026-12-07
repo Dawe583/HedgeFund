@@ -71,8 +71,10 @@ export async function snapshot(request, snapshotUrl) {
   const responses = body?.responses ?? {}
   const venue = url.searchParams.get('venue')
   const candidates = [snapshotKey(path, url.searchParams)]
-  if (venue) candidates.push(snapshotKey(path, new URLSearchParams({ venue })))
-  candidates.push(path)
+  if (!url.searchParams.has('book')) {
+    if (venue) candidates.push(snapshotKey(path, new URLSearchParams({ venue })))
+    else candidates.push(path)
+  }
   const key = candidates.find((candidate) => Object.hasOwn(responses, candidate))
   if (!key) return problem(404, 'This view is not in the latest live snapshot.')
   return Response.json(responses[key], {
@@ -84,7 +86,7 @@ export async function snapshot(request, snapshotUrl) {
   })
 }
 
-export async function relay(request, origin, credentials, { browser = false } = {}) {
+export async function relay(request, origin, credentials, { browser = false, timeoutMs = 290_000 } = {}) {
   const url = new URL(request.url)
   const path = apiPath(url)
   if (!path) return problem(404, 'API route not found.')
@@ -121,7 +123,7 @@ export async function relay(request, origin, credentials, { browser = false } = 
       method, headers, redirect: 'manual',
       body: SAFE_METHODS.has(method) ? undefined : request.body,
       duplex: 'half',
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(290_000)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]),
     })
     const type = response.headers.get('content-type') ?? ''
     if ((response.status >= 300 && response.status < 400)

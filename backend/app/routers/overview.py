@@ -35,19 +35,25 @@ MAPPING_KEY = "trading_institution_id"
 
 
 def _paper_books() -> schemas.OverviewPaper:
-    """Latest marked equity and today's change from both paper desk books.
+    """Latest marked equity and today's change from the three paper desk books.
 
-    The engine writes `equity_points` on every status cycle, after marking open
-    positions. Reading that row is the same number the desk itself uses; the
-    ledger's cash-only figure is deliberately not substituted for it."""
+    Main, crypto and TradFlow are three isolated books, each under its own state
+    root (`backup.copy_paper_books` names the same three). A book that is not on
+    disk is skipped, not invented. The portfolio points record realized equity;
+    current marks are added separately, never to the owner's wealth ledger."""
     import sqlite3
     from pathlib import Path
 
     base = Path(os.getenv("TRADING_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data")))
-    books = {"main": base / "hyperliquid-paper" / "desk.db", "crypto": base.parent / "data-crypto" / "hyperliquid-paper" / "desk.db"}
+    books = {
+        "main": base / "hyperliquid-paper" / "desk.db",
+        "crypto": base.parent / "data-crypto" / "hyperliquid-paper" / "desk.db",
+        "tradflow": base.parent / "data-tradflow" / "hyperliquid-paper" / "desk.db",
+    }
     out = schemas.OverviewPaper(currency=os.getenv("TRADING_PAPER_EQUITY_CURRENCY", "USD"))
     total = 0.0
     day = 0.0
+    day_books = 0
     seen = False
     stamps = []
     for name, path in books.items():
@@ -57,8 +63,6 @@ def _paper_books() -> schemas.OverviewPaper:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             latest = con.execute("select equity, ts from equity_points where bot='portfolio' order by ts desc, id desc limit 1").fetchone()
             first = con.execute("select equity from equity_points where bot='portfolio' and date(ts)=date('now') order by ts asc, id asc limit 1").fetchone()
-            if first is None:
-                first = con.execute("select equity from equity_points where bot='portfolio' and date(ts)=date('now','-1 day') order by ts desc, id desc limit 1").fetchone()
             positions = con.execute("select count(*) from open_positions").fetchone()[0]
             rows = con.execute("select symbol, side, qty, entry_price from open_positions").fetchall()
             unrealized = 0.0
@@ -80,36 +84,24 @@ def _paper_books() -> schemas.OverviewPaper:
             con.close()
         except sqlite3.Error:
             continue
-        if latest is None:
-            # Some books write fills before their first equity point. Mark the
-            # open book from its own ledger instead of dropping it to zero.
-            try:
-                con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-                realized = con.execute("select coalesce(sum(pnl), 0) from trades").fetchone()[0]
-                con.close()
-                value = float(os.getenv("TRADING_PAPER_EQUITY_START", "15000")) + float(realized) + unrealized
-                stamp = "marked-from-fills"
-                first = None
-            except sqlite3.Error:
-                continue
-        else:
-            value, stamp = float(latest[0]) + unrealized, latest[1]
-        seen = True
-        total += float(value)
-        if first is not None:
-            day += float(value) - float(first[0])
-        stamps.append(str(stamp))
-        if name == "main":
-            out.main_equity = float(value)
-        else:
-            out.crypto_equity = float(value)
         out.open_positions += int(positions)
         out.unpriced_positions += unpriced
+        if latest is None:
+            continue
+        value, stamp = float(latest[0]) + unrealized, latest[1]
+        seen = True
+        total += float(value)
+        if first is not None and str(stamp).startswith(dt.datetime.now(dt.UTC).date().isoformat()):
+            day += float(latest[0]) - float(first[0])
+            day_books += 1
+        stamps.append(str(stamp))
+        # Each book's own line beside the total; the key is the field's name.
+        setattr(out, f"{name}_equity", float(value))
     if seen:
         out.available = True
         out.total_equity = total
-        out.day_pnl = day
-        out.as_of = max(stamps) if stamps else None
+        out.day_pnl = day if day_books == len(books) else None
+        out.as_of = min(stamps) if stamps else None
     return out
 
 

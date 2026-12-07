@@ -3535,7 +3535,8 @@ class OverviewReconciliation(BaseModel):
 
 
 class OverviewPaper(BaseModel):
-    """Marked paper-book equity across both desks, separate from ledger wealth."""
+    """Marked paper-book equity across the three isolated books — main, crypto
+    and TradFlow — separate from ledger wealth."""
 
     model_config = API_OUT
 
@@ -3543,6 +3544,7 @@ class OverviewPaper(BaseModel):
     total_equity: float | None = None
     main_equity: float | None = None
     crypto_equity: float | None = None
+    tradflow_equity: float | None = None
     day_pnl: float | None = None
     open_positions: int = 0
     unpriced_positions: int = 0

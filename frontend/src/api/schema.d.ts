@@ -7171,7 +7171,8 @@ export interface components {
         };
         /**
          * OverviewPaper
-         * @description Marked paper-book equity across both desks, separate from ledger wealth.
+         * @description Marked paper-book equity across the three isolated books — main, crypto
+         *     and TradFlow — separate from ledger wealth.
          */
         OverviewPaper: {
             /** As Of */
@@ -7199,6 +7200,8 @@ export interface components {
             open_positions: number;
             /** Total Equity */
             total_equity: number | null;
+            /** Tradflow Equity */
+            tradflow_equity: number | null;
             /**
              * Unpriced Positions
              * @default 0

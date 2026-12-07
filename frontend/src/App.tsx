@@ -19,6 +19,7 @@ import { Mark } from "./components/Emblem";
 import { CURRENCY_LIST } from "./components/ui";
 import { correctionAsked, dividendsNote, recordedFor } from "./components/catchUpNote";
 import DividendQuestions from "./components/DividendQuestions";
+import { SNAPSHOT_EVENT } from "./api/client";
 import { BANNER_FORMATS } from "./components/bannerFormats";
 import { recognisedLine, waitingLine } from "./components/dividendQuestion";
 import Intel from "./components/Intel";
@@ -253,6 +254,15 @@ export default function App() {
     TABS.some((entry) => entry.key === requestedTab) ? (requestedTab as Tab) : "fund",
   );
   const [pacResult, setPacResult] = useState<CatchUpResult | null>(null);
+  const [snapshotAt, setSnapshotAt] = useState<string | null>(null);
+  useEffect(() => {
+    const seen = (event: Event) => {
+      const at = (event as CustomEvent<string>).detail;
+      setSnapshotAt((prior) => prior && Date.parse(prior) < Date.parse(at) ? prior : at);
+    };
+    window.addEventListener(SNAPSHOT_EVENT, seen);
+    return () => window.removeEventListener(SNAPSHOT_EVENT, seen);
+  }, []);
   // Bumped when an answer in the banner writes to the ledger, so the page in
   // view is mounted again and reads what was written.
   const [ledgerVersion, setLedgerVersion] = useState(0);
@@ -407,6 +417,11 @@ export default function App() {
     // the column wider; the panel animates its width so what moves, moves
     // where the eye can follow it.
     <div className="flex min-h-screen bg-ground text-ink">
+      {snapshotAt && (
+        <p role="status" className="fixed bottom-2 left-2 z-50 max-w-[calc(100vw-1rem)] rounded bg-ink px-2 py-1 text-xs text-ground">
+          Some views loaded from a saved Pi snapshot. Oldest received: {new Date(snapshotAt).toLocaleString()}.
+        </p>
+      )}
       {/* Suggestions, not a choice. A closed dropdown of the feed's codes would
           answer the matching question and refuse a real holding: the ECB does
           not quote TWD, and a Taipei-listed fund is an ordinary thing to own —

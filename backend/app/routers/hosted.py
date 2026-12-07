@@ -24,8 +24,8 @@ def _key(path: str, params: dict[str, str] | None = None) -> str:
 
 @router.get("/snapshot")
 async def snapshot(request: Request) -> dict:
-    base = str(request.base_url).rstrip("/")
-    async with httpx.AsyncClient(base_url=base, timeout=60) as client:
+    transport = httpx.ASGITransport(app=request.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost", timeout=60) as client:
         spec = (await client.get("/openapi.json")).json()
         requests: list[str] = []
         for path, ops in (spec.get("paths") or {}).items():
@@ -40,10 +40,19 @@ async def snapshot(request: Request) -> dict:
             requests.append(path)
             if any(param.get("name") == "venue" for param in params):
                 requests.append(_key(path, {"venue": "hyperliquid"}))
+            if any(param.get("name") == "book" for param in params):
+                for book in ("main", "crypto", "tradflow"):
+                    query = {"book": book}
+                    if path == "/api/trading/positions/recent-trades":
+                        query["limit"] = "500"
+                    requests.append(_key(path, query))
+
+        slots = asyncio.Semaphore(6)
 
         async def one(key: str) -> tuple[str, object | None]:
             try:
-                response = await client.get(key)
+                async with slots, asyncio.timeout(60):
+                    response = await client.get(key)
                 if response.status_code == 200 and "application/json" in response.headers.get("content-type", ""):
                     return key, response.json()
             except Exception:  # noqa: BLE001 — one view must not break the bundle

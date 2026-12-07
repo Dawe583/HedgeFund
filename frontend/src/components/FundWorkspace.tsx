@@ -133,11 +133,11 @@ export default function FundWorkspace({ navigate }: { navigate: Navigate }) {
       {view === "overview" && <div className="fund-stack">
         <div className="fund-grid-4">
           <Metric accent label="Paper net worth" amount={paper?.available ? value(paper.total_equity, paper.currency) : "—"}
-            note={paper?.available ? `${bookEquities.filter(v => v != null).length}/3 books · oldest equity point ${stamp(paper.as_of)}` : "No recorded paper equity yet"} />
+            note={paper?.total_equity != null ? `Oldest input · ${stamp(paper.as_of)}` : `${bookEquities.filter(v => v != null).length}/3 books priced · total withheld`} />
           <Metric label="Today's realized P/L" amount={paper?.day_pnl != null ? `${paper.day_pnl >= 0 ? "+" : ""}${value(paper.day_pnl, paper.currency)}` : "—"}
             note={paper?.day_pnl != null ? "Since each book's first UTC equity point today" : "Requires equity points today in all three books"} />
           <Metric label="Open positions" amount={paper ? number(paper.open_positions) : "—"}
-            note={paper?.unpriced_positions ? `${number(paper.unpriced_positions)} unpriced · equity excludes missing marks` : "Main + crypto + TradFlow paper books"} />
+            note={paper?.unpriced_positions ? `${number(paper.unpriced_positions)} without a fresh Hyperliquid mark` : "Main + crypto + TradFlow paper books"} />
           <Metric label="Equity by book" amount={bookEquity} note="Main / crypto / TradFlow" />
         </div>
         <div className="fund-grid-4"><Metric accent label="Ledger net worth" amount={summary ? value(summary.net_worth, summary.base_currency) : "—"} note={summary ? `Statement as of ${summary.as_of ?? "not recorded"}` : "Awaiting the capital ledger"} /><Metric label="Engine equity · ledger DB" amount={equity?.available && equity.currency ? value(equity.value, equity.currency) : "—"} note={equity?.available ? `Shared-ledger engine reading · ${stamp(equity.as_of)}` : "No portfolio equity in the ledger DB"} /><Metric label="Liquid cash · ledger" amount={summary ? value(summary.cash_total, summary.base_currency) : "—"} note={summary ? `${summary.institutions} recorded institutions` : "No account data loaded"} /><Metric label="Open positions" amount={number(data.positions?.length)} note={`${venue === "hyperliquid" ? "Hyperliquid" : "Default"} execution book`} /></div>

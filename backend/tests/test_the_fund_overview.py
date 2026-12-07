@@ -342,53 +342,69 @@ def _paper_book(root, folder: str, points: list[tuple[str, float]], positions: l
     return path
 
 
-def _today_at(hour: int) -> str:
-    """A timestamp on the current UTC day, so `date(ts)=date('now')` holds."""
-    return datetime.datetime.now(datetime.UTC).replace(
-        hour=hour, minute=0, second=0, microsecond=0
-    ).strftime("%Y-%m-%d %H:%M:%S")
+def _freeze_paper_time(monkeypatch):
+    from app.routers import overview
+
+    class Clock(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.datetime.combine(
+                datetime.datetime.now(datetime.UTC).date(), datetime.time(13, tzinfo=datetime.UTC)
+            ).astimezone(tz)
+
+    # Keep SQLite's UTC date filter on the real UTC date while fixing the hour.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(overview, "dt", SimpleNamespace(datetime=Clock, UTC=datetime.UTC))
+    return Clock.now(datetime.UTC)
 
 
 def _only_these_books(monkeypatch, tmp_path, root):
     monkeypatch.setenv("TRADING_DATA_DIR", str(root / "data"))
-    # No candle store to fall back on, so a position without a mark in its own
-    # book stays unpriced — the state this test counts.
+    # Use a private test store, never the owner's recorded quotes.
     import quant.store as quant_store
 
-    monkeypatch.setattr(quant_store, "DB_PATH", tmp_path / "absent-quant.db")
+    monkeypatch.setattr(quant_store, "DB_PATH", tmp_path / "quant.db")
 
 
 def test_three_paper_books_are_reported_and_summed(client, monkeypatch, tmp_path):
     """Main, crypto and TradFlow are three isolated books; the overview counts
     all three, and a book's equity stays beside ledger wealth, never inside it."""
+    clock = _freeze_paper_time(monkeypatch)
+    start = clock.replace(hour=12).isoformat()
+    current = clock.isoformat()
     root = tmp_path / "state"
-    _paper_book(root, "data", [(_today_at(12), 1000.0), (_today_at(13), 1050.0)],
+    _paper_book(root, "data", [(start, 1000.0), (current, 1050.0)],
                 positions=[("MAINCO", 1.0, 100.0)])
-    con = sqlite3.connect(root / "data" / "hyperliquid-paper" / "desk.db")
-    con.execute("insert into candles (symbol, open_time, close) values ('MAINCO', 1, 100.0)")
-    con.commit()
-    con.close()
-    _paper_book(root, "data-crypto", [(_today_at(12), 2000.0)], positions=[("CRYPTOC", 1.0, 7.0)])
-    _paper_book(root, "data-tradflow", [(_today_at(12), 500.0)])
+    _paper_book(root, "data-crypto", [(current, 2000.0)], positions=[("CRYPTOC", 1.0, 7.0)])
+    _paper_book(root, "data-tradflow", [(current, 500.0)])
     _only_these_books(monkeypatch, tmp_path, root)
+    from quant import store
+
+    now = int(clock.timestamp())
+    store.upsert_funding([
+        {"symbol": symbol, "ts": now, "venue": "hyperliquid", "source": "hyperliquid",
+         "mark_price": price, **dict.fromkeys(("rate", "oracle_price", "open_interest", "day_volume", "premium"))}
+        for symbol, price in (("MAINCO-USD", 110.0), ("CRYPTOC-USD", 6.0))
+    ])
 
     overview = _overview(client)
     paper = overview["paper"]
     assert paper["available"] is True
-    assert paper["main_equity"] == 1050
-    assert paper["crypto_equity"] == 2000
+    assert paper["main_equity"] == 1060
+    assert paper["crypto_equity"] == 1999
     assert paper["tradflow_equity"] == 500
-    assert paper["total_equity"] == 3550
+    assert paper["total_equity"] == 3559
     assert paper["day_pnl"] == 50
     assert paper["open_positions"] == 2
-    assert paper["unpriced_positions"] == 1
+    assert paper["unpriced_positions"] == 0
     # D13: the books are a comparison line, not ledger wealth.
     assert overview["total_wealth"]["net_worth"] == 0
 
 
 def test_a_paper_book_missing_from_disk_is_skipped_not_invented(client, monkeypatch, tmp_path):
     root = tmp_path / "state"
-    _paper_book(root, "data", [(_today_at(12), 1050.0)])
+    _paper_book(root, "data", [(datetime.datetime.now(datetime.UTC).isoformat(), 1050.0)])
     _only_these_books(monkeypatch, tmp_path, root)
 
     paper = _overview(client)["paper"]
@@ -396,8 +412,27 @@ def test_a_paper_book_missing_from_disk_is_skipped_not_invented(client, monkeypa
     assert paper["main_equity"] == 1050
     assert paper["crypto_equity"] is None
     assert paper["tradflow_equity"] is None
-    assert paper["total_equity"] == 1050
+    assert paper["total_equity"] is None
     assert paper["day_pnl"] is None
+
+
+def test_paper_marks_refuse_other_venues_and_stale_observations(monkeypatch, tmp_path):
+    from app.routers.overview import PAPER_MARK_MAX_AGE, _paper_mark
+    from quant import store
+
+    _only_these_books(monkeypatch, tmp_path, tmp_path)
+    now = 1_800_000_000
+    store.upsert_funding([
+        {"symbol": "BTC-USD", "ts": ts, "venue": venue, "source": source, "mark_price": 100.0,
+         **dict.fromkeys(("rate", "oracle_price", "open_interest", "day_volume", "premium"))}
+        for venue, source, ts in (
+            ("hyperliquid", "hyperliquid", now - PAPER_MARK_MAX_AGE - 1),
+            ("hyperliquid", "hyperliquid", now + 1),
+            ("binance", "binance", now),
+            ("hyperliquid", "yahoo", now),
+        )
+    ])
+    assert _paper_mark("BTCUSDT", now) is None
 
 
 def test_paper_equity_without_a_record_is_not_inferred_from_default_capital(client, monkeypatch, tmp_path):

@@ -17,6 +17,10 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import sqlite3
+from contextlib import closing
+from math import isfinite
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, inspect, select
@@ -33,6 +37,27 @@ router = APIRouter(prefix="/api/overview", tags=["overview"])
 # accounts side by side are indistinguishable to anything that would infer.
 MAPPING_KEY = "trading_institution_id"
 
+PAPER_MARK_MAX_AGE = 600
+
+
+def _paper_mark(symbol: str, now: int) -> tuple[float, int] | None:
+    from quant import store
+    from quant.providers import desk_symbol
+
+    canonical = symbol if ":" in symbol else desk_symbol(symbol)
+    try:
+        with closing(sqlite3.connect(f"{store.DB_PATH.resolve().as_uri()}?mode=ro", uri=True)) as db:
+            row = db.execute(
+                """SELECT mark_price, ts FROM funding
+                   WHERE venue='hyperliquid' AND source='hyperliquid' AND symbol=?
+                     AND ts BETWEEN ? AND ? AND mark_price > 0
+                   ORDER BY ts DESC LIMIT 1""",
+                (canonical, now - PAPER_MARK_MAX_AGE, now),
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    return (float(row[0]), int(row[1])) if row and isfinite(row[0]) else None
+
 
 def _paper_books() -> schemas.OverviewPaper:
     """Latest marked equity and today's change from the three paper desk books.
@@ -41,9 +66,6 @@ def _paper_books() -> schemas.OverviewPaper:
     root (`backup.copy_paper_books` names the same three). A book that is not on
     disk is skipped, not invented. The portfolio points record realized equity;
     current marks are added separately, never to the owner's wealth ledger."""
-    import sqlite3
-    from pathlib import Path
-
     base = Path(os.getenv("TRADING_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data")))
     books = {
         "main": base / "hyperliquid-paper" / "desk.db",
@@ -54,54 +76,58 @@ def _paper_books() -> schemas.OverviewPaper:
     total = 0.0
     day = 0.0
     day_books = 0
-    seen = False
+    marked_books = 0
     stamps = []
+    now = dt.datetime.now(dt.UTC)
+    marks: dict[str, tuple[float, int] | None] = {}
     for name, path in books.items():
         if not path.exists():
             continue
         try:
-            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-            latest = con.execute("select equity, ts from equity_points where bot='portfolio' order by ts desc, id desc limit 1").fetchone()
-            first = con.execute("select equity from equity_points where bot='portfolio' and date(ts)=date('now') order by ts asc, id asc limit 1").fetchone()
-            positions = con.execute("select count(*) from open_positions").fetchone()[0]
-            rows = con.execute("select symbol, side, qty, entry_price from open_positions").fetchall()
-            unrealized = 0.0
-            unpriced = 0
-            for symbol, side, qty, entry in rows:
-                mark = con.execute("select close from candles where symbol=? order by open_time desc limit 1", (symbol,)).fetchone()
-                px = float(mark[0]) if mark else None
-                if px is None:
-                    try:
-                        from quant import store as quant_store
-                        if quant_store.DB_PATH.exists():
-                            px = quant_store.latest_mark(symbol)
-                    except Exception:
-                        px = None
-                if px is None:
-                    unpriced += 1
-                    continue
-                unrealized += (float(px) - float(entry)) * float(qty) * (1 if str(side).lower() == "long" else -1)
-            con.close()
+            with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as con:
+                con.execute("BEGIN")  # equity and positions from one committed view of the book
+                latest = con.execute("select equity, ts from equity_points where bot='portfolio' order by ts desc, id desc limit 1").fetchone()
+                first = con.execute("select equity from equity_points where bot='portfolio' and date(ts)=date('now') order by ts asc, id asc limit 1").fetchone()
+                rows = con.execute("select symbol, side, qty, entry_price from open_positions").fetchall()
         except sqlite3.Error:
             continue
-        out.open_positions += int(positions)
+        unrealized = 0.0
+        unpriced = 0
+        mark_times = []
+        for symbol, side, qty, entry in rows:
+            if symbol not in marks:
+                marks[symbol] = _paper_mark(symbol, int(now.timestamp()))
+            mark = marks[symbol]
+            if (mark is None or str(side).lower() not in ("long", "short")
+                    or not all(isfinite(v) and v > 0 for v in (qty, entry))):
+                unpriced += 1
+                continue
+            px, ts = mark
+            mark_times.append(dt.datetime.fromtimestamp(ts, dt.UTC))
+            unrealized += (px - float(entry)) * float(qty) * (1 if str(side).lower() == "long" else -1)
+        out.open_positions += len(rows)
         out.unpriced_positions += unpriced
-        if latest is None:
+        if latest is None or not isfinite(latest[0]):
             continue
-        value, stamp = float(latest[0]) + unrealized, latest[1]
-        seen = True
-        total += float(value)
-        if first is not None and str(stamp).startswith(dt.datetime.now(dt.UTC).date().isoformat()):
+        try:
+            stamp = dt.datetime.fromisoformat(latest[1])
+        except (TypeError, ValueError):
+            continue
+        stamp = stamp.astimezone(dt.UTC) if stamp.tzinfo else stamp.replace(tzinfo=dt.UTC)
+        if first is not None and isfinite(first[0]) and stamp.date() == now.date():
             day += float(latest[0]) - float(first[0])
             day_books += 1
-        stamps.append(str(stamp))
-        # Each book's own line beside the total; the key is the field's name.
-        setattr(out, f"{name}_equity", float(value))
-    if seen:
-        out.available = True
-        out.total_equity = total
-        out.day_pnl = day if day_books == len(books) else None
-        out.as_of = min(stamps) if stamps else None
+        if unpriced or not 0 <= (now - stamp).total_seconds() <= PAPER_MARK_MAX_AGE:
+            continue
+        value = float(latest[0]) + unrealized
+        marked_books += 1
+        total += value
+        stamps.append(min([stamp, *mark_times]))
+        setattr(out, f"{name}_equity", value)
+    out.available = marked_books > 0
+    out.total_equity = total if marked_books == len(books) else None
+    out.day_pnl = day if day_books == len(books) else None
+    out.as_of = min(stamps).isoformat() if stamps else None
     return out
 
 

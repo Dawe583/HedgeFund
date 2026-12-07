@@ -35,7 +35,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import inspect
+from sqlalchemy import create_engine, inspect
 
 
 from trading.symbols import canonical_symbol
@@ -1186,6 +1186,41 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0 if payload["verdict"] == "validated" else 1
 
 
+def cmd_certify_tape(args) -> int:
+    """Inspect a bounded interval without creating or updating either database."""
+    path = Path(args.db).expanduser().resolve()
+    if not path.is_file():
+        raise SystemExit(f"research database not found: {path}")
+
+    def boundary(value: str) -> int:
+        try:
+            stamp = pd.Timestamp(value)
+            if pd.isna(stamp) or stamp.tzinfo is None or stamp != stamp.floor("h"):
+                raise ValueError
+            return int(stamp.value)
+        except (ValueError, OverflowError) as exc:
+            raise SystemExit("tape boundaries must be explicit, timezone-aware whole hours") from exc
+
+    start, end = boundary(args.start), boundary(args.end)
+    hour_ns = 3_600_000_000_000
+    if not 0 < end - start <= 24 * hour_ns or start % hour_ns or end % hour_ns:
+        raise SystemExit("tape window must span 1-24 whole UTC hours")
+    if end > pd.Timestamp.now(tz="UTC").floor("h").value:
+        raise SystemExit("tape window must contain only closed bars")
+
+    # Do not use make_engine: its SQLite tuning is for a writer-owned WAL DB.
+    engine = create_engine(f"sqlite:///{path.as_uri()}?mode=ro&uri=true")
+    try:
+        with make_session_factory(engine)() as session:
+            report = certify_orderflow_event_tape(
+                session, args.symbol, "1h", venue="hyperliquid", start_ns=start, end_ns=end,
+            )
+    finally:
+        engine.dispose()
+    print(json.dumps({"symbol": args.symbol, **report}, indent=2))
+    return 0 if report["certified"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="trading.research", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1240,6 +1275,13 @@ def main(argv: list[str] | None = None) -> int:
     p_val.add_argument("--leverage", type=float, default=None,
                        help="approved modest leverage within the chosen risk profile")
     p_val.set_defaults(fn=cmd_validate)
+
+    p_tape = sub.add_parser("certify-tradflow-tape", help="check a stored 1-24h tape window read-only")
+    p_tape.add_argument("--symbol", required=True, choices=("xyz:GOLD", "xyz:SILVER", "xyz:XYZ100"))
+    p_tape.add_argument("--db", required=True, help="path to the research SQLite database")
+    p_tape.add_argument("--start", required=True, help="inclusive whole hour with timezone")
+    p_tape.add_argument("--end", required=True, help="exclusive whole hour with timezone")
+    p_tape.set_defaults(fn=cmd_certify_tape)
 
     p_reg = sub.add_parser(
         "register",

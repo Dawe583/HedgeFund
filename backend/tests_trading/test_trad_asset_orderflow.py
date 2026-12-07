@@ -325,7 +325,11 @@ def test_desk_persists_official_candle_and_count_for_tape_reconciliation(tmp_pat
     engine.dispose()
 
 
-def test_execution_tape_is_idempotent_and_certifies_exact_bars(tmp_path):
+def test_execution_tape_is_idempotent_and_certifies_exact_bars(tmp_path, capsys):
+    import json
+
+    from trading.research import main
+
     session = session_for(tmp_path)
     opened = dt.datetime(2026, 1, 1, 0)
     start_ns = int(pd.Timestamp(opened, tz="UTC").value)
@@ -361,6 +365,12 @@ def test_execution_tape_is_idempotent_and_certifies_exact_bars(tmp_path):
     assert result["certified"] is True
     assert result["certified_bars"] == 1
     assert result["events"] == 2
+    args = ["certify-tradflow-tape", "--symbol", "xyz:GOLD", "--db", str(tmp_path / "research.db"),
+            "--start", "2026-01-01T00:00:00Z"]
+    assert main([*args, "--end", "2026-01-01T01:00:00Z"]) == 0
+    assert json.loads(capsys.readouterr().out)["certified_bars"] == 1
+    assert main([*args, "--end", "2026-01-01T02:00:00Z"]) == 1
+    assert not json.loads(capsys.readouterr().out)["certified"]
     misaligned = certify_orderflow_event_tape(
         session, "xyz:GOLD", "1h", venue="hyperliquid",
         start_ns=start_ns, end_ns=start_ns + hour_ns + 1,

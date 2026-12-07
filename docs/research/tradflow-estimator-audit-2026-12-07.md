@@ -126,9 +126,10 @@ above and are not part of the repository.
 
 ## Follow-up: tape integrity
 
-A public `recentTrades` sample for `xyz:GOLD` returned ten distinct trade IDs
-but only seven transaction hashes. Multiple prints can belong to one
-transaction. Both ingest paths now key trade events by market (the database
+A public `recentTrades` check returned ten distinct trade identities per
+market, but only eight transaction hashes for `xyz:GOLD` and seven each for
+`xyz:SILVER` and `xyz:XYZ100`. Multiple prints can belong to one transaction.
+Both ingest paths now key trade events by market (the database
 symbol), event time and Hyperliquid `tid`; the same print no longer changes
 the volume twice after replay. Legacy event keys stay intact. A window that
 mixes duplicate legacy and new keys may fail certification; use a clean
@@ -147,3 +148,14 @@ research, rather than the subset received by the live socket. When the venue
 count is unavailable, live intensity is unavailable. The desk also persists
 that official candle so replay can verify actual volume and price range even
 when the separate backfill collector is not running.
+
+On the Pi, run a read-only spot check against the actual research store after
+the cutover. Use explicit closed UTC hours, test each market, and repeat across
+normal and high-activity sessions. A passing result certifies tape counts and
+volume for that window, not strategy performance.
+
+```bash
+uv run --locked python -m trading.research certify-tradflow-tape \
+  --db /path/to/research.db --symbol xyz:GOLD \
+  --start 2026-12-08T12:00:00Z --end 2026-12-08T16:00:00Z
+```

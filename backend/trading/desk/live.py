@@ -216,7 +216,7 @@ class QuoteFeedBridge:
                     buyer = False
                 frame.add_trade_flow(
                     int(tick.ts_event), float(tick.size), buyer,
-                    price=float(tick.price), event_key=str(tick.trade_id),
+                    price=float(tick.price), event_key=f"{int(tick.ts_event)}:{tick.trade_id}",
                 )
 
         return QuoteBridge(ActorConfig(component_id="quote-feed-bridge"))

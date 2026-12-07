@@ -1,10 +1,11 @@
 import datetime as dt
 
 import pandas as pd
-from sqlalchemy import select
+import pytest
+from sqlalchemy import select, update
 
 from trading.bots.trad_asset_orderflow import TradAssetOrderFlow
-from trading.models import OrderFlowBar, init_schema, make_engine, make_session_factory
+from trading.models import Candle, OrderFlowBar, init_schema, make_engine, make_session_factory
 from trading.quant_data import upsert_series_points, attach_quant_context
 from trading.storage import (
     attach_orderflow,
@@ -178,14 +179,102 @@ def test_orderflow_bot_absorption_signal():
     assert signal.side == "long"
 
 
+@pytest.mark.parametrize("mode", ["absorption", "continuation"])
+def test_relative_flow_cannot_reverse_the_observed_side(mode):
+    df = flow_frame(signed_volume=100.0)
+    if mode == "continuation":
+        df.iloc[-1, df.columns.get_loc("range_pos")] = 0.2
+        df.iloc[-1, df.columns.get_loc("body_pct")] = -0.001
+    bot = TradAssetOrderFlow(mode=mode)
+    assert bot.signal(len(df) - 1, df) is None
+    df.iloc[-1, df.columns.get_loc("signed_volume")] = -100.0
+    assert bot.signal(len(df) - 1, df) is not None
+
+
+def test_partial_flow_is_not_used_in_the_delta_or_cvd_baseline():
+    from trading.features import build_features
+
+    df = flow_frame()
+    df["buy_volume"] = 400.0
+    df["sell_volume"] = 500.0
+    df["signed_volume"] = -100.0 - (df.index % 10)
+    df.loc[100, ["buy_volume", "sell_volume"]] = [1.0, 2.0]
+    df.loc[100, "signed_volume"] = -1.0
+
+    rows = build_features(df)
+    assert pd.notna(rows.loc[99, "flow_delta_z"])
+    assert pd.isna(rows.loc[119, "flow_delta_z"])
+    assert pd.isna(rows.loc[119, "flow_cvd_ratio"])
+
+
+def test_a_missing_bar_cannot_be_compressed_out_of_flow_windows():
+    from trading.features import build_features
+
+    df = flow_frame()
+    df["buy_volume"] = 400.0
+    df["sell_volume"] = 500.0 + (df.index % 10)
+    df["signed_volume"] = df["buy_volume"] - df["sell_volume"]
+    df.index = pd.date_range("2026-01-01", periods=len(df), freq="1h", tz="UTC")
+    rows = build_features(df.drop(df.index[105]))
+    assert pd.notna(rows.iloc[99]["flow_delta_z"])
+    assert pd.isna(rows.iloc[-1]["flow_delta_z"])
+    assert pd.isna(rows.iloc[-1]["flow_cvd_ratio"])
+
+
+@pytest.mark.asyncio
+async def test_collector_keeps_trade_prints_that_share_a_transaction_hash(monkeypatch):
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "collect_trad_asset_quant.py"
+    spec = importlib.util.spec_from_file_location("trad_asset_collector_test", script)
+    collector = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(collector)
+    first = {"coin": "xyz:GOLD", "time": 1_800_000_000_000, "side": "B",
+             "px": "100", "sz": "2", "hash": "same-tx", "tid": 9}
+    second = {**first, "tid": 10, "side": "A"}
+
+    class Connection:
+        async def __aenter__(self):
+            self.messages = iter([json.dumps({"channel": "trades", "data": [first, first, second]})])
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def send(self, _):
+            pass
+
+        async def recv(self):
+            message = next(self.messages, None)
+            if message is None:
+                raise TimeoutError
+            return message
+
+    stored = []
+    monkeypatch.setattr(collector.websockets, "connect", lambda *a, **kw: Connection())
+    monkeypatch.setattr(collector, "upsert_orderflow_events", lambda _, __, rows, **kw: stored.extend(rows))
+    buckets = await collector.collect_flow("xyz:GOLD", 1, session=object())
+    bucket = next(iter(buckets.values()))
+    assert (bucket["trades"], bucket["buy_volume"], bucket["sell_volume"]) == (2, 2.0, 2.0)
+    assert [event["event_key"] for event in stored] == [
+        "1800000000000000000:9", "1800000000000000000:10",
+    ]
+
+
 def test_live_frame_carries_signed_trade_and_quote_flow():
     from trading.desk.frame import IncrementalFrame
 
     hour_ns = 3_600_000_000_000
-    frame = IncrementalFrame(interval_ns=hour_ns)
+    events = []
+    frame = IncrementalFrame(interval_ns=hour_ns, flow_event_writer=events.append,
+                             flow_writer=lambda ts, row: (3, 11.0),
+                             enrich=lambda _: {"buy_volume": 20.0, "signed_volume": 18.0})
     open_ns = 1_800_000_000_000_000_000 // hour_ns * hour_ns
-    frame.add_trade_flow(open_ns + 1, 7.0, True)
-    frame.add_trade_flow(open_ns + 2, 2.0, False)
+    frame.add_trade_flow(open_ns + 1, 7.0, True, price=100.0, event_key="42")
+    frame.add_trade_flow(open_ns + 1, 7.0, True, price=100.0, event_key="42")
+    frame.add_trade_flow(open_ns + 2, 2.0, False, price=100.0, event_key="42")
     frame.add_quote_flow(open_ns + 3, 99.0, 100.0, 5.0, 3.0)
 
     class Bar:
@@ -201,9 +290,39 @@ def test_live_frame_carries_signed_trade_and_quote_flow():
     assert row["buy_volume"] == 7.0
     assert row["sell_volume"] == 2.0
     assert row["signed_volume"] == 5.0
-    assert row["trade_count"] == 2
+    assert row["trade_count"] == 3  # venue count, not the two observed prints
+    assert row["signed_coverage"] == pytest.approx(9 / 11)
     assert row["book_samples"] == 1
     assert row["book_spread_bps"] > 0
+    assert len(events) == 2
+    # Late prints remain available as raw evidence, but never rewrite a decision bar.
+    frame.add_trade_flow(open_ns + 3, 1.0, True, price=100.0, event_key="43")
+    assert len(events) == 3 and not frame._flow_buckets
+    assert frame.frame().iloc[-1]["signed_volume"] == 5.0
+
+
+def test_desk_persists_official_candle_and_count_for_tape_reconciliation(tmp_path, monkeypatch):
+    from trading.desk import hyperliquid
+
+    opened = pd.Timestamp("2026-01-01", tz="UTC")
+    official = {
+        "open_time": opened.to_pydatetime(), "open": 100.0, "high": 101.0,
+        "low": 99.0, "close": 100.5, "volume": 3.0, "trade_count": 2,
+    }
+    monkeypatch.setattr(hyperliquid, "closed_candles", lambda *_: [official])
+    db = f"sqlite:///{tmp_path}/research.db"
+    writer = hyperliquid.make_orderflow_writer("xyz:GOLD", "1h", db)
+    assert writer(opened, {
+        "volume": 2.0, "trade_count": 1, "buy_volume": 2.0, "sell_volume": 0.0, "signed_volume": 2.0,
+    }) == (2, 3.0)
+
+    engine = make_engine(db)
+    with make_session_factory(engine)() as session:
+        assert session.scalar(select(Candle)).volume == 3.0
+        flow = session.scalar(select(OrderFlowBar))
+        assert (flow.volume, flow.trade_count, flow.signed_volume) == (3.0, 2, 2.0)
+        assert flow.signed_coverage == pytest.approx(2 / 3)
+    engine.dispose()
 
 
 def test_execution_tape_is_idempotent_and_certifies_exact_bars(tmp_path):
@@ -242,6 +361,20 @@ def test_execution_tape_is_idempotent_and_certifies_exact_bars(tmp_path):
     assert result["certified"] is True
     assert result["certified_bars"] == 1
     assert result["events"] == 2
+    misaligned = certify_orderflow_event_tape(
+        session, "xyz:GOLD", "1h", venue="hyperliquid",
+        start_ns=start_ns, end_ns=start_ns + hour_ns + 1,
+    )
+    assert not misaligned["certified"]
+    assert "align to whole bars" in misaligned["reason"]
+    session.execute(update(Candle).where(Candle.open_time == opened).values(volume=3.5))
+    volume_mismatch = certify_orderflow_event_tape(
+        session, "xyz:GOLD", "1h", venue="hyperliquid",
+        start_ns=start_ns, end_ns=start_ns + hour_ns,
+    )
+    assert not volume_mismatch["certified"]
+    assert "trade volume" in volume_mismatch["reason"]
+    session.execute(update(Candle).where(Candle.open_time == opened).values(volume=3.0))
 
     # One duplicated venue message is idempotent, but a missing raw fill changes
     # the certified count and must keep the tape unusable for exact validation.

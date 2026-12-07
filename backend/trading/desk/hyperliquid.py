@@ -181,15 +181,15 @@ def make_funding_feed(symbol: str):
 
 
 def make_orderflow_writer(symbol: str, timeframe: str, research_db: str):
-    """Persist one closed bar's measured live flow into the research plane."""
+    """Persist measured live flow and return the venue's count and volume."""
     from trading.models import init_schema, make_engine, make_session_factory
-    from trading.storage import upsert_orderflow_bars
+    from trading.storage import upsert_candles, upsert_orderflow_bars
 
     engine = make_engine(research_db)
     init_schema(engine)
     session_factory = make_session_factory(engine)
 
-    def write(open_time, row: dict) -> None:
+    def write(open_time, row: dict) -> tuple[int | None, float] | None:
         session = session_factory()
         try:
             measured = {**row, "open_time": open_time, "source": "hyperliquid_live:trades+l1"}
@@ -200,18 +200,25 @@ def make_orderflow_writer(symbol: str, timeframe: str, research_db: str):
             # official reconciliation baseline. If the fetch fails the count is
             # absent and certification stays fail-closed for that bar.
             measured["trade_count"] = None
+            baseline = None
             try:
                 open_ms = int(pd.Timestamp(open_time).timestamp() * 1000)
                 interval_ms = TF_MS_HL[timeframe]
                 official = closed_candles(symbol, timeframe, open_ms, open_ms + interval_ms)
                 if len(official) == 1:
+                    upsert_candles(session, symbol, timeframe, official, venue="hyperliquid", instrument_type="perp")
                     measured["volume"] = official[0]["volume"]
                     measured["trade_count"] = official[0].get("trade_count")
+                    if measured["volume"] > 0 and measured.get("signed_volume") is not None:
+                        observed = (measured.get("buy_volume") or 0.0) + (measured.get("sell_volume") or 0.0)
+                        measured["signed_coverage"] = observed / measured["volume"]
+                    baseline = measured["trade_count"], measured["volume"]
             except Exception:
                 log.exception("official order-flow candle refresh failed for %s at %s", symbol, open_time)
             upsert_orderflow_bars(
                 session, symbol, timeframe, [measured], venue="hyperliquid", instrument_type="perp"
             )
+            return baseline
         finally:
             session.close()
 

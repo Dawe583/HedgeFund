@@ -123,3 +123,27 @@ costs, and corrections for multiple trials make this an optimistic bound.
 
 Reproduction scripts were run from a scratch directory against the public endpoints
 above and are not part of the repository.
+
+## Follow-up: tape integrity
+
+A public `recentTrades` sample for `xyz:GOLD` returned ten distinct trade IDs
+but only seven transaction hashes. Multiple prints can belong to one
+transaction. Both ingest paths now key trade events by market (the database
+symbol), event time and Hyperliquid `tid`; the same print no longer changes
+the volume twice after replay. Legacy event keys stay intact. A window that
+mixes duplicate legacy and new keys may fail certification; use a clean
+post-cutover interval for research rather than rewriting the stored tape.
+
+The signed-flow baseline needs continuous hourly observations with at least
+80% signed volume coverage. Missing hours and out-of-range coverage invalidate
+the affected 24-hour CVD and 96-hour delta windows rather than acting as zero
+flow or changing their effective span. The absolute sign of measured flow
+must also agree with the entry hypothesis: a positive but unusually low buy
+imbalance is not sell pressure. Late raw prints remain available for tape
+reconciliation but cannot change a closed live decision row.
+
+The live intensity feature now uses the official candle trade count, just like
+research, rather than the subset received by the live socket. When the venue
+count is unavailable, live intensity is unavailable. The desk also persists
+that official candle so replay can verify actual volume and price range even
+when the separate backfill collector is not running.

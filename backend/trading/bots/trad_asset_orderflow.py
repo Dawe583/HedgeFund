@@ -157,12 +157,12 @@ class TradAssetOrderFlow(BaseStrategy):
             conviction = 0.0
             if self.mode == "absorption":
                 sell_absorbed = (
-                    delta_z <= -self.delta_z_min
+                    signed < 0 and delta_z <= -self.delta_z_min
                     and position_in_range >= 0.60
                     and body > -0.0005
                 )
                 buy_absorbed = (
-                    delta_z >= self.delta_z_min
+                    signed > 0 and delta_z >= self.delta_z_min
                     and position_in_range <= 0.40
                     and body < 0.0005
                 )
@@ -178,13 +178,13 @@ class TradAssetOrderFlow(BaseStrategy):
                     return None
             else:
                 long_confirmed = (
-                    delta_z >= self.delta_z_min
+                    signed > 0 and delta_z >= self.delta_z_min
                     and cvd >= self.cvd_min
                     and position_in_range >= 0.65
                     and body > 0
                 )
                 short_confirmed = (
-                    delta_z <= -self.delta_z_min
+                    signed < 0 and delta_z <= -self.delta_z_min
                     and cvd <= -self.cvd_min
                     and position_in_range <= 0.35
                     and body < 0

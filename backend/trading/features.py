@@ -108,6 +108,10 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
         out["signed_coverage"] = observed / out["volume"].replace(0, np.nan)
     if "signed_volume" in out:
         signed = out["signed_volume"].astype(float)
+        if "signed_coverage" in out:
+            # One partial or duplicated hour must not bias the historical
+            # baseline, even when the current hour has adequate coverage.
+            signed = signed.where(out["signed_coverage"].between(0.80, 1.000001))
         ratio = signed / out["volume"].replace(0, np.nan)
         out["flow_delta_ratio"] = ratio.clip(-1, 1)
         out["flow_delta_z"] = (
@@ -116,6 +120,11 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
         rolling_signed = signed.rolling(24).sum()
         rolling_volume = out["volume"].rolling(24).sum().replace(0, np.nan)
         out["flow_cvd_ratio"] = (rolling_signed / rolling_volume).clip(-1, 1)
+        if "asset_class" in out and isinstance(out.index, pd.DatetimeIndex):
+            hourly_step = out.index.to_series().diff().eq(pd.Timedelta(hours=1))
+            for name, window in (("flow_delta_z", 96), ("flow_cvd_ratio", 24)):
+                continuous = hourly_step.rolling(window - 1).sum().eq(window - 1)
+                out[name] = out[name].where(continuous)
     if "book_imbalance" in out:
         out["book_imbalance_mean"] = out["book_imbalance"].astype(float).rolling(12).mean()
     if "book_micro_skew_bps" in out:

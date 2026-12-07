@@ -412,7 +412,7 @@ def upsert_orderflow_events(
     for row in rows:
         price = float(row["price"])
         size = float(row["size"])
-        if price <= 0 or size <= 0:
+        if not (0 < price < float("inf") and 0 < size < float("inf")):
             continue
         item = {
             "symbol": row.get("symbol") or symbol,
@@ -545,7 +545,7 @@ def certify_orderflow_event_tape(
             Candle.open_time < dt.datetime.fromtimestamp(end_ns / 1e9, dt.UTC).replace(tzinfo=None),
         )
     ).scalars().all()
-    candle_ranges = {_ns_of(row.open_time): (float(row.low), float(row.high)) for row in candle_rows}
+    candle_data = {_ns_of(row.open_time): (float(row.low), float(row.high), float(row.volume)) for row in candle_rows}
     events = load_orderflow_events_df(
         session, symbol, venue=venue, start_ns=start_ns, end_ns=end_ns, event_type="trade"
     )
@@ -558,6 +558,9 @@ def certify_orderflow_event_tape(
     interval_ns = TIMEFRAME_NS.get(timeframe)
     if interval_ns is None:
         result["reason"] = f"unknown timeframe {timeframe}"
+        return result
+    if start_ns % interval_ns or end_ns % interval_ns:
+        result["reason"] = "tick-certification window must align to whole bars"
         return result
     expected_bars = (int(end_ns) - int(start_ns)) // interval_ns
     if len(bars) != expected_bars or any(
@@ -584,12 +587,12 @@ def certify_orderflow_event_tape(
             bad.append({"open_time": str(bar.open_time), "reason": "official trade count unavailable"})
             continue
         expected_count = int(bar.trade_count)
-        volume_tol = max(1e-7, float(bar.volume or 0.0) * 1e-6)
-        candle_range = candle_ranges.get(open_ns)
-        if candle_range is None:
+        candle = candle_data.get(open_ns)
+        if candle is None:
             bad.append({"open_time": str(bar.open_time), "reason": "official candle range unavailable"})
             continue
-        low, high = candle_range
+        low, high, candle_volume = candle
+        volume_tol = max(1e-7, candle_volume * 1e-6)
         if hi > lo and (
             prices[lo:hi].min() < low * (1 - 1e-9) or prices[lo:hi].max() > high * (1 + 1e-9)
         ):
@@ -598,8 +601,8 @@ def certify_orderflow_event_tape(
         if count != expected_count:
             bad.append({"open_time": str(bar.open_time), "reason": f"trade count {count} != candle count {expected_count}"})
             continue
-        if abs(volume - float(bar.volume or 0.0)) > volume_tol:
-            bad.append({"open_time": str(bar.open_time), "reason": f"trade volume {volume:.12g} != candle volume {float(bar.volume or 0.0):.12g}"})
+        if not abs(volume - candle_volume) <= volume_tol:
+            bad.append({"open_time": str(bar.open_time), "reason": f"trade volume {volume:.12g} != candle volume {candle_volume:.12g}"})
             continue
         certified += 1
     result["certified_bars"] = certified

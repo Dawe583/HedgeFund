@@ -14,12 +14,19 @@ instrument-day-year) make this a non-issue at desk cadences.
 """
 
 import logging
+from math import isfinite
 
 import pandas as pd
 
 from trading.features import build_features
 
 log = logging.getLogger(__name__)
+
+FLOW_COLUMNS = frozenset({
+    "trade_count", "buy_volume", "sell_volume", "signed_volume", "signed_coverage",
+    "book_imbalance", "book_spread_bps", "book_micro_skew_bps", "book_bid_depth",
+    "book_ask_depth", "book_samples",
+})
 
 
 class IncrementalFrame:
@@ -89,7 +96,7 @@ class IncrementalFrame:
 
     def _flow_bucket(self, open_ns: int) -> dict:
         return self._flow_buckets.setdefault(open_ns, {
-            "buy_volume": 0.0, "sell_volume": 0.0, "trade_count": 0,
+            "buy_volume": 0.0, "sell_volume": 0.0, "trade_count": 0, "trade_ids": set(),
             "imb_sum": 0.0, "spread_sum": 0.0, "skew_sum": 0.0,
             "bid_depth_sum": 0.0, "ask_depth_sum": 0.0, "book_samples": 0,
         })
@@ -103,9 +110,17 @@ class IncrementalFrame:
         event_key: str | None = None,
     ) -> None:
         """Record one live aggressive trade in its containing bar."""
-        if self._interval_ns is None or size <= 0:
+        if self._interval_ns is None or not isfinite(size) or size <= 0:
             return
-        if self._flow_event_writer is not None and price is not None and price > 0:
+        open_ns = (int(ts_event) // self._interval_ns) * self._interval_ns
+        closed = self._last_open_ns is not None and open_ns <= self._last_open_ns
+        bucket = None if closed else self._flow_bucket(open_ns)
+        if bucket is not None and event_key is not None:
+            identity = (ts_event, event_key)
+            if identity in bucket["trade_ids"]:
+                return
+            bucket["trade_ids"].add(identity)
+        if self._flow_event_writer is not None and price is not None and isfinite(price) and price > 0:
             side = None
             if buyer_initiated is True:
                 side = "buyer"
@@ -123,8 +138,8 @@ class IncrementalFrame:
                 })
             except Exception:
                 log.exception("order-flow event persistence failed at %s", ts_event)
-        open_ns = (int(ts_event) // self._interval_ns) * self._interval_ns
-        bucket = self._flow_bucket(open_ns)
+        if bucket is None:
+            return
         if buyer_initiated is True:
             bucket["buy_volume"] += float(size)
         elif buyer_initiated is False:
@@ -133,9 +148,12 @@ class IncrementalFrame:
 
     def add_quote_flow(self, ts_event: int, bid: float, ask: float, bid_size: float, ask_size: float) -> None:
         """Record one L1 quote as executable microstructure evidence."""
-        if self._interval_ns is None or bid <= 0 or ask <= bid:
+        if (self._interval_ns is None or not all(map(isfinite, (bid, ask, bid_size, ask_size)))
+                or bid <= 0 or ask <= bid or min(bid_size, ask_size) < 0):
             return
         open_ns = (int(ts_event) // self._interval_ns) * self._interval_ns
+        if self._last_open_ns is not None and open_ns <= self._last_open_ns:
+            return
         bucket = self._flow_bucket(open_ns)
         denom = bid_size + ask_size
         if denom <= 0:
@@ -156,11 +174,12 @@ class IncrementalFrame:
         samples = bucket["book_samples"]
         buy = bucket["buy_volume"]
         sell = bucket["sell_volume"]
+        has_signed_flow = buy + sell > 0
         out = {
             "trade_count": bucket["trade_count"] or None,
-            "buy_volume": buy if bucket["trade_count"] else None,
-            "sell_volume": sell if bucket["trade_count"] else None,
-            "signed_volume": buy - sell if bucket["trade_count"] else None,
+            "buy_volume": buy if has_signed_flow else None,
+            "sell_volume": sell if has_signed_flow else None,
+            "signed_volume": buy - sell if has_signed_flow else None,
         }
         if samples:
             out.update({
@@ -309,18 +328,27 @@ class IncrementalFrame:
         if flow.get("signed_volume") is not None and row["volume"]:
             flow["signed_coverage"] = ((flow.get("buy_volume") or 0.0) + (flow.get("sell_volume") or 0.0)) / row["volume"]
         row.update(flow)
-        if self._flow_writer is not None and (flow.get("trade_count") or flow.get("book_samples")):
-            try:
-                self._flow_writer(ts, {**row, "open_time": ts})
-            except Exception:
-                log.exception("order-flow persistence failed at %s", ts)
+        if self._flow_writer is not None:
+            # Match research: tape intensity is based on the venue candle's
+            # total count, not the count the local connection happened to see.
+            row["trade_count"] = None
+            if flow.get("trade_count") or flow.get("book_samples"):
+                try:
+                    baseline = self._flow_writer(ts, {**row, **flow, "open_time": ts})
+                    if baseline is not None:
+                        row["trade_count"], row["volume"] = baseline
+                except Exception:
+                    log.exception("order-flow persistence failed at %s", ts)
         flush_events = getattr(self._flow_event_writer, "flush", None)
         if flush_events is not None:
             try:
                 flush_events()
             except Exception:
                 log.exception("order-flow event flush failed at %s", ts)
-        row.update(self._extra_row(ts, None))
+        for key, value in self._extra_row(ts, None).items():
+            # A cached partial collector bucket must not replace the live decision inputs.
+            if key not in FLOW_COLUMNS:
+                row.setdefault(key, value)
         self._rows.append(row)
         # The closed bucket is immutable once its bar has been appended; drop
         # older fragments so partial/restart data cannot silently improve later.

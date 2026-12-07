@@ -51,7 +51,7 @@ async def collect_flow(symbol: str, seconds: int, session=None) -> dict[dt.datet
     """
     buckets: dict[dt.datetime, dict] = defaultdict(
         lambda: {
-            "buy_volume": 0.0, "sell_volume": 0.0, "trades": 0,
+            "buy_volume": 0.0, "sell_volume": 0.0, "trades": 0, "trade_ids": set(),
             "imb_sum": 0.0, "spread_sum": 0.0, "skew_sum": 0.0,
             "bid_depth_sum": 0.0, "ask_depth_sum": 0.0, "book_samples": 0,
         }
@@ -92,9 +92,18 @@ async def collect_flow(symbol: str, seconds: int, session=None) -> dict[dt.datet
                             continue
                         size = float(trade.get("sz") or 0)
                         price = float(trade.get("px") or 0)
-                        if size <= 0 or price <= 0:
+                        if not (0 < size < float("inf") and 0 < price < float("inf")):
                             continue
                         ts_ms = int(trade["time"])
+                        # One transaction hash can contain multiple trade prints.
+                        trade_id = trade.get("tid")
+                        if trade_id is None:
+                            continue
+                        bucket = buckets[bucket_start(ts_ms)]
+                        event_key = f"{ts_ms * 1_000_000}:{trade_id}"
+                        if event_key in bucket["trade_ids"]:
+                            continue
+                        bucket["trade_ids"].add(event_key)
                         side = {"B": "buyer", "A": "seller"}.get(trade.get("side"))
                         events.append({
                             "ts_event": ts_ms * 1_000_000,
@@ -102,12 +111,11 @@ async def collect_flow(symbol: str, seconds: int, session=None) -> dict[dt.datet
                             "price": price,
                             "size": size,
                             "side": side,
-                            "event_key": trade.get("hash"),
+                            "event_key": event_key,
                             "source": "hyperliquid_ws:trades",
                         })
                         if len(events) >= 500:
                             flush_events()
-                        bucket = buckets[bucket_start(ts_ms)]
                         # Hyperliquid marks the taker side: B = buyer-initiated,
                         # A = seller-initiated. Unknown sides stay out of signed flow.
                         if trade.get("side") == "B":
@@ -192,10 +200,10 @@ def merge_flow_rows(candles: list[dict], buckets: dict[dt.datetime, dict]) -> li
                 # substitute the collector's own count here: that would make
                 # completeness circular exactly when the venue count is absent.
                 "trade_count": candle.get("trade_count"),
-                "buy_volume": buy,
-                "sell_volume": sell,
-                "signed_volume": buy - sell,
-                "signed_coverage": (buy + sell) / candle["volume"] if candle["volume"] else None,
+                "buy_volume": buy if buy + sell > 0 else None,
+                "sell_volume": sell if buy + sell > 0 else None,
+                "signed_volume": buy - sell if buy + sell > 0 else None,
+                "signed_coverage": (buy + sell) / candle["volume"] if buy + sell > 0 and candle["volume"] else None,
                 "book_imbalance": flow["imb_sum"] / flow["book_samples"] if flow["book_samples"] else None,
                 "book_spread_bps": flow["spread_sum"] / flow["book_samples"] if flow["book_samples"] else None,
                 "book_micro_skew_bps": flow["skew_sum"] / flow["book_samples"] if flow["book_samples"] else None,

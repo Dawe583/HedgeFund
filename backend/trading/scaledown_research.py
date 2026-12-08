@@ -230,19 +230,27 @@ TOOLS = [
 def run_once() -> None:
     if not scaledown_client.enabled():
         raise SystemExit("SCALEDOWN_API_KEY is not set")
+    try:
+        bench = alpha_bench()
+    except (OSError, ValueError):
+        bench = ""
+    tools = [
+        tool for tool in TOOLS
+        if tool["function"]["name"] != "alpha_bench" or bench.startswith("--- alpha bench ")
+    ]
     question = (
         "Find one concrete research question worth testing next on the BTC perpetual "
         "desk. Choose the single most useful tool to inspect first."
     )
-    choice = scaledown_client.toolcall([{"role": "user", "content": question}], TOOLS)
+    choice = scaledown_client.toolcall([{"role": "user", "content": question}], tools)
     if not choice:
         raise SystemExit("ScaleDown toolcall returned no tool")
     function = choice.get("function") or {}
     name = str(function.get("name") or "")
     args = json.loads(str(function.get("arguments") or "{}"))
-    if name not in DISPATCH:
-        raise SystemExit(f"unknown tool: {name}")
-    result = str(DISPATCH[name](**args))[:1000]
+    if name not in {tool["function"]["name"] for tool in tools}:
+        raise SystemExit(f"unavailable research tool: {name}")
+    result = (bench if name == "alpha_bench" else str(DISPATCH[name](**args)))[:1000]
     note = scaledown_client.summarize(
         "Write a short research note for a paper trading desk. State one testable "
         "hypothesis, the evidence seen, and the next measurement. No advice, no "

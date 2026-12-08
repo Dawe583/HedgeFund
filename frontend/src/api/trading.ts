@@ -99,8 +99,8 @@ function venueQuery(venue?: TradingVenue): string {
   return venue === "hyperliquid" ? "?venue=hyperliquid" : "";
 }
 
-export async function getTradingStatus(venue?: TradingVenue): Promise<TradingStatus> {
-  return (await api.get<TradingStatus>(`/api/trading/status${venueQuery(venue)}`)).data;
+export async function getTradingStatus(venue?: TradingVenue, book?: PaperChartBook): Promise<TradingStatus> {
+  return (await api.get<TradingStatus>(`/api/trading/status${book ? `?book=${book}` : venueQuery(venue)}`)).data;
 }
 
 export async function getTradingStrategies(venue?: TradingVenue): Promise<TradingStrategy[]> {

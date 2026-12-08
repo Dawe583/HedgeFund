@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import './fund.css'
 import App from './App.tsx'
+import PaperKiosk from './components/PaperKiosk.tsx'
 import { followTheme } from './themeRoot.ts'
 import { registerPwa } from './registerPwa.ts'
 
@@ -11,7 +12,6 @@ import { registerPwa } from './registerPwa.ts'
 followTheme()
 const kiosk = new URLSearchParams(window.location.search).get("kiosk") === "1";
 if (kiosk) {
-  document.body.classList.add("kiosk");
   // A kiosk has no visible "Update" button: take a waiting worker immediately,
   // check every minute, and hard-reload periodically as a last resort.
   const check = () => {
@@ -31,6 +31,6 @@ registerPwa()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {kiosk ? <PaperKiosk /> : <App />}
   </StrictMode>,
 )

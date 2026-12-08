@@ -26,3 +26,23 @@ Dataset preparation and four-fold legacy training took 176.4 ms without the
 wheel and 85.7 ms with it (median per call with one BLAS thread, same input).
 The label series matched exactly at horizons 6, 24, 96, and 300. This measures
 offline training speed, not strategy returns or execution latency.
+
+## Raspberry Pi 4 feature benchmark
+
+The NautilusTrader kernel already uses Rust. Keep the shared Python/NumPy
+feature path unless profiling identifies a kernel worth moving into the
+optional extension. A native change must match the same historical and live
+inputs, including warm-up and missing-value behavior.
+
+On the Pi, rebuilding the feature frame over 1,500 actual closed hourly
+Hyperliquid candles per market took the following median wall times over
+seven calls per implementation, with one OpenBLAS thread:
+
+| Market | Scalar rolling Hurst | Batched NumPy Hurst |
+| --- | ---: | ---: |
+| `xyz:GOLD` | 509 ms | 370 ms |
+| `xyz:SILVER` | 512 ms | 323 ms |
+| `xyz:XYZ100` | 512 ms | 329 ms |
+
+All feature columns matched exactly on the three measured frames. This
+measures feature computation, not network, order execution, or profitability.

@@ -12,8 +12,54 @@ QuoteBridge beat write, exercised wherever the live wiring boots.
 
 from types import SimpleNamespace
 
+import pytest
+
+from trading.desk import runner
 from trading.desk.runner import QUOTE_ALIVE_S, feed_watchdog_verdict
 from trading.desk.worker import FeedHealth
+
+
+@pytest.mark.parametrize("starts", [False, True])
+def test_runner_waits_for_trader_before_advertising_running(monkeypatch, starts):
+    now = 0.0
+    heartbeats = []
+    handlers = {}
+    trader = SimpleNamespace(is_running=False)
+    worker = SimpleNamespace(alive=True)
+
+    def join(timeout):
+        nonlocal now
+        if not worker.alive:
+            return
+        now += timeout
+        if starts:
+            if trader.is_running:
+                handlers[runner.signal.SIGTERM](None, None)
+            trader.is_running = True
+
+    node = SimpleNamespace(
+        run=lambda: None, trader=trader,
+        stop=lambda: setattr(worker, "alive", False),
+    )
+    desk = SimpleNamespace(
+        node=node, specs=[SimpleNamespace(bot="tradflow", symbol="xyz:GOLD", timeframe="1h")],
+        frames={"tradflow": []}, rearm_open_positions=lambda: None,
+    )
+    worker.join = join
+    worker.start = lambda: None
+    worker.is_alive = lambda: worker.alive
+    monkeypatch.setattr("trading.desk.worker.acquire_worker_lock", lambda _: object())
+    monkeypatch.setattr(runner, "build_desk", lambda _: desk)
+    monkeypatch.setattr(runner.signal, "signal", handlers.__setitem__)
+    monkeypatch.setattr(runner.threading, "Thread", lambda **_: worker)
+    monkeypatch.setattr(runner.time, "monotonic", lambda: now)
+    monkeypatch.setattr(runner, "write_heartbeats", lambda _, running: heartbeats.append(running))
+    monkeypatch.setattr(runner, "write_rail_snapshots", lambda _: None)
+    monkeypatch.setattr(runner, "status_line", lambda *_: "STATUS {}")
+
+    assert runner.main([]) == (0 if starts else 1)
+    assert heartbeats == ([False, True, False] if starts else [False, False])
+    assert not worker.alive
 
 
 def _spec(bot="scalp"):

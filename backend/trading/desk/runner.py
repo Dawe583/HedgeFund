@@ -260,6 +260,8 @@ def status_line(desk, started_monotonic: float) -> str:
 # fire-and-forget resubscribe silently fails, and the kline stream never
 # comes back. Only a fresh process re-issues the subscription cleanly.
 QUOTE_ALIVE_S = 120.0
+# Nautilus allows 60s for connection, 30s for reconciliation and 10s for portfolio startup.
+NODE_STARTUP_TIMEOUT_S = 120.0
 
 
 def feed_watchdog_verdict(desk, started_monotonic: float) -> dict | None:
@@ -450,25 +452,38 @@ def main(argv=None) -> int:
     signal.signal(signal.SIGINT, _request_shutdown)
     signal.signal(signal.SIGTERM, _request_shutdown)
 
+    write_heartbeats(desk, running=False)
     started = time.monotonic()
     t = threading.Thread(target=desk.node.run, daemon=True, name="desk-node")
     t.start()
-    log.info(
-        "node running: %s on the live %s tape (sandbox execution)",
-        ", ".join(f"{s.bot} {s.symbol} {s.timeframe}" for s in desk.specs),
-        args.venue,
-    )
-    write_heartbeats(desk, running=True)  # light the lamp at boot, not first cadence
-    write_rail_snapshots(desk)
     # monitor: STATUS evidence every 60s; the short join tick keeps SIGTERM
     # latency at seconds — a 60s join would make every shutdown wait out the
     # current tick (measured: 52s from signal to stop with join(60))
-    last_status = time.monotonic()
+    last_status = started
+    ready = False
+    startup_failed = False
     watchdog_restart = False
     while t.is_alive() and not shutdown.is_set():
         t.join(timeout=10)
         if not t.is_alive() or shutdown.is_set():
             break
+        if not ready:
+            # A connection timeout can leave Nautilus queue workers alive without starting the trader.
+            if not desk.node.trader.is_running:
+                if time.monotonic() - started >= NODE_STARTUP_TIMEOUT_S:
+                    startup_failed = True
+                    log.error("desk startup timed out before the trader started")
+                    break
+                continue
+            ready = True
+            last_status = time.monotonic()
+            log.info(
+                "node running: %s on the live %s tape (sandbox execution)",
+                ", ".join(f"{s.bot} {s.symbol} {s.timeframe}" for s in desk.specs),
+                args.venue,
+            )
+            write_heartbeats(desk, running=True)
+            write_rail_snapshots(desk)
         verdict = feed_watchdog_verdict(desk, started)
         if verdict is not None:
             # the subscription-death shape: quotes flowing, bars silent past
@@ -498,7 +513,9 @@ def main(argv=None) -> int:
     # either way the desk is no longer trading and the supervisor must know
     node_died_unexpectedly = not t.is_alive() and not shutdown.is_set()
 
-    if watchdog_restart:
+    if startup_failed:
+        log.error("stopping the uninitialized node for a supervised restart")
+    elif watchdog_restart:
         log.error("watchdog-ordered shutdown — stopping the node for a supervised restart")
     elif shutdown.is_set():
         log.info("shutdown requested — stopping the node")
@@ -519,6 +536,8 @@ def main(argv=None) -> int:
         # its feed was — a supervisor keyed on non-zero exits restarts it,
         # and the exit code itself is the incident tape
         return 3
+    if startup_failed:
+        return 1
     if node_died_unexpectedly:
         log.error("node thread died without external shutdown — fatal")
         return 1

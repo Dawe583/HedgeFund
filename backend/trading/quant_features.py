@@ -28,16 +28,22 @@ def _wilder_adx(df: pd.DataFrame, n: int = 14) -> pd.Series:
     return dx.ewm(alpha=1 / n, adjust=False).mean()
 
 
-def _hurst_window(values: np.ndarray) -> float:
-    if len(values) < 32 or not np.isfinite(values).all():
-        return np.nan
-    centered = values - values.mean()
-    cumulative = centered.cumsum()
-    spread = cumulative.max() - cumulative.min()
-    scale = values.std(ddof=1)
-    if scale <= 0 or spread <= 0:
-        return np.nan
-    return float(np.log(spread / scale) / np.log(len(values)))
+def _rolling_hurst(returns: pd.Series, window: int = 96) -> pd.Series:
+    result = np.full(len(returns), np.nan)
+    if len(returns) >= window:
+        windows = np.lib.stride_tricks.sliding_window_view(returns.to_numpy(), window)
+        log_window = np.log(window)
+        # Keep temporary arrays bounded even for long backtests.
+        for start in range(0, len(windows), 2048):
+            batch = windows[start:start + 2048]
+            finite = np.isfinite(batch).all(axis=1)
+            values = batch[finite]
+            scale = values.std(axis=1, ddof=1)
+            spread = np.ptp((values - values.mean(axis=1, keepdims=True)).cumsum(axis=1), axis=1)
+            good = (scale > 0) & (spread > 0)
+            indices = start + window - 1 + np.flatnonzero(finite)[good]
+            result[indices] = np.log(spread[good] / scale[good]) / log_window
+    return pd.Series(result, index=returns.index)
 
 
 def add_quant_features(out: pd.DataFrame) -> pd.DataFrame:
@@ -107,7 +113,7 @@ def add_quant_features(out: pd.DataFrame) -> pd.DataFrame:
     # rescaled range directly to a nonstationary close makes ordinary trends
     # look permanently persistent and can veto nearly every absorption entry.
     log_returns = np.log(close / close.shift(1).replace(0, np.nan))
-    out["hurst_96"] = log_returns.rolling(96).apply(_hurst_window, raw=True)
+    out["hurst_96"] = _rolling_hurst(log_returns)
 
     # External macro/context inputs are slow-moving observations attached by
     # availability time. Their 24h changes are causal and comparable across assets.

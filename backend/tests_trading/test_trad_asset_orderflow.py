@@ -136,6 +136,28 @@ def test_hurst_is_computed_in_return_space():
     assert values.max() < 0.75
 
 
+def test_batched_hurst_matches_scalar_windows_with_missing_and_flat_returns():
+    import numpy as np
+    from trading.quant_features import _rolling_hurst
+
+    returns = pd.Series(
+        np.random.default_rng(7).normal(0.0, 0.001, 2300),
+        index=pd.date_range("2026-01-01", periods=2300, freq="h", tz="UTC"),
+    )
+    returns.iloc[:100] = 0.0
+    returns.iloc[141] = np.nan
+    returns.iloc[2070] = np.inf
+
+    def reference(values):
+        scale = values.std(ddof=1)
+        spread = np.ptp((values - values.mean()).cumsum())
+        return np.log(spread / scale) / np.log(len(values)) if scale > 0 and spread > 0 else np.nan
+
+    expected = returns.rolling(96).apply(reference, raw=True)
+    pd.testing.assert_series_equal(_rolling_hurst(returns), expected, rtol=1e-12, atol=1e-12)
+    assert _rolling_hurst(returns.iloc[:50]).isna().all()
+
+
 def test_external_series_use_conservative_release_lags():
     from trading.quant_data import fred_rows
 

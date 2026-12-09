@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import pathlib
 import time
 from collections.abc import Callable
@@ -36,10 +37,10 @@ except ImportError:  # pragma: no cover — Windows dev boxes
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OPS_DB = DATA_DIR / "scaledown_ops.db"
-NOTES = ROOT.parent / "docs" / "research" / "scaledown-digest.md"
+NOTES = pathlib.Path(os.environ.get("SCALEDOWN_DIGEST_NOTES", ROOT.parent / "docs" / "research" / "scaledown-digest.md")).expanduser()
 NOTES_SOURCES = (
-    ROOT.parent / "docs" / "research" / "scaledown-notes.md",
-    ROOT.parent / "docs" / "research" / "scaledown-news.md",
+    pathlib.Path(os.environ.get("SCALEDOWN_NOTES", ROOT.parent / "docs" / "research" / "scaledown-notes.md")).expanduser(),
+    pathlib.Path(os.environ.get("SCALEDOWN_NEWS_NOTES", ROOT.parent / "docs" / "research" / "scaledown-news.md")).expanduser(),
 )
 
 PROMPT = (

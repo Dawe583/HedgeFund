@@ -90,3 +90,38 @@ logout with `loginctl show-user dawe -p Linger`.
    separately: authenticated Pi-first request, then fallback without Tailscale
    from a test browser. A fallback must show the actual snapshot timestamp;
    neither the Pi API nor the private snapshot may become public.
+
+## Pi release installer
+
+`scripts/pi-release-install.sh` is the supported host-side installer for the
+three-book paper release. Copy the verified release tree to the Pi, run
+`uv sync` in its `backend/`, then run the installer on the Pi as the service
+user:
+
+```bash
+bash scripts/pi-release-install.sh ~/.local/share/hedgefund-releases/current
+```
+
+The installer writes only host-local configuration under
+`~/.config/hedgefund/`. It points the web service and every trading control
+plane at the owner's central SQLite database `~/HedgeFund/backend/data.db`,
+keeps the three isolated paper books in `data/`, `data-crypto/` and
+`data-tradflow/`, and points ScaleDown state plus notes at the same central
+state root so a release switch does not erase them. It installs systemd units
+for web, Main, Crypto, and seven ScaleDown agents, plus the user unit for
+TradFlow. Secrets stay only in `~/HedgeFund/backend/.env`; the installer does
+not read or copy them.
+
+Use `--no-restart` to install without restarting anything. Without that flag
+the installer enables and restarts the complete supervised set. Verification:
+
+```bash
+curl -fsS http://localhost:5830/api/health
+for b in main crypto tradflow; do
+  curl -fsS "http://localhost:5830/api/trading/status?book=$b"
+done
+systemctl is-active hedgefund-scaledown-research hedgefund-scaledown-news \
+  hedgefund-scaledown-alerts hedgefund-scaledown-digest \
+  hedgefund-scaledown-events hedgefund-scaledown-filings \
+  hedgefund-scaledown-postmortem
+```

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import os
 import time
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import scaledown_client
 from app import websearch
 
 ROOT = Path(__file__).resolve().parent.parent
-NOTES = ROOT.parent / "docs" / "research" / "scaledown-news.md"
+NOTES = Path(os.environ.get("SCALEDOWN_NEWS_NOTES", ROOT.parent / "docs" / "research" / "scaledown-news.md")).expanduser()
 QUERIES = [
     "bitcoin BTC crypto market news today",
     "ethereum ETH crypto market news today",

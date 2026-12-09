@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import sqlite3
 import time
 from pathlib import Path
@@ -19,9 +20,9 @@ import scaledown_client
 from trading.researcher_agent import bench_results, ledger_summary
 
 ROOT = Path(__file__).resolve().parent.parent
-CANDLES = ROOT / "data" / "research.db"
-APP_DB = ROOT / "data.db"
-NOTES = ROOT.parent / "docs" / "research" / "scaledown-notes.md"
+CANDLES = Path(os.environ.get("SCALEDOWN_RESEARCH_DB", ROOT / "data" / "research.db")).expanduser()
+APP_DB = Path(os.environ.get("SCALEDOWN_APP_DB", ROOT / "data.db")).expanduser()
+NOTES = Path(os.environ.get("SCALEDOWN_NOTES", ROOT.parent / "docs" / "research" / "scaledown-notes.md")).expanduser()
 
 
 def market_snapshot(symbol: str = "BTCUSDT", timeframe: str = "4h") -> str:

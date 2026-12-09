@@ -54,7 +54,7 @@ router = APIRouter(prefix="/api/scaledown", tags=["scaledown"])
 
 # `backend/app/routers/scaledown.py` -> the repository root, which is the
 # `ROOT.parent` the research loop writes under.
-NOTES = pathlib.Path(__file__).resolve().parents[3] / "docs" / "research" / "scaledown-notes.md"
+NOTES = pathlib.Path(os.environ.get("SCALEDOWN_NOTES", pathlib.Path(__file__).resolve().parents[3] / "docs" / "research" / "scaledown-notes.md")).expanduser()
 
 # The heading `scaledown_research.run_once` writes, exactly: the em dash is
 # the one in that f-string. A hyphen is accepted too, because a note typed by

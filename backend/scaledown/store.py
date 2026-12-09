@@ -9,13 +9,14 @@ sqlite3 connection is safe to share across neither.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import sqlite3
 
 # `backend/scaledown/store.py` -> `backend/data/`, next to the app's own
 # records. `backend/data/*` is ignored by git, so the cache and the call log
 # never end up in a commit.
-DATA_DIR = pathlib.Path(__file__).resolve().parents[1] / "data"
+DATA_DIR = pathlib.Path(os.environ.get("SCALEDOWN_DATA_DIR", pathlib.Path(__file__).resolve().parents[1] / "data")).expanduser()
 DEFAULT_DB = DATA_DIR / "scaledown_gateway.db"
 BUSY_TIMEOUT_S = 5.0
 

@@ -7,6 +7,43 @@
   line-height: 1.15;
 }
 
+.paper-kiosk-wealth {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  height: 62px;
+  border-bottom: 2px solid var(--color-rule);
+}
+
+.paper-kiosk-wealth p {
+  color: var(--color-ink-soft);
+  font-size: 0.78em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.paper-kiosk-worth {
+  font-size: clamp(22px, 7vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.paper-kiosk-paper {
+  display: grid;
+  justify-items: end;
+  padding-bottom: 4px;
+}
+
+.paper-kiosk-paper strong {
+  font-size: clamp(13px, 3.6vw, 17px);
+}
+
+.paper-kiosk-paper span {
+  color: var(--color-ink-soft);
+  font-size: 0.75em;
+}
+
 .paper-kiosk-heading, .paper-kiosk-books, .paper-kiosk-pages {
   display: flex;
   justify-content: space-between;
@@ -14,7 +51,7 @@
 }
 
 .paper-kiosk-heading {
-  height: 38px;
+  height: 26px;
 }
 
 .paper-kiosk-heading p, .paper-kiosk-count span {
@@ -24,7 +61,7 @@
 }
 
 .paper-kiosk-heading h1, .paper-kiosk-count strong {
-  font-size: clamp(16px, 4.5vw, 22px);
+  font-size: clamp(14px, 3.8vw, 18px);
   font-weight: 700;
 }
 
@@ -36,9 +73,11 @@
 .paper-kiosk-books {
   height: 20px;
   gap: 3px;
+  overflow: hidden;
+  white-space: nowrap;
   border-top: 1px solid var(--color-rule);
   color: var(--color-ink-soft);
-  font-size: 0.83em;
+  font-size: 0.8em;
 }
 
 .paper-kiosk b {
@@ -48,13 +87,13 @@
 
 .paper-kiosk table {
   width: 100%;
-  height: calc(100dvh - 76px);
+  height: calc(100dvh - 114px);
   table-layout: fixed;
   text-align: right;
 }
 
 .paper-kiosk table[data-paged="true"] {
-  height: calc(100dvh - 105px);
+  height: calc(100dvh - 143px);
 }
 
 .paper-kiosk th, .paper-kiosk td {

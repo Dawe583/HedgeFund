@@ -41,6 +41,7 @@ from sqlalchemy import create_engine, inspect
 from trading.symbols import canonical_symbol
 from trading.backtest.engine import BTConfig, BarsPerYear
 from trading.bots import BreakoutVol, HFTMomentum, MeanRev, ScalpTrend
+from trading.bots.funding_carry_bot import FundingCarry
 from trading.bots.model_decision_bot import ModelDecision
 from trading.bots.rust_quant_bot import RustQuantEnsemble
 from trading.bots.trad_asset_orderflow import TradAssetOrderFlow
@@ -115,6 +116,17 @@ N_WINDOWS = 5
 # `registered` is False everywhere: the lifecycle tables land in M3, and a
 # row that claims registration without them would be a lie.
 STRATEGIES: dict[str, dict] = {
+    "fundingcarry": {
+        "key": "fundingcarry",
+        "cls": FundingCarry,
+        "name": "FundingCarry",
+        "timeframe": "1h",
+        "symbols": ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
+        "description": (
+            "Funding-carry direction: rides the uncrowded side of persistently "
+            "signed funding regimes, entries deviation-timed, exits on regime flip."
+        ),
+    },
     "scalp": {
         "key": "scalp",
         "cls": ScalpTrend,

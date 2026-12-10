@@ -18,8 +18,9 @@ for sym in BTCUSDT ETHUSDT SOLUSDT; do
 done
 for bot in scalp hft meanrev breakout tradflow rustquant modeldecision fundingcarry; do
   for sym in BTCUSDT ETHUSDT SOLUSDT; do
-    echo "--- validate $bot $sym 4h $(date -u +%H:%M) ---"
-    timeout 1200 "$PY" -m trading.research validate --bot "$bot" --symbol "$sym" --timeframe 4h \
+    tf=4h; [ "$bot" = fundingcarry ] && tf=1h
+    echo "--- validate $bot $sym $tf $(date -u +%H:%M) ---"
+    timeout 1200 "$PY" -m trading.research validate --bot "$bot" --symbol "$sym" --timeframe "$tf" \
       --db "$RDB" --app-db "$ADB" 2>/dev/null | grep -iE "verdict|validated|rejected" | tail -1
   done
 done

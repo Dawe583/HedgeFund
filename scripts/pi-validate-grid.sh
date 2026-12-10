@@ -16,7 +16,7 @@ echo "=== grid $(date -u) ==="
 for sym in BTCUSDT ETHUSDT SOLUSDT; do
   timeout 600 "$PY" -m trading.research ingest --symbol "$sym" --timeframe 4h --days 30 --db "$RDB" 2>/dev/null | tail -1
 done
-for bot in scalp hft meanrev breakout tradflow rustquant modeldecision; do
+for bot in scalp hft meanrev breakout tradflow rustquant modeldecision fundingcarry; do
   for sym in BTCUSDT ETHUSDT SOLUSDT; do
     echo "--- validate $bot $sym 4h $(date -u +%H:%M) ---"
     timeout 1200 "$PY" -m trading.research validate --bot "$bot" --symbol "$sym" --timeframe 4h \

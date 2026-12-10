@@ -653,6 +653,15 @@ def validate_core(
         series_last = raw.index[-1]
         freshness = {"series_last": str(series_last)}
         df = build_features(raw)
+        # causal injection hook, same contract as the search worker: a
+        # strategy that reshapes its frame (model-decision's rolling
+        # predictions, basket alpha columns) must see them in validation
+        # too — without this the model layer is absent, every entry is
+        # vetoed at confidence 0 and the verdict row is a measurement of
+        # the harness, not the strategy.
+        injector = getattr(strategy, "inject_frame", None)
+        if callable(injector):
+            df = injector(df, canonical_symbol(symbol))
     elif len(df) == 0:
         raise SystemExit(f"empty frame passed for {symbol} {timeframe} — a window with no bars validates nothing")
     tf_ms = TF_MS_FRESHNESS.get(timeframe)

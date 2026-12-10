@@ -7,6 +7,14 @@
 # edits secrets.
 set -euo pipefail
 
+# Hard root guard (incident 2026-12-10): run as root once and every unit
+# lands in /root with User=root — nothing fails loudly, the desk just runs
+# wrong. The service user runs this script; it sudo-internally.
+if [ "$(id -u)" -eq 0 ]; then
+  echo "pi-release-install: refusing to run as root — run it as the service user; the script sudo-internally" >&2
+  exit 1
+fi
+
 RELEASE_DIR="${1:-$HOME/.local/share/hedgefund-releases/current}"
 STATE_BACKEND="$HOME/HedgeFund/backend"
 STATE_DOCS="$HOME/HedgeFund/docs/research"

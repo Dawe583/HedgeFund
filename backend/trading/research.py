@@ -799,7 +799,7 @@ def validate_core(
                     "estimation_window_end": str(df.index[split_at - 1]),
                     "bars": int(len(tail)),
                     "trades_n": len(hold_result.trades),
-                    "return_pct": round((float(hold_result.equity) / hold_initial - 1.0) * 100.0, 2),
+                    "return_pct": round((float(hold_result.equity.iloc[-1]) / hold_initial - 1.0) * 100.0, 2),
                     "note": "untouched tail — identical parameters, reported not vetoed",
                 }
         except Exception as exc:  # noqa: BLE001 — a failed tail never kills the row

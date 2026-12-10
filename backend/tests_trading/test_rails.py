@@ -128,6 +128,29 @@ def test_kill_switch_trips_at_drawdown_from_peak_and_latches():
     assert rb.entry_verdict(t0 + 20)["rail"] == "kill_switch_drawdown"
 
 
+def test_migration_rebase_reset_clears_phantom_drawdown():
+    """Incident regression (2026-12-10): splitting one book into three rebased
+    equity to the paper start while the rails peak survived from the combined
+    book — a structural phantom drawdown that latched every kill-switch
+    desk-wide. The post-migration boot state: a fresh rail at the rebased
+    equity, rearmed with the pre-split peak floor. The invariant: the operator
+    reset must re-baseline the peak to the equity marked now, so the rebased
+    book trades again."""
+    t0 = 1_700_000_000.0
+    rb = RailBook(7500.0, killswitch_dd_pct=0.12, daily_loss_pct=0.05)
+    rb.rearm_kill_trip(peak_floor=15895.0)  # the pre-split peak rides back in
+    assert rb.kill_tripped is True
+    # phantom drawdown: 7500 vs peak 15895 is 52.8% — entries are vetoed even
+    # though the rebased book never lost anything
+    v = rb.entry_verdict(t0 + 10)
+    assert v is not None and v["rail"] == "kill_switch_drawdown"
+    # the operator reset re-baselines the peak to the marked equity —
+    # after it the phantom is gone and the book trades again
+    rb.release_trip()
+    assert rb.peak_equity == pytest.approx(7500.0)
+    assert rb.entry_verdict(t0 + 20) is None
+
+
 def test_daily_loss_latches_for_the_utc_day_and_rolls():
     rb = RailBook(1000.0, killswitch_dd_pct=0.99, daily_loss_pct=0.05)
     day1 = 1_700_006_400.0  # 2023-11-14T13:20:00Z

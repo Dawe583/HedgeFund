@@ -968,6 +968,37 @@ def gate_stats(records, equity, initial, seed, bars_per_year, min_trades, n_trad
 
     verdict = "validated" if not reasons else "rejected"
     validation_payload = {"monte_carlo": mc, "bootstrap": bs, "walk_forward": wf}
+
+    # Multiple-testing context (quant-trading-math integration, 2026-12-10):
+    # the ledger measures many candidates, so a raw Sharpe is not the whole
+    # evidence. The payload carries the probabilistic Sharpe ratio against a
+    # zero benchmark with the return distribution's own skew/kurtosis — a
+    # measurement, never a veto. Deflated Sharpe belongs to the search layer
+    # that knows the trial count; the gate never invents one.
+    try:
+        import qtmath as qm
+
+        rets = [float(r.get("return_pct", r.get("pnl_pct", 0.0)) or 0.0) for r in records]
+        if len(rets) >= 8:
+            import numpy as _np
+            from scipy import stats as _stats
+
+            arr = _np.asarray(rets, dtype=float)
+            skew = float(_stats.skew(arr))
+            kurt = float(_stats.kurtosis(arr, fisher=False))
+            sr_actual = bs.get("sharpe") or bs.get("sharpe_actual")
+            if sr_actual is not None and math.isfinite(float(sr_actual)):
+                validation_payload["multiple_testing"] = {
+                    "probabilistic_sharpe": round(
+                        qm.research.probabilistic_sharpe_ratio(
+                            float(sr_actual), 0.0, len(arr), skew=skew, kurtosis=kurt
+                        ), 4),
+                    "skew": round(skew, 3),
+                    "kurtosis": round(kurt, 3),
+                    "note": "PSR vs zero benchmark; deflated Sharpe needs the search layer's trial count",
+                }
+    except Exception:
+        pass  # evidence enrichment never vetoes, never breaks the gate
     return {
         "verdict": verdict,
         "mc": mc,

@@ -777,6 +777,34 @@ def validate_core(
     validation_payload = gate["validation_payload"]
     validation_payload.update(validation_payload_extra)
 
+    # Held-out tail measurement (evidence hygiene, 2026-12-10): the final
+    # fifth of the frame is replayed with the identical strategy and risk
+    # config, untouched by any parameter choice the search made on the
+    # estimation window. Reported in the payload — a visibility tier like
+    # the entries-null confirmation, never a veto. The execution tape spans
+    # the full window already, so the tail inherits its fill quality.
+    if df is not None and len(df) >= 250:
+        try:
+            split_at = int(len(df) * 0.8)
+            tail = df.iloc[split_at:]
+            if len(tail) >= 40:
+                hold_result = run_kernel_backtest(
+                    tail, strategy, cfg, timeframe, symbol=canonical_symbol(symbol),
+                    exec_df=exec_df, exec_timeframe=exec_tf, exec_ticks=exec_ticks,
+                )
+                hold_initial = float(cfg.initial_equity)
+                validation_payload["holdout"] = {
+                    "window_start": str(tail.index[0]),
+                    "window_end": str(tail.index[-1]),
+                    "estimation_window_end": str(df.index[split_at - 1]),
+                    "bars": int(len(tail)),
+                    "trades_n": len(hold_result.trades),
+                    "return_pct": round((float(hold_result.equity) / hold_initial - 1.0) * 100.0, 2),
+                    "note": "untouched tail — identical parameters, reported not vetoed",
+                }
+        except Exception as exc:  # noqa: BLE001 — a failed tail never kills the row
+            validation_payload["holdout"] = {"error": str(exc)[:200]}
+
     # Entries-null confirmation tier (stats repair, 2026-11-27): runs ONLY
     # on survivors — the cells the gate just validated. The hardened
     # random-entries control answers the question the permutation veto never

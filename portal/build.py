@@ -26,9 +26,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import os
+
 REPO = Path(__file__).resolve().parent.parent
-DOCS = REPO / "docs" / "research"
-LEDGER_DB = REPO / "backend" / "data" / "research.db"
+DOCS = Path(os.environ.get("PORTAL_DOCS", REPO / "docs" / "research"))
+LEDGER_DB = Path(os.environ.get("PORTAL_LEDGER_DB", REPO / "backend" / "data" / "research.db"))
 OUT = Path(__file__).resolve().parent / "dist"
 
 STYLE = """

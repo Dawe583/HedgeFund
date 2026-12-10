@@ -1,8 +1,10 @@
 #!/bin/bash
 # Install or refresh the three-book Pi release. Run on the Pi as the service
-# user, after the release tree has been copied to RELEASE_DIR and uv sync has
-# completed there. It centralizes state in ~/HedgeFund/backend and installs
-# one supervisor per engine/agent. It never copies or edits secrets.
+# user (NOT as root — the script sudo-internally), after the release tree has
+# been copied and uv sync has completed in its backend/. It centralizes state
+# in ~/HedgeFund/backend, installs one supervisor per engine/agent/data-plane
+# loop, and serves the research portal on localhost:5831. It never copies or
+# edits secrets.
 set -euo pipefail
 
 RELEASE_DIR="${1:-$HOME/.local/share/hedgefund-releases/current}"
@@ -21,10 +23,10 @@ mkdir -p "$CONFIG_DIR" "$STATE_BACKEND/data" "$STATE_BACKEND/data-crypto" "$STAT
 touch "$STATE_DOCS/scaledown-notes.md" "$STATE_DOCS/scaledown-news.md" "$STATE_DOCS/scaledown-digest.md"
 
 write_env() {
-  local file="$1" preserve="" line key
+  local file="$1" preserve="" line
   shift
   if [ -f "$file" ]; then
-    preserve=$(grep -Ev '^(DATABASE_URL|TRADING_DATABASE_URL|TRADING_DATA_DIR|TRADING_LIVE_TRADING|TRADING_AGENTS_ENABLED|TRADING_PAPER_EQUITY_START|TRADING_PAPER_EQUITY_CURRENCY|TRADING_LEVERAGE_MAX|SCALEDOWN_)=' "$file" || true)
+    preserve=$(grep -Ev '^(DATABASE_URL|TRADING_DATABASE_URL|TRADING_DATA_DIR|TRADING_LIVE_TRADING|TRADING_AGENTS_ENABLED|TRADING_PAPER_EQUITY_START|TRADING_PAPER_EQUITY_CURRENCY|TRADING_LEVERAGE_MAX|SCALEDOWN_|QUANT_DB|MARKET_DATA_DB|PYTHONUNBUFFERED)=' "$file" || true)
   fi
   {
     [ -z "$preserve" ] || printf '%s\n' "$preserve"
@@ -38,39 +40,58 @@ write_env "$CONFIG_DIR/release-web.env" \
   "DATABASE_URL=$CENTRAL_DB" \
   "TRADING_DATABASE_URL=$CENTRAL_DB" \
   "TRADING_DATA_DIR=$STATE_BACKEND/data" \
+  "QUANT_DB=$STATE_BACKEND/data/quant_data.db" \
+  "MARKET_DATA_DB=$STATE_BACKEND/data/market_data.db" \
   "TRADING_LIVE_TRADING=false" \
   "TRADING_PAPER_EQUITY_START=15000" \
   "TRADING_PAPER_EQUITY_CURRENCY=EUR" \
-  "TRADING_LEVERAGE_MAX=8"
+  "TRADING_LEVERAGE_MAX=8" \
+  "PYTHONUNBUFFERED=1"
 write_env "$CONFIG_DIR/release-main.env" \
   "TRADING_DATABASE_URL=$CENTRAL_DB" \
   "TRADING_DATA_DIR=$STATE_BACKEND/data" \
+  "QUANT_DB=$STATE_BACKEND/data/quant_data.db" \
+  "MARKET_DATA_DB=$STATE_BACKEND/data/market_data.db" \
   "TRADING_LIVE_TRADING=false" \
   "TRADING_PAPER_EQUITY_START=10000" \
   "TRADING_PAPER_EQUITY_CURRENCY=EUR" \
-  "TRADING_LEVERAGE_MAX=8"
+  "TRADING_LEVERAGE_MAX=8" \
+  "PYTHONUNBUFFERED=1"
 write_env "$CONFIG_DIR/release-crypto.env" \
   "TRADING_DATABASE_URL=$CENTRAL_DB" \
   "TRADING_DATA_DIR=$STATE_BACKEND/data-crypto" \
+  "QUANT_DB=$STATE_BACKEND/data/quant_data.db" \
+  "MARKET_DATA_DB=$STATE_BACKEND/data/market_data.db" \
   "TRADING_LIVE_TRADING=false" \
   "TRADING_PAPER_EQUITY_START=7500" \
   "TRADING_PAPER_EQUITY_CURRENCY=EUR" \
-  "TRADING_LEVERAGE_MAX=8"
+  "TRADING_LEVERAGE_MAX=8" \
+  "PYTHONUNBUFFERED=1"
 write_env "$CONFIG_DIR/paper-tradflow.env" \
   "TRADING_DATABASE_URL=$CENTRAL_DB" \
   "TRADING_DATA_DIR=$STATE_BACKEND/data-tradflow" \
+  "QUANT_DB=$STATE_BACKEND/data/quant_data.db" \
+  "MARKET_DATA_DB=$STATE_BACKEND/data/market_data.db" \
   "TRADING_LIVE_TRADING=false" \
   "TRADING_AGENTS_ENABLED=false" \
   "TRADING_PAPER_EQUITY_START=7500" \
   "TRADING_PAPER_EQUITY_CURRENCY=EUR" \
-  "TRADING_LEVERAGE_MAX=8"
+  "TRADING_LEVERAGE_MAX=8" \
+  "PYTHONUNBUFFERED=1"
 write_env "$CONFIG_DIR/release-scaledown.env" \
   "SCALEDOWN_DATA_DIR=$STATE_BACKEND/data" \
   "SCALEDOWN_RESEARCH_DB=$STATE_BACKEND/data/research.db" \
   "SCALEDOWN_APP_DB=$STATE_BACKEND/data.db" \
   "SCALEDOWN_NOTES=$STATE_DOCS/scaledown-notes.md" \
   "SCALEDOWN_NEWS_NOTES=$STATE_DOCS/scaledown-news.md" \
-  "SCALEDOWN_DIGEST_NOTES=$STATE_DOCS/scaledown-digest.md"
+  "SCALEDOWN_DIGEST_NOTES=$STATE_DOCS/scaledown-digest.md" \
+  "PYTHONUNBUFFERED=1"
+write_env "$CONFIG_DIR/release-quant.env" \
+  "QUANT_DB=$STATE_BACKEND/data/quant_data.db" \
+  "MARKET_DATA_DB=$STATE_BACKEND/data/market_data.db" \
+  "PYTHONUNBUFFERED=1"
+
+PY="$RELEASE_DIR/backend/.venv/bin/python"
 
 unit() {
   local name="$1" execstart="$2" envfile="$3"
@@ -83,6 +104,7 @@ Wants=network-online.target
 [Service]
 User=$USER
 WorkingDirectory=$RELEASE_DIR/backend
+Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-$STATE_BACKEND/.env
 EnvironmentFile=$envfile
 ExecStart=$execstart
@@ -95,10 +117,12 @@ WantedBy=multi-user.target
 UNIT
 }
 
-PY="$RELEASE_DIR/backend/.venv/bin/python"
 unit hedgefund-web.service "$PY -m uvicorn app.main:app --host 0.0.0.0 --port 5830 --no-access-log" "$CONFIG_DIR/release-web.env"
-unit hedgefund-engine.service "$PY -m trading.desk.runner --venue hyperliquid" "$CONFIG_DIR/release-main.env"
-unit hedgefund-engine-crypto.service "$PY -m trading.desk.runner --venue hyperliquid" "$CONFIG_DIR/release-crypto.env"
+unit hedgefund-engine.service "$PY -m trading.desk.runner --venue hyperliquid --research-db $STATE_BACKEND/data/research.db" "$CONFIG_DIR/release-main.env"
+unit hedgefund-engine-crypto.service "$PY -m trading.desk.runner --venue hyperliquid --research-db $STATE_BACKEND/data/research.db" "$CONFIG_DIR/release-crypto.env"
+unit hedgefund-quant-ingest.service "$PY -m quant.ingest --interval 300" "$CONFIG_DIR/release-quant.env"
+unit hedgefund-quant-ingest-fast.service "$PY -m quant.ingest --fast --interval 60" "$CONFIG_DIR/release-quant.env"
+unit hedgefund-market-data.service "$PY -m trading.market_data_collector --interval 60" "$CONFIG_DIR/release-quant.env"
 
 scaledown_unit() {
   local name="$1" module="$2" interval="$3"
@@ -111,6 +135,7 @@ Wants=network-online.target
 [Service]
 User=$USER
 WorkingDirectory=$RELEASE_DIR/backend
+Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-$STATE_BACKEND/.env
 EnvironmentFile=$CONFIG_DIR/release-scaledown.env
 ExecStart=$PY -m trading.$module --interval $interval
@@ -133,6 +158,46 @@ scaledown_unit hedgefund-scaledown-events.service scaledown_events 1800
 scaledown_unit hedgefund-scaledown-filings.service scaledown_filings 3600
 scaledown_unit hedgefund-scaledown-postmortem.service scaledown_postmortem 3600
 
+# Research portal: static build from central docs+ledger, served on 5831.
+cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-portal-build.service
+[Unit]
+Description=HedgeFund research portal build
+
+[Service]
+User=$USER
+Type=oneshot
+WorkingDirectory=$RELEASE_DIR
+Environment=PYTHONUNBUFFERED=1
+Environment=PORTAL_DOCS=$STATE_DOCS
+Environment=PORTAL_LEDGER_DB=$STATE_BACKEND/data/research.db
+ExecStart=/usr/bin/python3 $RELEASE_DIR/portal/build.py
+UNIT
+cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-portal-build.timer
+[Unit]
+Description=HedgeFund research portal rebuild
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+
+[Install]
+WantedBy=timers.target
+UNIT
+cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-portal.service
+[Unit]
+Description=HedgeFund research portal (static, localhost:5831)
+After=network.target
+
+[Service]
+User=$USER
+ExecStart=/usr/bin/python3 -m http.server 5831 --bind 0.0.0.0 --directory $RELEASE_DIR/portal/dist
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/hedgefund-engine-tradflow.service" <<UNIT
 [Unit]
@@ -140,9 +205,10 @@ Description=HedgeFund traditional order-flow experiment (paper only)
 
 [Service]
 WorkingDirectory=$RELEASE_DIR/backend
+Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=$STATE_BACKEND/.env
 EnvironmentFile=$CONFIG_DIR/paper-tradflow.env
-ExecStart=$PY -m trading.desk.runner --venue hyperliquid
+ExecStart=$PY -m trading.desk.runner --venue hyperliquid --research-db $STATE_BACKEND/data/research.db
 Restart=always
 RestartSec=15
 KillMode=mixed
@@ -153,11 +219,22 @@ WantedBy=default.target
 UNIT
 
 sudo systemctl daemon-reload
-systemctl --user daemon-reload
+systemctl --user daemon-reload 2>/dev/null || XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user daemon-reload
 
 if [ "$RESTART" = 1 ]; then
-  python3 - <<'PY'
+  # Retire cron launchers the systemd units replace (idempotent commenting).
+  crontab -l 2>/dev/null | sed \
+    -e "s|^\(@reboot $HOME/HedgeFund/scripts/start-scaledown-p1.sh\)|# disabled-by-systemd \1|" \
+    -e "s|^\(\*/5 \* \* \* \* $HOME/HedgeFund/scripts/start-scaledown-p1.sh\)|# disabled-by-systemd \1|" \
+    -e "s|^\(@reboot $HOME/HedgeFund/scripts/start-quant.sh\)|# disabled-by-systemd \1|" \
+    -e "s|^\(\*/5 \* \* \* \* $HOME/HedgeFund/scripts/start-quant.sh\)|# disabled-by-systemd \1|" \
+    -e "s|^\(@reboot $HOME/HedgeFund/scripts/start-market-data.sh\)|# disabled-by-systemd \1|" \
+    -e "s|^\(\*/5 \* \* \* \* $HOME/HedgeFund/scripts/start-market-data.sh\)|# disabled-by-systemd \1|" \
+    | crontab - 2>/dev/null || true
+  # Stop loose copies running from the old checkout (systemd takes over).
+  python3 - <<'PYEOF'
 import os, signal, time
+pats = ('trading.scaledown_', 'quant.ingest', 'market_data_collector')
 pids=[]
 for name in os.listdir('/proc'):
     if not name.isdigit(): continue
@@ -166,24 +243,28 @@ for name in os.listdir('/proc'):
         cmd=open(f'/proc/{pid}/cmdline','rb').read().decode(errors='ignore')
         cwd=os.readlink(f'/proc/{pid}/cwd')
     except Exception: continue
-    if 'trading.scaledown_' in cmd and cwd == os.path.expanduser('~/HedgeFund/backend'):
+    if any(p in cmd for p in pats) and 'HedgeFund/backend' in cwd and '.local/share' not in cwd:
         pids.append(pid)
 for pid in pids:
     try: os.kill(pid, signal.SIGTERM)
     except ProcessLookupError: pass
-if pids:
-    time.sleep(2)
-print('old-scaledown-stopped=' + (','.join(map(str,pids)) or 'none'))
-PY
+if pids: time.sleep(2)
+print('loose-copies-stopped=' + (','.join(map(str,pids)) or 'none'))
+PYEOF
   sudo systemctl enable --now hedgefund-web hedgefund-engine hedgefund-engine-crypto \
+    hedgefund-quant-ingest hedgefund-quant-ingest-fast hedgefund-market-data \
     hedgefund-scaledown-research hedgefund-scaledown-news hedgefund-scaledown-alerts \
     hedgefund-scaledown-digest hedgefund-scaledown-events hedgefund-scaledown-filings \
-    hedgefund-scaledown-postmortem
-  systemctl --user enable --now hedgefund-engine-tradflow
-  sudo systemctl restart hedgefund-web hedgefund-engine hedgefund-engine-crypto
-  systemctl --user restart hedgefund-engine-tradflow
+    hedgefund-scaledown-postmortem hedgefund-portal hedgefund-portal-build.timer
+  systemctl --user enable --now hedgefund-engine-tradflow 2>/dev/null || \
+    XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user enable --now hedgefund-engine-tradflow
+  sudo systemctl restart hedgefund-web hedgefund-engine hedgefund-engine-crypto \
+    hedgefund-quant-ingest hedgefund-quant-ingest-fast hedgefund-market-data
+  XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user restart hedgefund-engine-tradflow
+  sudo systemctl start hedgefund-portal-build.service || true
 fi
 
 echo "installed release $RELEASE_DIR"
 echo "verify: curl -fsS http://localhost:5830/api/health"
-echo "verify: for b in main crypto tradflow; do curl -fsS \"http://localhost:5830/api/trading/status?book=\$b\"; done"
+echo "verify: curl -fsS http://localhost:5830/api/quant/status"
+echo "verify: curl -fsS -o /dev/null -w '%{http_code}' http://localhost:5831/"

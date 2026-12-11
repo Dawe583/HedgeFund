@@ -113,8 +113,13 @@ fi
 if ! diff -qr "$old/backend/native/src" "$new/backend/native/src" >/dev/null 2>&1 || \
    ! cmp -s "$old/backend/native/Cargo.toml" "$new/backend/native/Cargo.toml" || \
    ! cmp -s "$old/backend/native/Cargo.lock" "$new/backend/native/Cargo.lock"; then
-  echo "native Rust inputs changed; build hedgefund_native on the Pi before promoting this release" >&2
-  exit 1
+  cd "$new/backend"
+  export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+  command -v cargo >/dev/null || { echo "native Rust inputs changed but cargo is not installed" >&2; exit 1; }
+  uvx --from maturin==1.9.6 maturin build --release --locked \
+    --manifest-path native/Cargo.toml --interpreter .venv/bin/python
+  uv pip install --python .venv/bin/python --no-deps --reinstall native/target/wheels/*.whl
+  ./.venv/bin/python -c 'from hedgefund_native import barrier_labels'
 fi
 cd "$new/backend"
 ./.venv/bin/python -m pytest tests_trading/test_position_marks.py tests/test_the_fund_overview.py -q

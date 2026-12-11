@@ -640,10 +640,11 @@ exact pushed `origin/main` commit into
 `~/.local/share/hedgefund-releases/<sha>`, adds the workstation-built
 `frontend/dist`, reuses the previous venv by hardlink when Python dependency
 inputs are unchanged (copy plus `uv sync --inexact` when they are not),
-refuses native Rust changes until the Pi-native wheel is rebuilt, runs a
-small release smoke suite, then moves only the `current` symlink and restarts
-web. A failed health check moves the symlink back. Engines stay untouched
-unless `--restart-engines` is explicit. Runtime `backend/data` is never
+rebuilds and installs the optional Pi-native Rust wheel when its inputs
+change, runs a small release smoke suite, then moves only the `current`
+symlink and restarts web. A failed health check moves the symlink back.
+Engines stay untouched unless `--restart-engines` is explicit. Runtime
+`backend/data` is never
 copied into a release; central state paths come from the installer env files.
 `scripts/deploy-pi.sh` remains the first-boot transport for a Pi with no
 release yet and refuses to run once `current` exists.

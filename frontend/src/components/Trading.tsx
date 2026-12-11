@@ -642,6 +642,12 @@ export function PositionsBlotter({
 }) {
   const elapsed = (useNow(1000) - fetchedAt) / 1000;
   const hasFunding = positions.some((p) => p.funding_pnl !== null && p.funding_pnl !== undefined);
+  // The desk's open-risk total: the sum of row unrealized pnl — the figure
+  // the owner asks the blotter for. Rows without mark evidence contribute
+  // nothing and are counted, never silently zeroed.
+  const markedRows = positions.filter((p) => p.unrealized_pnl !== null && p.unrealized_pnl !== undefined);
+  const unmarkedCount = positions.length - markedRows.length;
+  const totalUpnl = markedRows.reduce((acc, p) => acc + (p.unrealized_pnl ?? 0), 0);
   return (
     <div className={cardClass + " overflow-x-auto"}>
       <table className="w-full border-collapse text-xs">
@@ -652,6 +658,8 @@ export function PositionsBlotter({
             <th className="px-3 py-1.5 text-left font-medium">Side</th>
             <th className="px-3 py-1.5 text-right font-medium">Qty</th>
             <th className="px-3 py-1.5 text-right font-medium">Entry</th>
+            <th className="px-3 py-1.5 text-right font-medium">Mark</th>
+            <th className="px-3 py-1.5 text-right font-medium">uPNL</th>
             <th className="px-3 py-1.5 text-right font-medium">Stop</th>
             <th className="px-3 py-1.5 text-right font-medium">Target</th>
             {hasFunding && <th className="px-3 py-1.5 text-right font-medium">Funding</th>}
@@ -703,6 +711,38 @@ export function PositionsBlotter({
                 </td>
                 <td className="px-3 py-1 text-right tabular-nums text-ink">{p.qty}</td>
                 <td className="px-3 py-1 text-right tabular-nums text-ink">{p.entry_price}</td>
+                <td
+                  className={
+                    "px-3 py-1 text-right tabular-nums " +
+                    (p.mark_price === null || p.mark_price === undefined ? "text-ink-faint" : "text-ink")
+                  }
+                  title={
+                    p.mark_price === null || p.mark_price === undefined
+                      ? "no close for this symbol in the research store — missing evidence, never an invented price"
+                      : `marked against the research-store close${p.marked_at ? ` from ${new Date(p.marked_at).toLocaleString()}` : ""} — staleness is visible in the timestamp`
+                  }
+                >
+                  {p.mark_price === null || p.mark_price === undefined ? "—" : p.mark_price}
+                </td>
+                <td
+                  className={
+                    "px-3 py-1 text-right tabular-nums tnum " +
+                    (p.unrealized_pnl === null || p.unrealized_pnl === undefined
+                      ? "text-ink-faint"
+                      : p.unrealized_pnl >= 0
+                        ? "text-up"
+                        : "text-down")
+                  }
+                  title={
+                    p.unrealized_pnl === null || p.unrealized_pnl === undefined
+                      ? "unrealized pnl unmeasured — no mark evidence"
+                      : "(mark − entry) × qty × side — the same arithmetic the kernel's rails measure at bar close (paper USD)"
+                  }
+                >
+                  {p.unrealized_pnl === null || p.unrealized_pnl === undefined
+                    ? "—"
+                    : `${p.unrealized_pnl >= 0 ? "+" : ""}${p.unrealized_pnl.toFixed(2)}`}
+                </td>
                 <td className="px-3 py-1 text-right tabular-nums text-down">{p.stop_loss}</td>
                 <td className="px-3 py-1 text-right tabular-nums text-up">{p.take_profit}</td>
                 {hasFunding && (
@@ -745,6 +785,29 @@ export function PositionsBlotter({
             );
           })}
         </tbody>
+        <tfoot>
+          <tr className="border-t border-rule text-[0.7rem]">
+            <td colSpan={4} className="px-3 py-1.5 text-ink-soft">
+              total — {positions.length} open{unmarkedCount > 0 ? ` (${unmarkedCount} unmarked)` : ""}
+            </td>
+            <td colSpan={2}></td>
+            <td
+              className={
+                "px-3 py-1.5 text-right tabular-nums tnum font-medium " +
+                (markedRows.length === 0 ? "text-ink-faint" : totalUpnl >= 0 ? "text-up" : "text-down")
+              }
+              title={
+                markedRows.length === 0
+                  ? "no mark evidence on any open position — total unmeasured"
+                  : `sum of unrealized pnl over ${markedRows.length} marked position${markedRows.length === 1 ? "" : "s"} (paper USD)` +
+                    (unmarkedCount > 0 ? ` — ${unmarkedCount} position${unmarkedCount === 1 ? "" : "s"} without evidence contribute nothing` : "")
+              }
+            >
+              {markedRows.length === 0 ? "—" : `${totalUpnl >= 0 ? "+" : ""}${totalUpnl.toFixed(2)}`}
+            </td>
+            <td colSpan={hasFunding ? 4 : 3}></td>
+          </tr>
+        </tfoot>
       </table>
     </div>
   );

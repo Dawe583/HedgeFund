@@ -2995,6 +2995,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trading/desk-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Desk Summary
+         * @description The marked PNL figures of the book. Empty/offline books answer with
+         *     zeroed positions and honest nulls — the figures are sums over evidence,
+         *     and missing evidence contributes nothing.
+         */
+        get: operations["desk_summary_api_trading_desk_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trading/divergence": {
         parameters: {
             query?: never;
@@ -8882,6 +8904,40 @@ export interface components {
             max_gross_exposure: number;
         };
         /**
+         * TradingDeskSummary
+         * @description The desk's marked PNL figures — the answer the positions blotter
+         *     cannot give row by row. realized_pnl is Σ closed-trade pnl (funding
+         *     included, the kernels' own increment); unrealized is the sum over open
+         *     positions marked against the freshest research-store close — the same
+         *     tape and arithmetic the kernels' rails measure at bar close.
+         *     equity_marked = initial_equity + realized + unrealized: the desk's total
+         *     marked value. Any position without mark evidence contributes nothing
+         *     and is counted in unmarked_positions — absence is reported, never
+         *     silently zeroed. initial_equity is the desk's configured starting
+         *     bankroll, so pnl_total = equity_marked - initial_equity is checkable
+         *     on the wire instead of re-derived in the UI.
+         */
+        TradingDeskSummary: {
+            /** Equity Marked */
+            equity_marked: number;
+            /** Initial Equity */
+            initial_equity: number;
+            /** Newest Mark At */
+            newest_mark_at: string | null;
+            /** Oldest Mark At */
+            oldest_mark_at: string | null;
+            /** Pnl Total */
+            pnl_total: number;
+            /** Positions Open */
+            positions_open: number;
+            /** Realized Pnl */
+            realized_pnl: number;
+            /** Unmarked Positions */
+            unmarked_positions: number;
+            /** Unrealized Total */
+            unrealized_total: number;
+        };
+        /**
          * TradingDivergenceDistribution
          * @description Paper-vs-backtest per-trade pnl positioning — present ONLY when both
          *     sides have ≥30 trades (the same statistical bar the validation gate
@@ -9339,6 +9395,10 @@ export interface components {
             gate_source: string;
             /** Id */
             id: number;
+            /** Mark Price */
+            mark_price?: number | null;
+            /** Marked At */
+            marked_at?: string | null;
             /**
              * Opened At
              * Format: date-time
@@ -9356,6 +9416,8 @@ export interface components {
             symbol: string;
             /** Take Profit */
             take_profit: number;
+            /** Unrealized Pnl */
+            unrealized_pnl?: number | null;
         };
         /** TradingProvenance */
         TradingProvenance: {
@@ -15746,6 +15808,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TradingCarryBook"];
+                };
+            };
+        };
+    };
+    desk_summary_api_trading_desk_summary_get: {
+        parameters: {
+            query?: {
+                book?: ("main" | "crypto" | "tradflow") | null;
+                venue?: "default" | "hyperliquid";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TradingDeskSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

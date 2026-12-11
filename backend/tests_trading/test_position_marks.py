@@ -1,0 +1,66 @@
+"""The positions blotter's mark enrichment: unrealized pnl is (mark - entry)
+x qty x side against the freshest research-store close — the kernel's own
+rails arithmetic. Missing candle evidence is null, never an invented price."""
+from contextlib import closing
+import sqlite3
+
+from app.routers import trading as trading_router
+
+
+def _research_db(tmp_path, rows):
+    path = tmp_path / "research.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "CREATE TABLE candles (symbol TEXT, timeframe TEXT, open_time TEXT, close REAL)"
+        )
+        db.executemany("INSERT INTO candles VALUES (?, ?, ?, ?)", rows)
+    return path
+
+
+class _Pos:
+    def __init__(self, symbol, side, qty, entry):
+        self.symbol = symbol
+        self.side = side
+        self.qty = qty
+        self.entry_price = entry
+
+
+def test_mark_fields_long_profit(tmp_path, monkeypatch):
+    path = _research_db(tmp_path, [("BTCUSDT", "1h", "2026-12-11 18:00:00", 110.0)])
+    monkeypatch.setattr(trading_router, "_RESEARCH_DB", path)
+    price, at, upnl = trading_router._mark_fields(_Pos("BTCUSDT", "long", 2.0, 100.0))
+    assert price == 110.0
+    assert upnl == 20.0  # (110 - 100) x 2 x +1
+    assert at is not None
+
+
+def test_mark_fields_short_profit_when_price_falls(tmp_path, monkeypatch):
+    path = _research_db(tmp_path, [("BTCUSDT", "1h", "2026-12-11 18:00:00", 90.0)])
+    monkeypatch.setattr(trading_router, "_RESEARCH_DB", path)
+    _, _, upnl = trading_router._mark_fields(_Pos("BTCUSDT", "short", 3.0, 100.0))
+    assert upnl == 30.0  # (90 - 100) x 3 x -1
+
+
+def test_mark_fields_freshest_close_wins(tmp_path, monkeypatch):
+    path = _research_db(
+        tmp_path,
+        [
+            ("BTCUSDT", "1h", "2026-12-10 00:00:00", 50.0),
+            ("BTCUSDT", "1h", "2026-12-11 18:00:00", 110.0),
+        ],
+    )
+    monkeypatch.setattr(trading_router, "_RESEARCH_DB", path)
+    price, _, _ = trading_router._mark_fields(_Pos("BTCUSDT", "long", 1.0, 100.0))
+    assert price == 110.0
+
+
+def test_missing_evidence_is_none_never_invented(tmp_path, monkeypatch):
+    path = _research_db(tmp_path, [("ETHUSDT", "1h", "2026-12-11 18:00:00", 5.0)])
+    monkeypatch.setattr(trading_router, "_RESEARCH_DB", path)
+    price, at, upnl = trading_router._mark_fields(_Pos("xyz:SP500", "long", 1.0, 100.0))
+    assert (price, at, upnl) == (None, None, None)
+
+
+def test_missing_store_is_none(tmp_path, monkeypatch):
+    monkeypatch.setattr(trading_router, "_RESEARCH_DB", tmp_path / "absent.db")
+    assert trading_router._latest_mark("BTCUSDT") is None

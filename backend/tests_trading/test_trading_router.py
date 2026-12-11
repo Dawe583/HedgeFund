@@ -355,6 +355,9 @@ POSITION_KEYS = {
     "entry_dev_ticks", "entry_ref_price", "entry_lag_bars",
     # Hyperliquid hourly funding accrued on this open position, nullable
     "funding_pnl",
+    # mark evidence enrichment: freshest research-store close, its bar time,
+    # and the unrealized pnl it implies — nullable, never invented
+    "mark_price", "marked_at", "unrealized_pnl",
 }
 CLOSED_TRADE_KEYS = {
     "id", "bot", "symbol", "side", "qty", "entry_price", "exit_price",
@@ -412,7 +415,10 @@ def test_positions_empty_is_the_honest_answer(client):
     assert res.json() == []
 
 
-def test_positions_carry_exactly_what_the_row_carries(client):
+def test_positions_carry_exactly_what_the_row_carries(client, tmp_path, monkeypatch):
+    from app.routers import trading as trading_router
+
+    monkeypatch.setattr(trading_router, "_RESEARCH_DB", tmp_path / "absent.db")
     c, sf = client
     _write_position(sf, opened_seconds_ago=300)
     res = c.get("/api/trading/positions")
@@ -433,6 +439,10 @@ def test_positions_carry_exactly_what_the_row_carries(client):
     assert 295 <= row["age_seconds"] <= 330
     assert isinstance(row["opened_at"], str)
     assert isinstance(row["signal_time"], str)
+    # no candle evidence in the test store: the mark fields are honest nulls
+    assert row["mark_price"] is None
+    assert row["marked_at"] is None
+    assert row["unrealized_pnl"] is None
 
 
 def test_positions_legacy_row_has_null_signal_time(client):

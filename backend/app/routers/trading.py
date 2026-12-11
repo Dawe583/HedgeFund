@@ -44,6 +44,7 @@ from app.schemas_trading import (
     KillSwitchState,
     TradingApprovalResult,
     TradingClosedTrade,
+    TradingDeskSummary,
     TradingModelRegistry,
     TradingPortfolioArtifact,
     TradingPortfolioReplay,
@@ -163,6 +164,50 @@ def _read_paper_book(path: Path):
     finally:
         session.close()
         engine.dispose()
+
+
+_RESEARCH_DB = Path(__file__).resolve().parents[2] / "data" / "research.db"
+
+
+def _latest_mark(symbol: str) -> tuple[float, dt.datetime] | None:
+    """The freshest close the research candle store holds for `symbol`, and
+    the bar's open_time. Read-only sqlite, per-position single-row lookup —
+    absence of rows is missing evidence (None), never an invented price.
+    The kernel marks against this same tape at bar close, so the read side
+    reproduces the rails' own arithmetic instead of inventing a parallel one."""
+    if not _RESEARCH_DB.exists():
+        return None
+    import sqlite3
+
+    try:
+        conn = sqlite3.connect(f"file:{_RESEARCH_DB.as_posix()}?mode=ro", uri=True, timeout=2)
+        try:
+            row = conn.execute(
+                "SELECT close, open_time FROM candles WHERE symbol = ? "
+                "ORDER BY open_time DESC LIMIT 1",
+                (symbol,),
+            ).fetchone()
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        return None
+    if row is None or row[0] is None:
+        return None
+    marked_at = row[1]
+    if isinstance(marked_at, str):
+        marked_at = dt.datetime.fromisoformat(marked_at)
+    if marked_at.tzinfo is None:
+        marked_at = marked_at.replace(tzinfo=dt.UTC)
+    return float(row[0]), marked_at
+
+
+def _mark_fields(row: OpenPosition) -> tuple[float | None, dt.datetime | None, float | None]:
+    mark = _latest_mark(row.symbol)
+    if mark is None:
+        return None, None, None
+    price, at = mark
+    sign = 1 if row.side == "long" else -1
+    return price, at, (price - row.entry_price) * row.qty * sign
 
 
 def _open_funding_pnl(db: Session, row: OpenPosition) -> float | None:
@@ -649,7 +694,12 @@ def _aware(value: dt.datetime) -> dt.datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=dt.UTC)
 
 
-def _position_payload(row: OpenPosition, now: dt.datetime, funding_pnl: float | None = None) -> dict:
+def _position_payload(
+    row: OpenPosition,
+    now: dt.datetime,
+    funding_pnl: float | None = None,
+    mark: tuple[float | None, dt.datetime | None, float | None] = (None, None, None),
+) -> dict:
     return {
         "id": row.id,
         "bot": row.bot,
@@ -671,6 +721,9 @@ def _position_payload(row: OpenPosition, now: dt.datetime, funding_pnl: float | 
         "entry_ref_price": getattr(row, "entry_ref_price", None),
         "entry_lag_bars": getattr(row, "entry_lag_bars", None),
         "funding_pnl": funding_pnl,
+        "mark_price": mark[0],
+        "marked_at": _as_iso(mark[1]) if mark[1] is not None else None,
+        "unrealized_pnl": mark[2],
     }
 
 
@@ -690,7 +743,70 @@ def list_positions(db: Session | None = Depends(get_chart_book_db)) -> list[dict
     except OperationalError:
         return []
     now = dt.datetime.now(dt.UTC)
-    return [_position_payload(r, now, _open_funding_pnl(db, r)) for r in rows]
+    return [
+        _position_payload(r, now, _open_funding_pnl(db, r), _mark_fields(r))
+        for r in rows
+    ]
+
+
+@router.get("/desk-summary", response_model=TradingDeskSummary)
+def desk_summary(db: Session | None = Depends(get_chart_book_db)) -> dict:
+    """The marked PNL figures of the book. Empty/offline books answer with
+    zeroed positions and honest nulls — the figures are sums over evidence,
+    and missing evidence contributes nothing."""
+    from trading.config import get_settings
+
+    initial = float(get_settings().paper_equity_start)
+    if db is None or not _tables_present(db):
+        return {
+            "positions_open": 0,
+            "unmarked_positions": 0,
+            "initial_equity": initial,
+            "realized_pnl": 0.0,
+            "unrealized_total": 0.0,
+            "equity_marked": initial,
+            "pnl_total": 0.0,
+            "oldest_mark_at": None,
+            "newest_mark_at": None,
+        }
+    try:
+        realized = sum(t.pnl for t in db.execute(select(Trade)).scalars())
+        rows = db.execute(select(OpenPosition)).scalars().all()
+    except OperationalError:
+        return {
+            "positions_open": 0,
+            "unmarked_positions": 0,
+            "initial_equity": initial,
+            "realized_pnl": 0.0,
+            "unrealized_total": 0.0,
+            "equity_marked": initial,
+            "pnl_total": 0.0,
+            "oldest_mark_at": None,
+            "newest_mark_at": None,
+        }
+    unrealized = 0.0
+    unmarked = 0
+    marks: list[dt.datetime] = []
+    for r in rows:
+        price, at, upnl = _mark_fields(r)
+        if upnl is None:
+            unmarked += 1
+        else:
+            unrealized += upnl
+            if at is not None:
+                marks.append(at)
+    equity = initial + realized + unrealized
+    return {
+        "positions_open": len(rows),
+        "unmarked_positions": unmarked,
+        "initial_equity": initial,
+        "realized_pnl": realized,
+        "unrealized_total": unrealized,
+        "equity_marked": equity,
+        "pnl_total": realized + unrealized,
+        "oldest_mark_at": _as_iso(min(marks)) if marks else None,
+        "newest_mark_at": _as_iso(max(marks)) if marks else None,
+    }
 
 
 @router.get("/positions/recent-trades", response_model=list[TradingClosedTrade])

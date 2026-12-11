@@ -48,6 +48,7 @@ write_env "$CONFIG_DIR/release-web.env" \
   "DATABASE_URL=$CENTRAL_DB" \
   "TRADING_DATABASE_URL=$CENTRAL_DB" \
   "TRADING_DATA_DIR=$STATE_BACKEND/data" \
+  "TRADING_RESEARCH_DB=$STATE_BACKEND/data/research.db" \
   "QUANT_DB=$STATE_BACKEND/data/quant_data.db" \
   "MARKET_DATA_DB=$STATE_BACKEND/data/market_data.db" \
   "TRADING_LIVE_TRADING=false" \

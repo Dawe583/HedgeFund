@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 from math import isfinite
 from pathlib import Path
 from functools import lru_cache
@@ -169,18 +170,23 @@ def _read_paper_book(path: Path):
 _RESEARCH_DB = Path(__file__).resolve().parents[2] / "data" / "research.db"
 
 
+def _research_db_path() -> Path:
+    return Path(os.getenv("TRADING_RESEARCH_DB", str(_RESEARCH_DB))).expanduser()
+
+
 def _latest_mark(symbol: str) -> tuple[float, dt.datetime] | None:
     """The freshest close the research candle store holds for `symbol`, and
     the bar's open_time. Read-only sqlite, per-position single-row lookup —
     absence of rows is missing evidence (None), never an invented price.
     The kernel marks against this same tape at bar close, so the read side
     reproduces the rails' own arithmetic instead of inventing a parallel one."""
-    if not _RESEARCH_DB.exists():
+    research_db = _research_db_path()
+    if not research_db.exists():
         return None
     import sqlite3
 
     try:
-        conn = sqlite3.connect(f"file:{_RESEARCH_DB.as_posix()}?mode=ro", uri=True, timeout=2)
+        conn = sqlite3.connect(f"file:{research_db.as_posix()}?mode=ro", uri=True, timeout=2)
         try:
             row = conn.execute(
                 "SELECT close, open_time FROM candles WHERE symbol = ? "

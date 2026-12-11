@@ -64,3 +64,11 @@ def test_missing_evidence_is_none_never_invented(tmp_path, monkeypatch):
 def test_missing_store_is_none(tmp_path, monkeypatch):
     monkeypatch.setattr(trading_router, "_RESEARCH_DB", tmp_path / "absent.db")
     assert trading_router._latest_mark("BTCUSDT") is None
+
+
+def test_trading_research_db_env_selects_the_store(tmp_path, monkeypatch):
+    path = _research_db(tmp_path, [("BTCUSDT", "1h", "2026-12-11 18:00:00", 110.0)])
+    monkeypatch.setenv("TRADING_RESEARCH_DB", str(path))
+    monkeypatch.setattr(trading_router, "_RESEARCH_DB", tmp_path / "absent.db")
+    assert trading_router._research_db_path() == path
+    assert trading_router._latest_mark("BTCUSDT")[0] == 110.0

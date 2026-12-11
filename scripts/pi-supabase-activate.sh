@@ -6,7 +6,7 @@
 set -euo pipefail
 ENV_FILE="$HOME/.config/hedgefund/supabase-sync.env"
 if [ ! -s "$ENV_FILE" ]; then
-  cat > "$ENV_FILE" <<'EOF'
+  cat > "$ENV_FILE" <<EOF
 # Supabase sync credentials — project HedgeFund (mrsjwspxcfnabwdvxjip).
 # Fill in the service_role key from:
 #   https://supabase.com/dashboard/project/mrsjwspxcfnabwdvxjip/settings/api
@@ -14,10 +14,18 @@ if [ ! -s "$ENV_FILE" ]; then
 #   bash ~/HedgeFund/scripts/pi-supabase-activate.sh
 SUPABASE_URL=https://mrsjwspxcfnabwdvxjip.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=
+DATABASE_URL=sqlite:///$HOME/HedgeFund/backend/data.db
+TRADING_DATABASE_URL=sqlite:///$HOME/HedgeFund/backend/data.db
 EOF
   chmod 600 "$ENV_FILE"
   echo "template written: $ENV_FILE — service key missing"
   exit 2
+fi
+if ! grep -q '^DATABASE_URL=' "$ENV_FILE"; then
+  echo "DATABASE_URL=sqlite:///$HOME/HedgeFund/backend/data.db" >> "$ENV_FILE"
+fi
+if ! grep -q '^TRADING_DATABASE_URL=' "$ENV_FILE"; then
+  echo "TRADING_DATABASE_URL=sqlite:///$HOME/HedgeFund/backend/data.db" >> "$ENV_FILE"
 fi
 set -a; . "$ENV_FILE"; set +a
 if [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then

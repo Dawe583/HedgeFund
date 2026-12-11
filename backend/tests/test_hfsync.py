@@ -236,6 +236,37 @@ def test_sync_once_pushes_then_pulls(tmp_path, client, server, monkeypatch):
         assert s.get(Institution, 9).name == "Remote Bank"
 
 
+def test_sync_once_shared_database_pulls_both_planes(tmp_path, client, server, monkeypatch):
+    """Production keeps wealth and trading tables in one SQLite file. The two
+    pulls must share one revision cursor and one combined registry; running
+    wealth first would otherwise advance past trading rows it cannot apply."""
+    engine = _wealth_db(tmp_path)
+    from trading.models import EquityPoint, init_schema
+    init_schema(engine)
+    with Session(engine) as s:
+        _seed(s)
+        s.add(EquityPoint(bot="portfolio", ts=dt.datetime(2026, 12, 10, tzinfo=dt.UTC),
+                          equity=12000.0))
+        s.commit()
+    server.records[("institutions", "9")] = {
+        "rev": 1, "data": {"id": 9, "name": "Remote Bank", "type": "bank",
+                           "notes": None, "created_at": "2026-12-02T00:00:00"}}
+    server.records[("equity_points", "4")] = {
+        "rev": 2, "data": {"id": 4, "bot": "portfolio",
+                           "ts": "2026-12-11T00:00:00", "equity": 15000.0}}
+    server.rev = 2
+    db_url = f"sqlite:///{tmp_path / 'w.db'}"
+    alias_dir = tmp_path / "alias"
+    alias_dir.mkdir()
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{alias_dir / '..' / 'w.db'}")
+    monkeypatch.setenv("TRADING_DATABASE_URL", db_url)
+    report = hfsync.sync_once(client)
+    assert report.pushed == 3
+    assert report.pulled == 2
+    with Session(engine) as s:
+        assert s.get(EquityPoint, 4).equity == 15000.0
+
+
 def test_pull_hydrates_a_completely_empty_database(tmp_path, client, server, monkeypatch):
     """The cold-Pi path: the file does not exist yet, the sync creates the
     tables and lands the remote rows."""

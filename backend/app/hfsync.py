@@ -431,11 +431,7 @@ def pull(session: Session, registry: dict[str, type], client: SyncClient,
 # Engines + CLI
 # ---------------------------------------------------------------------------
 
-def engine_for(source: str):
-    """The local database a source lives in, opened without importing the
-    app's global engine (DATABASE_URL is honored through each model's own
-    settings so a scratch path works the same as the real one)."""
-    from sqlalchemy import create_engine
+def database_url_for(source: str) -> str:
     if source == "wealth":
         url = os.getenv("DATABASE_URL")
         if not url:
@@ -444,6 +440,37 @@ def engine_for(source: str):
         url = os.getenv("TRADING_DATABASE_URL")
         if not url:
             url = f"sqlite:///{os.path.join(os.path.dirname(__file__), '..', 'data', 'trading.db')}"
+    return url
+
+
+def same_database(first_url: str, second_url: str) -> bool:
+    """Whether two configured URLs name the same database file/service.
+
+    SQLite paths need path normalization: production historically reaches the
+    wealth DB through `backend/app/../data.db` while the trading env names the
+    canonical `backend/data.db`. Strings alone miss that identity."""
+    from sqlalchemy.engine import make_url
+    try:
+        first = make_url(first_url)
+        second = make_url(second_url)
+    except Exception:  # noqa: BLE001 — an unparseable pair is simply not the same target
+        return first_url == second_url
+    if first.drivername.startswith("sqlite") and second.drivername.startswith("sqlite"):
+        def norm(value: str | None) -> str:
+            if not value or value == ":memory:":
+                return value or ""
+            return os.path.realpath(os.path.expanduser(value))
+        return norm(first.database) == norm(second.database)
+    return ((first.drivername, first.host, first.port, first.database)
+            == (second.drivername, second.host, second.port, second.database))
+
+
+def engine_for(source: str):
+    """The local database a source lives in, opened without importing the
+    app's global engine (DATABASE_URL is honored through each model's own
+    settings so a scratch path works the same as the real one)."""
+    from sqlalchemy import create_engine
+    url = database_url_for(source)
     eng = create_engine(url)
     if url.startswith("sqlite"):
         eng = eng.execution_options()
@@ -468,16 +495,42 @@ def ensure_source_schema(engine, source: str) -> None:
         init_schema(engine)
 
 
+def ensure_combined_schema(engine) -> None:
+    """Create both planes in a completely empty shared SQLite file.
+
+    The same empty-file rule as ensure_source_schema applies once to the
+    combined file: after either plane exists, schema ownership returns to
+    Alembic/init_schema's writer and sync does no DDL."""
+    from sqlalchemy import inspect
+    if inspect(engine).get_table_names():
+        return
+    import app.models  # noqa: F401  registers every wealth table on Base
+    from app.database import Base
+    Base.metadata.create_all(engine)
+    from trading.models import init_schema
+    init_schema(engine)
+
+
+def sync_targets(source: str):
+    """Resolved sync targets. When both planes share one database they must
+    also share one revision cursor; otherwise a pull of the first plane would
+    advance past rows only the second plane can apply."""
+    if source == "all" and same_database(database_url_for("wealth"), database_url_for("trading")):
+        return [("combined", {**registry_for("wealth"), **registry_for("trading")},
+                 engine_for("wealth"), "combined")]
+    return [(src, registry_for(src), engine_for(src), src)
+            for src in SOURCES if source in ("all", src)]
+
+
 def sync_once(client: SyncClient, source: str = "all") -> SyncReport:
     """One sync round over the chosen databases: push first (so a conflict is
     reported against what we wrote rather than silently adopted), then pull."""
     report = SyncReport()
-    for src in SOURCES:
-        if source not in ("all", src):
-            continue
-        registry = registry_for(src)
-        engine = engine_for(src)
-        ensure_source_schema(engine, src)
+    for _label, registry, engine, schema in sync_targets(source):
+        if schema == "combined":
+            ensure_combined_schema(engine)
+        else:
+            ensure_source_schema(engine, schema)
         ensure_sync_schema(engine)
         with Session(engine) as session:
             push(session, registry, client, report)
@@ -527,12 +580,11 @@ def main() -> None:
             client.close()
         return
 
-    for source in SOURCES:
-        if args.source not in ("all", source):
-            continue
-        registry = registry_for(source)
-        engine = engine_for(source)
-        ensure_source_schema(engine, source)
+    for label, registry, engine, schema in sync_targets(args.source):
+        if schema == "combined":
+            ensure_combined_schema(engine)
+        else:
+            ensure_source_schema(engine, schema)
         ensure_sync_schema(engine)
         with Session(engine) as session:
             if args.command == "status":
@@ -543,11 +595,11 @@ def main() -> None:
                         st = state.get((kind, rid))
                         if st is None or st.hash != _hash(data):
                             dirty += 1
-                print(f"{source}: {dirty} dirty rows across {len(registry)} tables")
+                print(f"{label}: {dirty} dirty rows across {len(registry)} tables")
             elif args.command == "push":
-                print(f"{source}: {push(session, registry, client).line()}")
+                print(f"{label}: {push(session, registry, client).line()}")
             else:
-                print(f"{source}: {pull(session, registry, client).line()}")
+                print(f"{label}: {pull(session, registry, client).line()}")
     if client:
         if args.command == "push" and args.push_demo:
             print(f"demo: {push_demo_records(client)} account/engine records pushed")

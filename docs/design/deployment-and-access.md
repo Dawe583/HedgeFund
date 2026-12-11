@@ -596,8 +596,10 @@ design does not ask for are exactly the fat §5 trimmed.
   manual remainder in writing: tailscale auth (interactive by nature),
   key expiry off in the admin console, ssh keys toward the Mac for the
   backup push, the fstab/swap measures above.
-- `scripts/deploy-pi.sh` + `scripts/pi-rsync-filter.txt` — per §9 with
-  the two amendments below.
+- `scripts/deploy-pi.sh` + `scripts/pi-rsync-filter.txt` — legacy first-boot
+  transport only; it refuses once a versioned release exists.
+- `scripts/pi-release-promote.sh` — the supported ongoing deployment path for
+  the release-symlinked three-book Pi.
 
 **Amendment one — transport is rsync, not git-over-SSH to a bare repo.**
 §9's bare-repo-plus-hook machinery collapses into one mechanism: rsync of
@@ -630,11 +632,28 @@ first place, and the deploy refuses anything that is not on it. The
 frontend build stays in the script — the artifact must be the build of
 what deploys, and building is the workstation's job, never the Pi's.
 
+**Amendment three — ongoing deploys promote immutable releases, they do not
+sync into the state root.** The three-book Pi keeps owner/runtime state under
+`~/HedgeFund/backend`; syncing source there is no longer merely obsolete, it
+mixes code and state. `scripts/pi-release-promote.sh` therefore archives the
+exact pushed `origin/main` commit into
+`~/.local/share/hedgefund-releases/<sha>`, adds the workstation-built
+`frontend/dist`, reuses the previous venv by hardlink when Python dependency
+inputs are unchanged (copy plus `uv sync --inexact` when they are not),
+refuses native Rust changes until the Pi-native wheel is rebuilt, runs a
+small release smoke suite, then moves only the `current` symlink and restarts
+web. A failed health check moves the symlink back. Engines stay untouched
+unless `--restart-engines` is explicit. Runtime `backend/data` is never
+copied into a release; central state paths come from the installer env files.
+`scripts/deploy-pi.sh` remains the first-boot transport for a Pi with no
+release yet and refuses to run once `current` exists.
+
 **Registry addition:**
 
 | # | Decision | Chosen | Alternative | Why | Reversibility |
 |---|---|---|---|---|---|
-| D23 | Deploy transport | rsync of the working tree + committed filter; verification gate = clean tree + HEAD == origin/main | bare repo + post-receive hook (D20's original) | the hook is Pi-side machinery the same property (no GitHub in the critical path) doesn't need; one transport for code, artifact and first bootstrap; rollback is revert+push+deploy on the workstation where git belongs | high: the bare-repo path is a revert of this section away |
+| D23 | Bootstrap transport | rsync of the working tree + committed filter; verification gate = clean tree + HEAD == origin/main | bare repo + post-receive hook (D20's original) | the hook is Pi-side machinery the same property (no GitHub in the critical path) doesn't need; one transport for code, artifact and first bootstrap; rollback is revert+push+deploy on the workstation where git belongs | high: the bare-repo path is a revert of this section away |
+| D24 | Ongoing deploys | immutable release directory + `current` symlink promotion, web-first by default | rsync into `~/HedgeFund` on every deploy | `~/HedgeFund` is the centralized runtime state root; release promotion keeps code provenance exact, state out of the artifact, web rollback a symlink, and engine restart opt-in | high: move the symlink back; the previous release directory remains intact |
 
 **Still waiting on physical hardware, in order:** flash + first boot;
 bootstrap run; tailscale enrollment + key expiry off; the drill executed

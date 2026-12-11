@@ -135,6 +135,10 @@ First contact on a fresh Pi: ssh-copy-id $host  (then re-run).
 No Pi yet at all? This is the expected state until the hardware arrives — see docs/design/deployment-and-access.md §7."
 fi
 
+if ssh $ssh_opts "$host" 'test -e "$HOME/.local/share/hedgefund-releases/current"' 2>/dev/null; then
+  fail "this Pi uses versioned releases; use scripts/pi-release-promote.sh instead. The legacy rsync target ~/HedgeFund is now the runtime state root, not the live code checkout."
+fi
+
 say "rsync: repo -> $host:HedgeFund/ (secrets, databases, venvs never cross)"
 ssh $ssh_opts "$host" 'mkdir -p ~/HedgeFund'
 if ! rsync -az --delete --timeout=120 -e "ssh $ssh_opts" \

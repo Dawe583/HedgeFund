@@ -323,20 +323,24 @@ def test_a_cash_only_statement_is_a_statement(client, engine_tables):
 # tmp_path: a real desk.db is the owner's own record and is never opened here.
 BOOK_SCHEMA = """
 create table equity_points (id integer primary key, bot text not null, ts text not null, equity real not null);
-create table open_positions (id integer primary key, symbol text not null, side text not null, qty real not null, entry_price real not null);
-create table trades (id integer primary key, pnl real not null);
+create table open_positions (id integer primary key, symbol text not null, side text not null, qty real not null, entry_price real not null, opened_at text);
+create table trades (id integer primary key, symbol text, side text, qty real, entry_price real, exit_price real, entry_time text, exit_time text, pnl real not null);
 create table candles (symbol text not null, open_time integer not null, close real not null);
 """
 
 
-def _paper_book(root, folder: str, points: list[tuple[str, float]], positions: list[tuple[str, float, float]] = ()):
+def _paper_book(root, folder: str, points: list[tuple[str, float]], positions: list[tuple] = ()):
     """One paper book, laid out as the desks write it: `<root>/<folder>/hyperliquid-paper/desk.db`."""
     path = root / folder / "hyperliquid-paper" / "desk.db"
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path)
     con.executescript(BOOK_SCHEMA)
     con.executemany("insert into equity_points (bot, ts, equity) values ('portfolio', ?, ?)", points)
-    con.executemany("insert into open_positions (symbol, side, qty, entry_price) values (?, 'long', ?, ?)", positions)
+    rows = []
+    for position in positions:
+        symbol, qty, entry, *rest = position
+        rows.append((symbol, "long", qty, entry, rest[0] if rest else None))
+    con.executemany("insert into open_positions (symbol, side, qty, entry_price, opened_at) values (?, ?, ?, ?, ?)", rows)
     con.commit()
     con.close()
     return path
@@ -374,18 +378,24 @@ def test_three_paper_books_are_reported_and_summed(client, monkeypatch, tmp_path
     start = clock.replace(hour=12).isoformat()
     current = clock.isoformat()
     root = tmp_path / "state"
+    before_midnight = (clock - datetime.timedelta(hours=14)).isoformat()
     _paper_book(root, "data", [(start, 1000.0), (current, 1050.0)],
-                positions=[("MAINCO", 1.0, 100.0)])
-    _paper_book(root, "data-crypto", [(current, 2000.0)], positions=[("CRYPTOC", 1.0, 7.0)])
+                positions=[("MAINCO", 1.0, 100.0, before_midnight)])
+    _paper_book(root, "data-crypto", [(current, 2000.0)], positions=[("CRYPTOC", 1.0, 7.0, current)])
     _paper_book(root, "data-tradflow", [(current, 500.0)])
     _only_these_books(monkeypatch, tmp_path, root)
     from quant import store
 
     now = int(clock.timestamp())
+    midnight = int(clock.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
     store.upsert_funding([
-        {"symbol": symbol, "ts": now, "venue": "hyperliquid", "source": "hyperliquid",
+        {"symbol": symbol, "ts": ts, "venue": "hyperliquid", "source": "hyperliquid",
          "mark_price": price, **dict.fromkeys(("rate", "oracle_price", "open_interest", "day_volume", "premium"))}
-        for symbol, price in (("MAINCO-USD", 110.0), ("CRYPTOC-USD", 6.0))
+        for symbol, ts, price in (
+            ("MAINCO-USD", midnight - 60, 90.0),
+            ("MAINCO-USD", now, 110.0),
+            ("CRYPTOC-USD", now, 6.0),
+        )
     ])
 
     overview = _overview(client)
@@ -395,11 +405,102 @@ def test_three_paper_books_are_reported_and_summed(client, monkeypatch, tmp_path
     assert paper["crypto_equity"] == 1999
     assert paper["tradflow_equity"] == 500
     assert paper["total_equity"] == 3559
-    assert paper["day_pnl"] == 50
+    assert paper["day_realized_pnl"] == 50
+    assert paper["day_unrealized_pnl"] == 19
+    assert paper["day_pnl"] == 69
     assert paper["open_positions"] == 2
     assert paper["unpriced_positions"] == 0
     # D13: the books are a comparison line, not ledger wealth.
     assert overview["total_wealth"]["net_worth"] == 0
+
+
+def test_day_pnl_subtracts_the_window_start_unrealized_of_positions_closed_today(client, monkeypatch, tmp_path):
+    """A close realizes the position's whole lifetime move; only the part since
+    the book's first equity point belongs to the displayed day's marked P/L."""
+    clock = _freeze_paper_time(monkeypatch)
+    start = clock.replace(hour=0, minute=0, second=30).isoformat()
+    current = clock.isoformat()
+    root = tmp_path / "state"
+    path = _paper_book(root, "data", [(start, 1000.0), (current, 1040.0)])
+    _paper_book(root, "data-crypto", [(current, 2000.0)])
+    _paper_book(root, "data-tradflow", [(current, 500.0)])
+    _only_these_books(monkeypatch, tmp_path, root)
+
+    entered = (clock - datetime.timedelta(hours=17)).isoformat()
+    exited = clock.replace(hour=12).isoformat()
+    con = sqlite3.connect(path)
+    con.execute(
+        """insert into trades (symbol, side, qty, entry_price, exit_price, entry_time, exit_time, pnl)
+           values ('MAINCO', 'long', 2.0, 100.0, 120.0, ?, ?, 40.0)""",
+        (entered, exited),
+    )
+    con.commit()
+    con.close()
+
+    from quant import store
+
+    midnight = int(clock.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+    store.upsert_funding([
+        {"symbol": "MAINCO-USD", "ts": midnight - 60, "venue": "hyperliquid", "source": "hyperliquid",
+         "mark_price": 110.0, **dict.fromkeys(("rate", "oracle_price", "open_interest", "day_volume", "premium"))}
+    ])
+
+    paper = _overview(client)["paper"]
+    assert paper["day_realized_pnl"] == 40
+    assert paper["day_unrealized_pnl"] == -20
+    assert paper["day_pnl"] == 20
+
+
+def test_a_close_before_the_first_equity_point_is_not_subtracted_again(client, monkeypatch, tmp_path):
+    clock = _freeze_paper_time(monkeypatch)
+    start = clock.replace(hour=12, minute=30).isoformat()
+    current = clock.isoformat()
+    root = tmp_path / "state"
+    path = _paper_book(root, "data", [(start, 1040.0), (current, 1045.0)])
+    _paper_book(root, "data-crypto", [(current, 2000.0)])
+    _paper_book(root, "data-tradflow", [(current, 500.0)])
+    _only_these_books(monkeypatch, tmp_path, root)
+
+    entered = (clock - datetime.timedelta(hours=17)).isoformat()
+    exited = clock.replace(hour=12).isoformat()
+    con = sqlite3.connect(path)
+    con.execute(
+        """insert into trades (symbol, side, qty, entry_price, exit_price, entry_time, exit_time, pnl)
+           values ('MAINCO', 'long', 2.0, 100.0, 120.0, ?, ?, 40.0)""",
+        (entered, exited),
+    )
+    con.commit()
+    con.close()
+
+    paper = _overview(client)["paper"]
+    assert paper["day_realized_pnl"] == 5
+    assert paper["day_unrealized_pnl"] == 0
+    assert paper["day_pnl"] == 5
+
+
+def test_day_pnl_is_unknown_when_a_window_start_mark_is_missing(client, monkeypatch, tmp_path):
+    clock = _freeze_paper_time(monkeypatch)
+    start = clock.replace(hour=12).isoformat()
+    current = clock.isoformat()
+    root = tmp_path / "state"
+    before_start = (clock - datetime.timedelta(hours=2)).isoformat()
+    _paper_book(root, "data", [(start, 1000.0), (current, 1050.0)],
+                positions=[("MAINCO", 1.0, 100.0, before_start)])
+    _paper_book(root, "data-crypto", [(current, 2000.0)])
+    _paper_book(root, "data-tradflow", [(current, 500.0)])
+    _only_these_books(monkeypatch, tmp_path, root)
+
+    from quant import store
+
+    store.upsert_funding([
+        {"symbol": "MAINCO-USD", "ts": int(clock.timestamp()), "venue": "hyperliquid", "source": "hyperliquid",
+         "mark_price": 110.0, **dict.fromkeys(("rate", "oracle_price", "open_interest", "day_volume", "premium"))}
+    ])
+
+    paper = _overview(client)["paper"]
+    assert paper["day_realized_pnl"] == 50
+    assert paper["day_unrealized_pnl"] is None
+    assert paper["day_pnl"] is None
 
 
 def test_a_paper_book_missing_from_disk_is_skipped_not_invented(client, monkeypatch, tmp_path):

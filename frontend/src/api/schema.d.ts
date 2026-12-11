@@ -7181,7 +7181,7 @@ export interface components {
             /**
              * @default {
              *       "available": false,
-             *       "currency": "EUR",
+             *       "currency": "USD",
              *       "open_positions": 0,
              *       "unpriced_positions": 0
              *     }
@@ -7208,11 +7208,15 @@ export interface components {
             crypto_equity: number | null;
             /**
              * Currency
-             * @default EUR
+             * @default USD
              */
             currency: string;
             /** Day Pnl */
             day_pnl: number | null;
+            /** Day Realized Pnl */
+            day_realized_pnl: number | null;
+            /** Day Unrealized Pnl */
+            day_unrealized_pnl: number | null;
             /** Main Equity */
             main_equity: number | null;
             /**

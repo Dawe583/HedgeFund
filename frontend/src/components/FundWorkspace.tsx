@@ -9,6 +9,7 @@ import { money } from "./money";
 
 type Navigate = (destination: FundDestination) => void;
 const value = (n: number | null | undefined, currency: string) => n == null ? "—" : money(currency).format(n);
+const signed = (n: number | null | undefined, currency: string) => n == null ? "—" : `${n >= 0 ? "+" : ""}${value(n, currency)}`;
 const number = (n: number | undefined) => n == null ? "—" : n.toLocaleString();
 const stamp = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "Not recorded";
 
@@ -134,8 +135,8 @@ export default function FundWorkspace({ navigate }: { navigate: Navigate }) {
         <div className="fund-grid-4">
           <Metric accent label="Paper net worth" amount={paper?.available ? value(paper.total_equity, paper.currency) : "—"}
             note={paper?.total_equity != null ? `Oldest input · ${stamp(paper.as_of)}` : `${bookEquities.filter(v => v != null).length}/3 books priced · total withheld`} />
-          <Metric label="Today's realized P/L" amount={paper?.day_pnl != null ? `${paper.day_pnl >= 0 ? "+" : ""}${value(paper.day_pnl, paper.currency)}` : "—"}
-            note={paper?.day_pnl != null ? "Since each book's first UTC equity point today" : "Requires equity points today in all three books"} />
+          <Metric label="Today's paper P/L" amount={paper?.day_pnl != null ? signed(paper.day_pnl, paper.currency) : "—"}
+            note={paper?.day_pnl != null ? `Closed+funding ${signed(paper.day_realized_pnl, paper.currency)} · price ${signed(paper.day_unrealized_pnl, paper.currency)} · since each book's first UTC equity point` : "Requires equity points and marks in all three books"} />
           <Metric label="Open positions" amount={paper ? number(paper.open_positions) : "—"}
             note={paper?.unpriced_positions ? `${number(paper.unpriced_positions)} without a fresh Hyperliquid mark` : "Main + crypto + TradFlow paper books"} />
           <Metric label="Equity by book" amount={bookEquity} note="Main / crypto / TradFlow" />

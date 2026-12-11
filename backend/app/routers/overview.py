@@ -59,6 +59,33 @@ def _paper_mark(symbol: str, now: int) -> tuple[float, int] | None:
     return (float(row[0]), int(row[1])) if row and isfinite(row[0]) else None
 
 
+def _paper_mark_before(symbol: str, when: int) -> tuple[float, int] | None:
+    from quant import store
+    from quant.providers import desk_symbol
+
+    canonical = symbol if ":" in symbol else desk_symbol(symbol)
+    try:
+        with closing(sqlite3.connect(f"{store.DB_PATH.resolve().as_uri()}?mode=ro", uri=True)) as db:
+            row = db.execute(
+                """SELECT mark_price, ts FROM funding
+                   WHERE venue='hyperliquid' AND source='hyperliquid' AND symbol=?
+                     AND ts <= ? AND mark_price > 0
+                   ORDER BY ts DESC LIMIT 1""",
+                (canonical, when),
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    return (float(row[0]), int(row[1])) if row and isfinite(row[0]) else None
+
+
+def _paper_utc(value) -> dt.datetime | None:
+    try:
+        parsed = value if isinstance(value, dt.datetime) else dt.datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    return parsed.astimezone(dt.UTC) if parsed.tzinfo else parsed.replace(tzinfo=dt.UTC)
+
+
 def _paper_books() -> schemas.OverviewPaper:
     """Latest marked equity and today's change from the three paper desk books.
 
@@ -74,12 +101,15 @@ def _paper_books() -> schemas.OverviewPaper:
     }
     out = schemas.OverviewPaper(currency=os.getenv("TRADING_PAPER_EQUITY_CURRENCY", "USD"))
     total = 0.0
-    day = 0.0
+    day_realized = 0.0
+    day_unrealized = 0.0
     day_books = 0
+    day_unrealized_books = 0
     marked_books = 0
     stamps = []
     now = dt.datetime.now(dt.UTC)
     marks: dict[str, tuple[float, int] | None] = {}
+    window_marks: dict[tuple[str, int], tuple[float, int] | None] = {}
     for name, path in books.items():
         if not path.exists():
             continue
@@ -87,26 +117,83 @@ def _paper_books() -> schemas.OverviewPaper:
             with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as con:
                 con.execute("BEGIN")  # equity and positions from one committed view of the book
                 latest = con.execute("select equity, ts from equity_points where bot='portfolio' order by ts desc, id desc limit 1").fetchone()
-                first = con.execute("select equity from equity_points where bot='portfolio' and date(ts)=date('now') order by ts asc, id asc limit 1").fetchone()
-                rows = con.execute("select symbol, side, qty, entry_price from open_positions").fetchall()
+                first = con.execute("select equity, ts from equity_points where bot='portfolio' and date(ts)=date('now') order by ts asc, id asc limit 1").fetchone()
+                position_columns = {row[1] for row in con.execute("pragma table_info(open_positions)")}
+                opened_column = "opened_at" if "opened_at" in position_columns else "null as opened_at"
+                rows = con.execute(f"select symbol, side, qty, entry_price, {opened_column} from open_positions").fetchall()
+                trade_columns = {row[1] for row in con.execute("pragma table_info(trades)")}
+                trade_fields = {"symbol", "side", "qty", "entry_price", "entry_time", "exit_time"}
+                trades_readable = trade_fields <= trade_columns
+                trade_rows = (
+                    con.execute(
+                        """select symbol, side, qty, entry_price, entry_time, exit_time
+                           from trades where date(exit_time)=date('now')"""
+                    ).fetchall()
+                    if trades_readable else []
+                )
         except sqlite3.Error:
             continue
         unrealized = 0.0
+        window_unrealized = 0.0
         unpriced = 0
+        window_start = _paper_utc(first[1]) if first is not None else None
+        window_ts = int(window_start.timestamp()) if window_start is not None else None
+        inputs_complete = trades_readable and window_ts is not None
         mark_times = []
-        for symbol, side, qty, entry in rows:
+
+        def window_mark(symbol: str, at: int) -> tuple[float, int] | None:
+            key = (symbol, at)
+            if key not in window_marks:
+                window_marks[key] = _paper_mark_before(symbol, at)
+            return window_marks[key]
+
+        for symbol, side, qty, entry, opened_at in rows:
             if symbol not in marks:
                 marks[symbol] = _paper_mark(symbol, int(now.timestamp()))
             mark = marks[symbol]
-            if (mark is None or str(side).lower() not in ("long", "short")
-                    or not all(isfinite(v) and v > 0 for v in (qty, entry))):
+            valid = (mark is not None and str(side).lower() in ("long", "short")
+                     and all(isfinite(v) and v > 0 for v in (qty, entry)))
+            if not valid:
                 unpriced += 1
+                inputs_complete = False
+            else:
+                px, ts = mark
+                mark_times.append(dt.datetime.fromtimestamp(ts, dt.UTC))
+                direction = 1 if str(side).lower() == "long" else -1
+                unrealized += (px - float(entry)) * float(qty) * direction
+            opened = _paper_utc(opened_at)
+            if opened is None or window_start is None:
+                inputs_complete = False
+            elif opened < window_start:
+                if not valid:
+                    continue
+                before = window_mark(symbol, window_ts)
+                if before is None:
+                    inputs_complete = False
+                else:
+                    direction = 1 if str(side).lower() == "long" else -1
+                    window_unrealized += (before[0] - float(entry)) * float(qty) * direction
+        for symbol, side, qty, entry, entry_time, exit_time in trade_rows:
+            entered = _paper_utc(entry_time)
+            exited = _paper_utc(exit_time)
+            if entered is None or exited is None:
+                inputs_complete = False
                 continue
-            px, ts = mark
-            mark_times.append(dt.datetime.fromtimestamp(ts, dt.UTC))
-            unrealized += (px - float(entry)) * float(qty) * (1 if str(side).lower() == "long" else -1)
+            if window_start is None or not entered < window_start <= exited:
+                continue
+            valid = (str(side).lower() in ("long", "short")
+                     and all(isfinite(v) and v > 0 for v in (qty, entry)))
+            before = window_mark(symbol, window_ts) if valid else None
+            if before is None:
+                inputs_complete = False
+            else:
+                direction = 1 if str(side).lower() == "long" else -1
+                window_unrealized += (before[0] - float(entry)) * float(qty) * direction
         out.open_positions += len(rows)
         out.unpriced_positions += unpriced
+        if inputs_complete:
+            day_unrealized += unrealized - window_unrealized
+            day_unrealized_books += 1
         if latest is None or not isfinite(latest[0]):
             continue
         try:
@@ -115,7 +202,7 @@ def _paper_books() -> schemas.OverviewPaper:
             continue
         stamp = stamp.astimezone(dt.UTC) if stamp.tzinfo else stamp.replace(tzinfo=dt.UTC)
         if first is not None and isfinite(first[0]) and stamp.date() == now.date():
-            day += float(latest[0]) - float(first[0])
+            day_realized += float(latest[0]) - float(first[0])
             day_books += 1
         if unpriced or not 0 <= (now - stamp).total_seconds() <= PAPER_MARK_MAX_AGE:
             continue
@@ -126,7 +213,12 @@ def _paper_books() -> schemas.OverviewPaper:
         setattr(out, f"{name}_equity", value)
     out.available = marked_books > 0
     out.total_equity = total if marked_books == len(books) else None
-    out.day_pnl = day if day_books == len(books) else None
+    out.day_realized_pnl = day_realized if day_books == len(books) else None
+    out.day_unrealized_pnl = day_unrealized if day_unrealized_books == len(books) else None
+    out.day_pnl = (
+        out.day_realized_pnl + out.day_unrealized_pnl
+        if out.day_realized_pnl is not None and out.day_unrealized_pnl is not None else None
+    )
     out.as_of = min(stamps).isoformat() if stamps else None
     return out
 

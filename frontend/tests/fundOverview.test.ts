@@ -95,9 +95,11 @@ function overview(over: {
       crypto_equity: null,
       tradflow_equity: null,
       day_pnl: null,
+      day_realized_pnl: null,
+      day_unrealized_pnl: null,
       open_positions: 0,
       unpriced_positions: 0,
-      currency: "EUR",
+      currency: "USD",
       as_of: null,
     },
   };

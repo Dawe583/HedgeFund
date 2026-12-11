@@ -56,6 +56,7 @@ class Candle(Base):
 
     __table_args__ = (
         Index("ix_candles_sym_tf_venue_time", "symbol", "timeframe", "venue", "open_time", unique=True),
+        Index("ix_candles_symbol_open_time", "symbol", "open_time"),
     )
 
 
@@ -848,6 +849,10 @@ def _migrate_sqlite(engine) -> None:
             conn.execute(text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_candles_sym_tf_venue_time"
                 " ON candles (symbol, timeframe, venue, open_time)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_candles_symbol_open_time"
+                " ON candles (symbol, open_time)"
             ))
 
 

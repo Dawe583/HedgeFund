@@ -72,3 +72,31 @@ def test_trading_research_db_env_selects_the_store(tmp_path, monkeypatch):
     monkeypatch.setattr(trading_router, "_RESEARCH_DB", tmp_path / "absent.db")
     assert trading_router._research_db_path() == path
     assert trading_router._latest_mark("BTCUSDT")[0] == 110.0
+
+
+def test_research_schema_indexes_latest_marks_by_symbol(tmp_path):
+    from sqlalchemy import inspect
+
+    from trading.models import init_schema, make_engine
+
+    engine = make_engine(f"sqlite:///{tmp_path / 'research.db'}")
+    init_schema(engine)
+    indexes = {row["name"] for row in inspect(engine).get_indexes("candles")}
+    assert "ix_candles_symbol_open_time" in indexes
+
+
+def test_existing_research_stores_gain_the_symbol_time_index(tmp_path):
+    from sqlalchemy import inspect, text
+
+    from trading.models import init_schema, make_engine
+
+    engine = make_engine(f"sqlite:///{tmp_path / 'research.db'}")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE candles (id INTEGER PRIMARY KEY, symbol VARCHAR(32) NOT NULL, "
+            "timeframe VARCHAR(8) NOT NULL, open_time DATETIME NOT NULL, open FLOAT NOT NULL, "
+            "high FLOAT NOT NULL, low FLOAT NOT NULL, close FLOAT NOT NULL, volume FLOAT NOT NULL)"
+        ))
+    init_schema(engine)
+    indexes = {row["name"] for row in inspect(engine).get_indexes("candles")}
+    assert "ix_candles_symbol_open_time" in indexes

@@ -1301,9 +1301,22 @@ def cmd_certify_tape(args) -> int:
     return 0 if report["certified"] else 1
 
 
+def cmd_migrate(args: argparse.Namespace) -> int:
+    """Apply the research store's idempotent schema migration."""
+    engine = make_engine(args.db)
+    init_schema(engine)
+    engine.dispose()
+    print(json.dumps({"migrated": True, "db": args.db}))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="trading.research", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_migrate = sub.add_parser("migrate", help="apply the research database's idempotent schema migration")
+    p_migrate.add_argument("--db", default=DEFAULT_RESEARCH_DB, help="research candle store (never data.db)")
+    p_migrate.set_defaults(fn=cmd_migrate)
 
     p_ing = sub.add_parser("ingest", help="backfill candles into the research database")
     p_ing.add_argument("--symbol", default="BTCUSDT")

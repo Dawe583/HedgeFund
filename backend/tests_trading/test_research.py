@@ -305,3 +305,16 @@ def test_ingest_uses_public_feed_without_network_in_tests(tmp_path, monkeypatch)
         back = load_candles_df(session, "BTCUSDT", "4h")
     assert len(back) == 50
     engine.dispose()
+
+
+def test_migrate_cli_applies_research_schema(tmp_path):
+    from sqlalchemy import inspect
+
+    from trading import research
+
+    db_url = f"sqlite:///{tmp_path}/research.db"
+    assert research.main(["migrate", "--db", db_url]) == 0
+    engine = make_engine(db_url)
+    indexes = {row["name"] for row in inspect(engine).get_indexes("candles")}
+    assert "ix_candles_symbol_open_time" in indexes
+    engine.dispose()

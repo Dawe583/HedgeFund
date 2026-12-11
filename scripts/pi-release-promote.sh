@@ -123,6 +123,10 @@ if ! diff -qr "$old/backend/native/src" "$new/backend/native/src" >/dev/null 2>&
 fi
 cd "$new/backend"
 ./.venv/bin/python -m pytest tests_trading/test_position_marks.py tests/test_the_fund_overview.py -q
+research="$HOME/HedgeFund/backend/data/research.db"
+if [ -f "$research" ]; then
+  ./.venv/bin/python -m trading.research migrate --db "sqlite:///$research"
+fi
 REMOTE
 
 say "switch: current -> $short, restart web"

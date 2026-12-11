@@ -15,6 +15,7 @@ echo "=== grid $(date -u) ==="
 # freshness first — validating a frozen tape measures nothing
 for sym in BTCUSDT ETHUSDT SOLUSDT; do
   timeout 600 "$PY" -m trading.research ingest --symbol "$sym" --timeframe 4h --days 30 --db "$RDB" 2>/dev/null | tail -1
+  timeout 600 "$PY" -m trading.research ingest-funding --symbol "$sym" --days 30 --db "$RDB" 2>/dev/null | tail -1
 done
 for bot in scalp hft meanrev breakout tradflow rustquant modeldecision fundingcarry; do
   for sym in BTCUSDT ETHUSDT SOLUSDT; do

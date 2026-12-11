@@ -6,6 +6,7 @@
 set -euo pipefail
 ENV_FILE="$HOME/.config/hedgefund/supabase-sync.env"
 if [ ! -s "$ENV_FILE" ]; then
+  mkdir -p "$(dirname "$ENV_FILE")"
   cat > "$ENV_FILE" <<EOF
 # Supabase sync credentials — project HedgeFund (mrsjwspxcfnabwdvxjip).
 # Fill in the service_role key from:

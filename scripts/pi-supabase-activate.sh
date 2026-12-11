@@ -33,11 +33,14 @@ tbl=$(curl -sS -m 10 -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: 
   "$SUPABASE_URL/rest/v1/hf_sync_records?select=id&limit=1" | head -c 120)
 echo "hf_sync_records probe: $tbl"
 echo "== wiring env into the sync service =="
-sudo -n install -m 600 "$ENV_FILE" /etc/systemd/system/hedgefund-sync.env 2>/dev/null || true
+install -m 600 "$ENV_FILE" "$HOME/HedgeFund/backend/.env.supabase"
+echo "== first manual push =="
+cd ~/HedgeFund/backend
+~/.local/bin/uv run python -m app.hfsync push 2>&1 | tail -5
+echo "== enabling service =="
 sudo -n systemctl enable hedgefund-sync.service
 sudo -n systemctl restart hedgefund-sync.service
 sleep 4
 systemctl is-active hedgefund-sync.service && echo "sync service ACTIVE"
-echo "== first manual push =="
-cd ~/HedgeFund/backend
+echo "== post-activation status =="
 ~/.local/bin/uv run python -m app.hfsync status 2>&1 | tail -5

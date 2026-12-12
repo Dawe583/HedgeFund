@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from trading.backtest.engine import Signal
 from trading.bots.base import BaseStrategy
 from trading.funding import COLUMN as FUNDING_COLUMN
@@ -34,8 +36,10 @@ from trading.funding import COLUMN as FUNDING_COLUMN
 class FundingCarry(BaseStrategy):
     name = "fundingcarry"
     timeframe = "1h"
+    regime_column = "_fc_regime"
     signal_columns = ("close", "atr_pct")
-    optional_signal_columns = (FUNDING_COLUMN,)
+    optional_signal_columns = (FUNDING_COLUMN, regime_column)
+    inject_after_funding = True
 
     def __init__(
         self,
@@ -49,14 +53,45 @@ class FundingCarry(BaseStrategy):
         self.entry_dev = entry_dev
         self.max_bars = max_bars
 
-    def _regime(self, df) -> float | None:
+    def inject_frame(self, df, symbol: str):
+        """Precompute the causal funding-regime series for validation.
+
+        Every row uses only settlements visible through that row. The replay
+        keeps rates chronologically, then sums the newest-first tail in the
+        same order as the fallback backward scan, so the carried column is
+        bit-identical rather than a faster approximation.
+        """
+        if FUNDING_COLUMN not in df.columns or self.regime_column in df:
+            return df
+        rates = []
+        regimes = np.full(len(df), np.nan)
+        for pos, events in enumerate(df[FUNDING_COLUMN].array):
+            rates.extend(event.rate for event in events)
+            count = len(rates)
+            if count >= 3:
+                regimes[pos] = sum(reversed(rates[-self.lookback:])) / min(count, self.lookback)
+        out = df.copy()
+        out[self.regime_column] = regimes
+        return out
+
+    def _regime(self, df, i: int | None = None) -> float | None:
         """Mean of the last `lookback` settlement rates visible so far, or
         None when fewer than 3 events exist — a regime needs evidence, and
         a single print is noise, never a regime."""
+        pos = len(df) - 1 if i is None else i
+        if self.regime_column in df.columns:
+            if pos >= len(df):
+                return None
+            try:
+                value = float(df[self.regime_column].iloc[pos])
+            except (TypeError, ValueError):
+                return None
+            return value if math.isfinite(value) else None
         if FUNDING_COLUMN not in df.columns:
             return None
+        visible = df if pos == len(df) - 1 else df.iloc[: pos + 1]
         rates = []
-        for events in reversed(df[FUNDING_COLUMN].array):
+        for events in reversed(visible[FUNDING_COLUMN].array):
             rates.extend(event.rate for event in reversed(events))
             if len(rates) >= self.lookback:
                 break
@@ -64,7 +99,7 @@ class FundingCarry(BaseStrategy):
 
     def signal(self, i: int, df) -> Signal | None:
         try:
-            regime = self._regime(df.iloc[: i + 1])
+            regime = self._regime(df, i)
             if regime is None:
                 return None
             row = df.iloc[i]

@@ -700,6 +700,10 @@ def validate_core(
     # certify its domain is 'untestable' by the coverage check downstream,
     # and a measurement without fine execution says 'coarse', never nothing.
     df, clipped = clip_certifiable_window(df)
+    if getattr(strategy, "inject_after_funding", False):
+        injector = getattr(strategy, "inject_frame", None)
+        if callable(injector):
+            df = injector(df, canonical_symbol(symbol))
     if df.empty:
         raise SystemExit(
             f"certifiable window leaves no bars for {symbol} {timeframe} — "

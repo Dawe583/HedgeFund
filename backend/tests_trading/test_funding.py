@@ -214,3 +214,70 @@ def test_daily_stop_with_same_bar_settlement_is_not_certifiable():
     assert result["result"].trades[0]["reason"] == "stop"
     assert result["verdict"] == "untestable"
     assert result["validation_payload"]["funding"]["funding_ambiguous_exits"] == 1
+
+
+def test_fundingcarry_injected_regime_matches_the_backward_scan_exactly():
+    from trading.bots.funding_carry_bot import FundingCarry
+
+    index = pd.date_range("2025-01-01", periods=96, freq="1h", tz="UTC").as_unit("us")
+    frame = pd.DataFrame(
+        {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+         "volume": 1000.0, "atr_pct": 0.01},
+        index=index,
+    )
+    rates = [0.00011, -0.00002, 0.00008, 0.00013, -0.00004, 0.00007,
+             0.00009, -0.00001, 0.00012, 0.00003, -0.00005, 0.0001]
+    times = pd.date_range(index[0] + 2 * _HOUR, periods=len(rates), freq="8h")
+    attached = _attach(frame, [(t, rate, 100.0) for t, rate in zip(times, rates, strict=True)])
+    bot = FundingCarry()
+    injected = bot.inject_frame(attached, "BTCUSDT")
+
+    assert bot.regime_column in injected
+    for i in range(len(frame)):
+        expected = bot._regime(attached.iloc[: i + 1])
+        actual = bot._regime(injected.iloc[: i + 1], i)
+        if expected is None:
+            assert actual is None
+        else:
+            assert actual == expected
+        plain = bot.signal(i, attached.iloc[: i + 1])
+        fast = bot.signal(i, injected.iloc[: i + 1])
+        assert (plain is None) == (fast is None)
+        if plain is not None:
+            assert (fast.side, fast.confidence, fast.stop_atr, fast.tp_rr) == (
+                plain.side, plain.confidence, plain.stop_atr, plain.tp_rr,
+            )
+
+
+def test_funding_injection_happens_after_certifiable_window_clipping():
+    from trading.research import CERTIFIABLE_FUNDING_START
+
+    class Probe:
+        inject_after_funding = True
+
+        def __init__(self):
+            self.injected_len = None
+            self.injected_start = None
+
+        def inject_frame(self, df, symbol):
+            self.injected_len = len(df)
+            self.injected_start = df.index[0]
+            return df
+
+        def signal(self, i, df):
+            return None
+
+    index = pd.date_range(CERTIFIABLE_FUNDING_START - 2 * _DAY, periods=7, freq="1D", tz="UTC").as_unit("us")
+    frame = pd.DataFrame(
+        {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+         "volume": 1000.0, "atr_pct": 0.01},
+        index=index,
+    )
+    times = pd.date_range(index[0] + 8 * _HOUR, index[-1] + _DAY, freq="8h")
+    funded = _attach(frame, [(t, 0.001, 100.0) for t in times])
+    probe = Probe()
+    validate_core(probe, "test", "BTCUSDT", "1d", "sqlite:///:memory:", df=funded)
+
+    expected = int((index >= CERTIFIABLE_FUNDING_START).sum())
+    assert probe.injected_len == expected
+    assert probe.injected_start == CERTIFIABLE_FUNDING_START

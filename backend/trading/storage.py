@@ -4,7 +4,7 @@ import datetime as dt
 import logging
 
 import pandas as pd
-from sqlalchemy import case, delete, select
+from sqlalchemy import case, delete, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -513,30 +513,31 @@ def load_orderflow_events_df(
 
     if not inspect(session.get_bind()).has_table(OrderFlowEvent.__tablename__):
         return pd.DataFrame()
-    rows = session.execute(
-        select(OrderFlowEvent)
-        .where(
-            OrderFlowEvent.symbol == symbol,
-            OrderFlowEvent.venue == venue,
-            OrderFlowEvent.event_type == event_type,
-            OrderFlowEvent.ts_event >= int(start_ns),
-            OrderFlowEvent.ts_event < int(end_ns),
-        )
-        .order_by(OrderFlowEvent.ts_event, OrderFlowEvent.id)
-    ).scalars().all()
-    if not rows:
+    out = pd.read_sql_query(
+        text(
+            """
+            SELECT ts_event, price, size, side, event_key, source
+            FROM orderflow_events
+            WHERE symbol = :symbol
+              AND venue = :venue
+              AND event_type = :event_type
+              AND ts_event >= :start_ns
+              AND ts_event < :end_ns
+            ORDER BY ts_event, id
+            """
+        ),
+        session.connection(),
+        params={
+            "symbol": symbol,
+            "venue": venue,
+            "event_type": event_type,
+            "start_ns": int(start_ns),
+            "end_ns": int(end_ns),
+        },
+    )
+    if out.empty:
         return pd.DataFrame()
-    return pd.DataFrame([
-        {
-            "ts_event": int(row.ts_event),
-            "price": float(row.price),
-            "size": float(row.size),
-            "side": row.side,
-            "event_key": row.event_key,
-            "source": row.source,
-        }
-        for row in rows
-    ])
+    return out
 
 
 def _ns_of(value) -> int:

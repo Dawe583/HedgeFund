@@ -169,7 +169,15 @@ def load_candles_df(
     instrument_type = ""
     while True:
         q = (
-            select(Candle)
+            select(
+                Candle.open_time,
+                Candle.open,
+                Candle.high,
+                Candle.low,
+                Candle.close,
+                Candle.volume,
+                Candle.instrument_type,
+            )
             .where(*filters)
             .order_by(Candle.open_time)
         )
@@ -177,23 +185,14 @@ def load_candles_df(
             q = q.where(Candle.venue == chosen)
         if last_ts is not None:
             q = q.where(Candle.open_time > last_ts)
-        rows = session.execute(q.limit(chunk)).scalars().all()
+        rows = session.execute(q.limit(chunk)).all()
         if not rows:
             break
         instrument_type = rows[-1].instrument_type or instrument_type
         frames.append(
             pd.DataFrame(
-                [
-                    {
-                        "open_time": r.open_time,
-                        "open": r.open,
-                        "high": r.high,
-                        "low": r.low,
-                        "close": r.close,
-                        "volume": r.volume,
-                    }
-                    for r in rows
-                ]
+                (r[:6] for r in rows),
+                columns=["open_time", "open", "high", "low", "close", "volume"],
             )
         )
         last_ts = rows[-1].open_time

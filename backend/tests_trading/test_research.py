@@ -318,3 +318,35 @@ def test_migrate_cli_applies_research_schema(tmp_path):
     indexes = {row["name"] for row in inspect(engine).get_indexes("candles")}
     assert "ix_candles_symbol_open_time" in indexes
     engine.dispose()
+
+
+def test_load_candles_pages_exactly_and_keeps_provenance(tmp_path):
+    import datetime as dt
+
+    from trading.storage import load_candles_df
+
+    db_url = f"sqlite:///{tmp_path}/research.db"
+    engine = make_engine(db_url)
+    init_schema(engine)
+    sf = make_session_factory(engine)
+    start = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+    rows = [
+        {
+            "open_time": start + dt.timedelta(hours=hour),
+            "open": 100.0 + hour,
+            "high": 101.0 + hour,
+            "low": 99.0 + hour,
+            "close": 100.5 + hour,
+            "volume": 10.0 + hour,
+        }
+        for hour in range(7)
+    ]
+    with sf() as session:
+        upsert_candles(session, "BTCUSDT", "1h", rows, venue="binance-usdm", instrument_type="perp")
+        frame = load_candles_df(session, "BTCUSDT", "1h", chunk=3, venue="binance-usdm")
+    assert len(frame) == 7
+    assert frame.index.is_monotonic_increasing
+    assert frame["close"].tolist() == [row["close"] for row in rows]
+    assert frame.attrs["venue"] == "binance-usdm"
+    assert frame.attrs["instrument_type"] == "perp"
+    engine.dispose()

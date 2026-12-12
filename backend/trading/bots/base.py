@@ -3,6 +3,23 @@
 from trading.backtest.engine import Signal
 
 
+def frame_scalar(df, column: str, pos: int):
+    """Read one positional scalar without materializing a pandas Series.
+
+    `df[column]` pays for Series construction on every bar; the block-manager
+    path is an order of magnitude cheaper on the kernel's narrow frames. It
+    is a pandas implementation detail, so any surprise falls back to the
+    public indexing contract rather than becoming a correctness dependency.
+    """
+    try:
+        loc = df.columns.get_loc(column)
+        if type(loc) is not int:
+            raise TypeError("non-unique column label")
+        return df._mgr.iget_values(loc)[pos]
+    except (AttributeError, TypeError, KeyError, IndexError):
+        return df[column].iloc[pos]
+
+
 class BaseStrategy:
     """Subclasses implement `signal(i, df)` using ONLY rows <= i.
 

@@ -97,3 +97,23 @@ def test_walk_forward_returns_folds():
     assert len(folds) == 3
     for f in folds:
         assert "win_rate" in f and "fold" in f
+
+
+def test_frame_scalar_matches_public_indexing_on_mixed_frames():
+    from trading.bots.base import frame_scalar
+
+    frame = pd.DataFrame({
+        "open": [1.5, 2.5, 3.5],
+        "close": [2.0, float("nan"), 4.0],
+        "volume": np.array([10, 20, 30], dtype=np.int64),
+        "events": [(), ("x",), ()],
+    }, index=pd.date_range("2025-01-01", periods=3, freq="1h", tz="UTC"))
+    view = frame.iloc[:2]
+    for column in frame.columns:
+        for pos in range(len(view)):
+            actual = frame_scalar(view, column, pos)
+            expected = view[column].iloc[pos]
+            if pd.isna(expected) and not isinstance(expected, tuple):
+                assert pd.isna(actual)
+            else:
+                assert actual == expected

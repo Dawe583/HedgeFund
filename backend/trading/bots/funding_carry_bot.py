@@ -29,7 +29,7 @@ import math
 import numpy as np
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_scalar
 from trading.funding import COLUMN as FUNDING_COLUMN
 
 
@@ -100,7 +100,7 @@ class FundingCarry(BaseStrategy):
             if pos >= len(df):
                 return None
             try:
-                value = float(df[self.regime_column].iat[pos])
+                value = float(frame_scalar(df, self.regime_column, pos))
             except (TypeError, ValueError):
                 return None
             return value if math.isfinite(value) else None
@@ -119,8 +119,8 @@ class FundingCarry(BaseStrategy):
             regime = self._regime(df, i)
             if regime is None:
                 return None
-            close = float(df["close"].iat[i])
-            atr_pct = float(df["atr_pct"].iat[i]) if "atr_pct" in df else float("nan")
+            close = float(frame_scalar(df, "close", i))
+            atr_pct = float(frame_scalar(df, "atr_pct", i)) if "atr_pct" in df else float("nan")
             if not (math.isfinite(close) and close > 0):
                 return None
             atr_abs = atr_pct * close if math.isfinite(atr_pct) and atr_pct > 0 else close * 0.01
@@ -130,7 +130,7 @@ class FundingCarry(BaseStrategy):
             # funding bot is the only consumer and a feature for one consumer
             # is premature abstraction
             if self.dev_z_column in df:
-                dev_z = float(df[self.dev_z_column].iat[i])
+                dev_z = float(frame_scalar(df, self.dev_z_column, i))
             else:
                 look = df["close"].iloc[max(0, i - 24): i + 1]
                 dev_z = 0.0

@@ -380,6 +380,7 @@ def _narrow_signal_frame(df: pd.DataFrame, strategy) -> pd.DataFrame:
     if missing:
         raise ValueError(f"{getattr(strategy, 'name', type(strategy).__name__)} signal columns missing from the frame: {missing}")
     wanted = set(required)
+    wanted.update(column for column in getattr(strategy, "optional_signal_columns", ()) if column in df.columns)
     out = df.loc[:, [column for column in df.columns if column in wanted]]
     out.attrs.update(df.attrs)
     return out

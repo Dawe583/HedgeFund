@@ -111,6 +111,13 @@ def test_real_inner_constructed_and_timeframe_follows_it():
     assert bot.timeframe == "4h"
 
 
+def test_signal_columns_compose_inner_inputs_and_model_score():
+    bot = ModelDecision(inner="scalp")
+    assert bot.optional_signal_columns == ("_ml_pred_z",)
+    for column in bot._inner.signal_columns:
+        assert column in bot.signal_columns
+
+
 def test_inject_frame_adds_causal_prediction_columns(monkeypatch):
     df = _frame()
     called = {}

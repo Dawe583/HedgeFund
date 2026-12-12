@@ -79,6 +79,10 @@ class ModelDecision(BaseStrategy):
         # The wrapped engine's timeframe is this bot's timeframe: signals,
         # predictions and bars all live on the engine's own grid.
         self.timeframe = self._inner.timeframe
+        inner_columns = getattr(self._inner, "signal_columns", None)
+        if inner_columns is not None:
+            self.signal_columns = tuple(dict.fromkeys(inner_columns))
+            self.optional_signal_columns = ("_ml_pred_z",)
 
     def inject_frame(self, df, symbol: str):
         """The engine's own injection first (same contract as a direct run),

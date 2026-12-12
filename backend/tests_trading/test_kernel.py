@@ -21,7 +21,7 @@ from trading.backtest.engine import BTConfig, Signal
 from trading.bots import ScalpTrend
 from trading.features import build_features
 from trading.funding import attach_funding
-from trading.kernel import TIMEFRAME_NS, run_kernel_backtest
+from trading.kernel import TIMEFRAME_NS, _narrow_signal_frame, run_kernel_backtest
 
 
 def _ohlcv(n=700, drift=2.0, seed=11, freq="4h"):
@@ -98,6 +98,17 @@ def test_declared_signal_columns_narrow_the_frame_without_hiding_required_inputs
     result = run_kernel_backtest(df, NarrowColumnsOnly(), cfg, "4h")
     assert result.trades == reference.trades
     assert result.equity.equals(reference.equity)
+
+
+def test_optional_signal_columns_are_kept_only_when_present():
+    class OptionalColumnStrategy:
+        signal_columns = ("ema_fast",)
+        optional_signal_columns = ("_ml_pred_z",)
+
+    df = build_features(_ohlcv(n=10))
+    assert "_ml_pred_z" not in _narrow_signal_frame(df, OptionalColumnStrategy()).columns
+    df["_ml_pred_z"] = 0.0
+    assert "_ml_pred_z" in _narrow_signal_frame(df, OptionalColumnStrategy()).columns
 
 
 def test_no_fill_precedes_the_bar_after_its_signal():

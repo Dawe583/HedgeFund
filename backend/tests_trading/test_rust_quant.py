@@ -61,6 +61,23 @@ def test_strong_uptrend_go_long():
     assert not (out == 2).any()
 
 
+def test_inject_frame_carries_the_causal_series(frame):
+    bot = RustQuantEnsemble()
+    injected = bot.inject_frame(frame, "BTCUSDT")
+    close = frame["close"].values
+    atr = frame["atr_pct"].values
+    expected = native.quant_ensemble_signals(*_native_args(close, atr))
+    assert bot.series_column in injected
+    assert (injected[bot.series_column].to_numpy() == expected).all()
+    for cut in (400, 600, 899):
+        sig = bot.signal(cut, injected.iloc[: cut + 1])
+        code = int(expected[cut])
+        if code in (1, 2, 3):
+            assert sig is not None
+        else:
+            assert sig is None
+
+
 def test_bot_maps_codes_to_signals(frame):
     bot = RustQuantEnsemble()
     close = frame["close"].values

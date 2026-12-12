@@ -47,6 +47,7 @@ except ModuleNotFoundError as exc:
 class RustQuantEnsemble(BaseStrategy):
     name = "rustquant"
     timeframe = "4h"
+    series_column = "_rq_signal"
 
     def __init__(
         self,
@@ -76,11 +77,39 @@ class RustQuantEnsemble(BaseStrategy):
         self._cache_key = None
         self._cache_series = None
 
+    def inject_frame(self, df, symbol: str):
+        """Compute the causal series once for a validation frame.
+
+        The causality contract makes the value at row i identical whether the
+        engine saw the full frame or only its prefix through i, so carrying it
+        as a column preserves the anti-lookahead boundary while removing the
+        quadratic per-bar recomputation.
+        """
+        if _native_signals is None or self.series_column in df:
+            return df
+        close = np.ascontiguousarray(df["close"].values, dtype=np.float64)
+        atr_pct = np.ascontiguousarray(df["atr_pct"].values, dtype=np.float64)
+        out = df.copy()
+        out[self.series_column] = _native_signals(
+            close,
+            atr_pct,
+            [int(x) for x in self.lookbacks],
+            int(self.dev_lookback),
+            float(self.entry_z),
+            float(self.exit_z),
+            float(self.w_mom),
+            float(self.w_dev),
+            float(self.vol_floor_pct),
+            float(self.vol_ceiling_pct),
+        )
+        return out
+
     def _series(self, df) -> np.ndarray | None:
-        """The engine's causal signal series for this frame, memoized by
-        content. Rows close/atr are what the engine reads; the digest covers
-        both so a different tape (synthetic path, random-entry frame) never
-        reuses a series it did not earn."""
+        """The engine's causal signal series for this frame. Validation frames
+        carry it in a column; the fallback digest still covers close/atr so a
+        different tape never reuses a series it did not earn."""
+        if self.series_column in df:
+            return df[self.series_column].to_numpy()
         if _native_signals is None:
             return None
         close = np.ascontiguousarray(df["close"].values, dtype=np.float64)

@@ -14,6 +14,7 @@ from trading.bots.base import BaseStrategy
 class MeanRev(BaseStrategy):
     name = "meanrev"
     timeframe = "15m"
+    signal_columns = ("close", "rsi", "ema_fast", "atr_pct")
 
     def __init__(
         self,

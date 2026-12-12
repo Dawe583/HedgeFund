@@ -14,6 +14,7 @@ from trading.bots.base import BaseStrategy
 class BreakoutVol(BaseStrategy):
     name = "breakout"
     timeframe = "5m"
+    signal_columns = ("vol_z", "body_pct", "atr_pct")
 
     def __init__(
         self,

@@ -24,6 +24,7 @@ from trading.bots.base import BaseStrategy
 class HFTMomentum(BaseStrategy):
     name = "hft"
     timeframe = "1m"
+    signal_columns = ("vol_z", "body_pct", "range_pos", "regime", "atr_pct")
 
     def __init__(
         self,

@@ -37,8 +37,9 @@ class FundingCarry(BaseStrategy):
     name = "fundingcarry"
     timeframe = "1h"
     regime_column = "_fc_regime"
+    dev_z_column = "_fc_dev_z"
     signal_columns = ("close", "atr_pct")
-    optional_signal_columns = (FUNDING_COLUMN, regime_column)
+    optional_signal_columns = (FUNDING_COLUMN, regime_column, dev_z_column)
     inject_after_funding = True
 
     def __init__(
@@ -61,17 +62,33 @@ class FundingCarry(BaseStrategy):
         same order as the fallback backward scan, so the carried column is
         bit-identical rather than a faster approximation.
         """
-        if FUNDING_COLUMN not in df.columns or self.regime_column in df:
+        need_regime = FUNDING_COLUMN in df.columns and self.regime_column not in df
+        need_dev_z = self.dev_z_column not in df and {"close", "atr_pct"} <= set(df.columns)
+        if not need_regime and not need_dev_z:
             return df
-        rates = []
-        regimes = np.full(len(df), np.nan)
-        for pos, events in enumerate(df[FUNDING_COLUMN].array):
-            rates.extend(event.rate for event in events)
-            count = len(rates)
-            if count >= 3:
-                regimes[pos] = sum(reversed(rates[-self.lookback:])) / min(count, self.lookback)
         out = df.copy()
-        out[self.regime_column] = regimes
+        if need_regime:
+            rates = []
+            regimes = np.full(len(df), np.nan)
+            for pos, events in enumerate(df[FUNDING_COLUMN].array):
+                rates.extend(event.rate for event in events)
+                count = len(rates)
+                if count >= 3:
+                    regimes[pos] = sum(reversed(rates[-self.lookback:])) / min(count, self.lookback)
+            out[self.regime_column] = regimes
+        if need_dev_z:
+            close = df["close"].to_numpy(dtype=float)
+            atr_pct = df["atr_pct"].to_numpy(dtype=float)
+            dev_z = np.zeros(len(df))
+            for pos in range(len(df)):
+                start = max(0, pos - 24)
+                window = close[start:pos + 1]
+                close_now = float(close[pos])
+                atr_now = float(atr_pct[pos])
+                atr_abs = atr_now * close_now if math.isfinite(atr_now) and atr_now > 0 else close_now * 0.01
+                if len(window) >= 8 and atr_abs > 0:
+                    dev_z[pos] = (close_now - float(window.mean())) / atr_abs
+            out[self.dev_z_column] = dev_z
         return out
 
     def _regime(self, df, i: int | None = None) -> float | None:
@@ -83,7 +100,7 @@ class FundingCarry(BaseStrategy):
             if pos >= len(df):
                 return None
             try:
-                value = float(df[self.regime_column].iloc[pos])
+                value = float(df[self.regime_column].iat[pos])
             except (TypeError, ValueError):
                 return None
             return value if math.isfinite(value) else None
@@ -102,9 +119,8 @@ class FundingCarry(BaseStrategy):
             regime = self._regime(df, i)
             if regime is None:
                 return None
-            row = df.iloc[i]
-            close = float(row["close"])
-            atr_pct = float(row["atr_pct"]) if "atr_pct" in row else float("nan")
+            close = float(df["close"].iat[i])
+            atr_pct = float(df["atr_pct"].iat[i]) if "atr_pct" in df else float("nan")
             if not (math.isfinite(close) and close > 0):
                 return None
             atr_abs = atr_pct * close if math.isfinite(atr_pct) and atr_pct > 0 else close * 0.01
@@ -113,10 +129,13 @@ class FundingCarry(BaseStrategy):
             # internally because the feature frame has no dev_z column; the
             # funding bot is the only consumer and a feature for one consumer
             # is premature abstraction
-            look = df["close"].iloc[max(0, i - 24): i + 1]
-            dev_z = 0.0
-            if len(look) >= 8 and atr_abs > 0:
-                dev_z = (close - float(look.mean())) / atr_abs
+            if self.dev_z_column in df:
+                dev_z = float(df[self.dev_z_column].iat[i])
+            else:
+                look = df["close"].iloc[max(0, i - 24): i + 1]
+                dev_z = 0.0
+                if len(look) >= 8 and atr_abs > 0:
+                    dev_z = (close - float(look.mean())) / atr_abs
             # wide protective stops: carry positions sit through noise — the
             # harvest accrues per settlement, not per tick. 4 ATR stop, no
             # take-profit: the exit is the regime, not a price target.

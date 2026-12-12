@@ -221,7 +221,8 @@ def test_fundingcarry_injected_regime_matches_the_backward_scan_exactly():
 
     index = pd.date_range("2025-01-01", periods=96, freq="1h", tz="UTC").as_unit("us")
     frame = pd.DataFrame(
-        {"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+        {"open": 100.0, "high": 102.0, "low": 98.0,
+         "close": [100.0 + ((pos * 37) % 19) * 0.17 for pos in range(len(index))],
          "volume": 1000.0, "atr_pct": 0.01},
         index=index,
     )
@@ -229,10 +230,11 @@ def test_fundingcarry_injected_regime_matches_the_backward_scan_exactly():
              0.00009, -0.00001, 0.00012, 0.00003, -0.00005, 0.0001]
     times = pd.date_range(index[0] + 2 * _HOUR, periods=len(rates), freq="8h")
     attached = _attach(frame, [(t, rate, 100.0) for t, rate in zip(times, rates, strict=True)])
-    bot = FundingCarry()
+    bot = FundingCarry(entry_dev=0.01)
     injected = bot.inject_frame(attached, "BTCUSDT")
 
     assert bot.regime_column in injected
+    assert bot.dev_z_column in injected
     for i in range(len(frame)):
         expected = bot._regime(attached.iloc[: i + 1])
         actual = bot._regime(injected.iloc[: i + 1], i)

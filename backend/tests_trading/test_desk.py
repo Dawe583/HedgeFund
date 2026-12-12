@@ -97,6 +97,14 @@ def test_append_only_frame_cache_matches_a_full_rebuild_with_sparse_flow():
     raw = _ohlcv(n=20)
     candles = _candles_from_df(raw)
     frame = IncrementalFrame(pd.Timedelta(hours=4).value)
+    reference_rows = []
+    rebuild = frame._rebuild
+
+    def capture_rebuild():
+        reference_rows.extend(dict(row) for row in frame._pending_rows)
+        rebuild()
+
+    frame._rebuild = capture_rebuild
     frame.seed(candles[:8])
     for j, candle in enumerate(candles[8:], start=8):
         open_ns = int(candle["open_time"].value)
@@ -106,8 +114,9 @@ def test_append_only_frame_cache_matches_a_full_rebuild_with_sparse_flow():
         frame.on_bar_close(SimpleNamespace(ts_event=open_ns, **candle))
 
     index = pd.DatetimeIndex(np.asarray(frame._index, dtype=np.int64)).tz_localize("UTC")
-    expected = build_features(pd.DataFrame(frame._rows, index=index))
+    expected = build_features(pd.DataFrame(reference_rows, index=index))
     pd.testing.assert_frame_equal(frame.frame(), expected, check_exact=True)
+    assert frame._pending_rows == []
 
 
 @pytest.fixture()

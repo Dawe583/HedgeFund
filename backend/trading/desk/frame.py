@@ -54,7 +54,7 @@ class IncrementalFrame:
         what makes "no missed tick" an achievable acceptance rather than a
         boot-time lottery.
         """
-        self._rows: list[dict] = []
+        self._pending_rows: list[dict] = []
         self._index: list[int] = []
         self._raw_frame: pd.DataFrame | None = None
         self._frame: pd.DataFrame = build_features(self._empty())
@@ -209,7 +209,7 @@ class IncrementalFrame:
             self._index.append(key)
             row = self._base_row(r)
             row.update(self._extra_row(ts, r))
-            self._rows.append(row)
+            self._pending_rows.append(row)
             existing.add(key)
         if self._index:
             self._last_open_ns = self._index[-1]
@@ -265,7 +265,7 @@ class IncrementalFrame:
             self._index.append(key)
             row = self._base_row(r)
             row.update(self._extra_row(ts, r))
-            self._rows.append(row)
+            self._pending_rows.append(row)
             existing.add(key)
             n += 1
         return n
@@ -353,7 +353,7 @@ class IncrementalFrame:
             # A cached partial collector bucket must not replace the live decision inputs.
             if key not in FLOW_COLUMNS:
                 row.setdefault(key, value)
-        self._rows.append(row)
+        self._pending_rows.append(row)
         # The closed bucket is immutable once its bar has been appended; drop
         # older fragments so partial/restart data cannot silently improve later.
         for key in list(self._flow_buckets):
@@ -371,20 +371,26 @@ class IncrementalFrame:
         return len(self._frame)
 
     def _rebuild(self) -> None:
-        if not self._rows:
+        if not self._index:
             return
         raw = self._raw_frame
+        pending_count = len(self._index) - (len(raw) if raw is not None else 0)
+        if len(self._pending_rows) != pending_count:
+            raise RuntimeError("incremental frame row materialization drifted")
+        if not self._pending_rows:
+            return
         if raw is None:
             index = pd.DatetimeIndex(np.asarray(self._index, dtype=np.int64)).tz_localize("UTC")
-            raw = pd.DataFrame(self._rows, index=index)
-        elif len(raw) < len(self._rows):
+            raw = pd.DataFrame(self._pending_rows, index=index)
+        else:
             start = len(raw)
             keys = np.asarray(self._index[start:], dtype=np.int64)
             index = pd.DatetimeIndex(keys).tz_localize("UTC")
             rows = [
                 {key: (np.nan if value is None else value) for key, value in row.items()}
-                for row in self._rows[start:]
+                for row in self._pending_rows
             ]
             raw = pd.concat([raw, pd.DataFrame(rows, index=index)])
         self._raw_frame = raw
+        self._pending_rows.clear()
         self._frame = build_features(raw)

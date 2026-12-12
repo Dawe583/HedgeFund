@@ -33,6 +33,7 @@ from trading.bots.base import BaseStrategy
 class RegimeContinuation(BaseStrategy):
     name = "regimecont"
     timeframe = "1h"
+    signal_columns = ("close", "atr_pct")
 
     def __init__(
         self,

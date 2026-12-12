@@ -26,6 +26,7 @@ from trading.bots.base import BaseStrategy
 class Continuation1h(BaseStrategy):
     name = "continuation1h"
     timeframe = "1h"
+    signal_columns = ("close", "atr_pct")
 
     def __init__(
         self,

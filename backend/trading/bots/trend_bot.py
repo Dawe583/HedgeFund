@@ -30,6 +30,7 @@ from trading.bots.base import BaseStrategy
 class TrendMomentum(BaseStrategy):
     name = "trendmom"
     timeframe = "4h"
+    signal_columns = ("close", "atr_pct")
 
     def __init__(
         self,

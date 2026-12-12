@@ -27,6 +27,7 @@ from trading.bots.base import BaseStrategy
 class MeanRevRegime(BaseStrategy):
     name = "meanrevregime"
     timeframe = "1h"
+    signal_columns = ("close", "atr_pct")
 
     def __init__(
         self,

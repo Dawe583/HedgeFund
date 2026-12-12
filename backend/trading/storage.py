@@ -421,6 +421,28 @@ def _event_key(row: dict) -> str:
     return "digest:" + hashlib.sha256("|".join(parts).encode()).hexdigest()[:48]
 
 
+_SQLITE_ORDERFLOW_EVENT_INSERT = """
+INSERT INTO orderflow_events
+    (symbol, venue, instrument_type, ts_event, event_type, price, size, side, event_key, source, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(symbol, venue, event_type, event_key) DO NOTHING
+"""
+
+
+def _upsert_orderflow_events_sqlite(session: Session, fresh: list[dict]) -> int:
+    created_at = _sqlite_datetime_literal(dt.datetime.now(dt.UTC))
+    params = [
+        (
+            r["symbol"], r["venue"], r["instrument_type"], r["ts_event"], r["event_type"],
+            r["price"], r["size"], r["side"], r["event_key"], r["source"], created_at,
+        )
+        for r in fresh
+    ]
+    result = session.connection().exec_driver_sql(_SQLITE_ORDERFLOW_EVENT_INSERT, params)
+    session.commit()
+    return int(result.rowcount or 0)
+
+
 def upsert_orderflow_events(
     session: Session,
     symbol: str,
@@ -459,6 +481,11 @@ def upsert_orderflow_events(
         }
         item["event_key"] = _event_key({**row, **item})
         fresh.append(item)
+    if not fresh:
+        return 0
+    bind = session.get_bind()
+    if bind is not None and hasattr(bind, "dialect") and bind.dialect.name == "sqlite":
+        return _upsert_orderflow_events_sqlite(session, fresh)
     inserted = 0
     for i in range(0, len(fresh), 200):
         stmt = (

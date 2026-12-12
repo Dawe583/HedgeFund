@@ -34,6 +34,8 @@ from trading.funding import COLUMN as FUNDING_COLUMN
 class FundingCarry(BaseStrategy):
     name = "fundingcarry"
     timeframe = "1h"
+    signal_columns = ("close", "atr_pct")
+    optional_signal_columns = (FUNDING_COLUMN,)
 
     def __init__(
         self,

@@ -31,7 +31,7 @@ from __future__ import annotations
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_row
 
 
 class MLForecast(BaseStrategy):
@@ -68,7 +68,7 @@ class MLForecast(BaseStrategy):
 
     def signal(self, i: int, df) -> Signal | None:
         try:
-            row = df.iloc[i]
+            row = frame_row(df, i)
             pred = self._predict(row)
             if pred is None:
                 return None

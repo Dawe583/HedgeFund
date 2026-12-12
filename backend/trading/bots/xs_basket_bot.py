@@ -26,7 +26,7 @@ import math
 import pandas as pd
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_row, frame_scalar
 
 
 class XSBasket(BaseStrategy):
@@ -92,10 +92,10 @@ class XSBasket(BaseStrategy):
         try:
             if "_xs_dir" not in df.columns:
                 return None
-            target = int(df["_xs_dir"].iloc[i])
+            target = int(frame_scalar(df, "_xs_dir", i))
             if target == 0:
                 return Signal(side="flat", confidence=0.5)
-            row = df.iloc[i]
+            row = frame_row(df, i)
             close = float(row["close"])
             if not (math.isfinite(close) and close > 0):
                 return None

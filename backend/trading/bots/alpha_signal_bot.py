@@ -26,7 +26,7 @@ import math
 import numpy as np
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_row
 
 
 class AlphaSignal(BaseStrategy):
@@ -51,7 +51,7 @@ class AlphaSignal(BaseStrategy):
 
     def signal(self, i: int, df) -> Signal | None:
         try:
-            row = df.iloc[i]
+            row = frame_row(df, i)
             v = row.get(self.alpha_col)
             z = row.get("alpha_z")
             if z is None and v is not None:

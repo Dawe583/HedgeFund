@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_row
 
 
 class MLRolling(BaseStrategy):
@@ -51,7 +51,7 @@ class MLRolling(BaseStrategy):
 
     def signal(self, i: int, df) -> Signal | None:
         try:
-            row = df.iloc[i]
+            row = frame_row(df, i)
             z = row.get("_ml_pred_z")
             if z is None or not math.isfinite(float(z)):
                 return None

@@ -33,7 +33,7 @@ from __future__ import annotations
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_scalar
 from trading.bots.breakout_bot import BreakoutVol
 from trading.bots.meanrev_bot import MeanRev
 from trading.bots.scalp_bot import ScalpTrend
@@ -111,7 +111,7 @@ class ModelDecision(BaseStrategy):
             return sig  # engine-only control: the model layer is off
 
         try:
-            z = df.iloc[i].get("_ml_pred_z")
+            z = frame_scalar(df, "_ml_pred_z", i) if "_ml_pred_z" in df.columns else None
             z = float(z) if z is not None else math.nan
         except Exception:
             z = math.nan

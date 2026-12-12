@@ -129,11 +129,13 @@ def rolling_predictions_cached(
 
     digest = frame_digest(df)
     stem = f"rollpred-{symbol.lower()}-{timeframe}-h{horizon}-w{window}-c{cadence}"
+    state_stem = f"{stem}-state"
     path = artifact_file(CACHE_DIR, stem, digest)
     if path.exists():
         with open(path, "rb") as fh:
             payload = pickle.load(fh)
-        # exact-hit artifacts are the predictions alone in every format
+        # new exact-hit artifacts are the predictions alone; legacy dicts
+        # carry the same series beside the resumable walk state
         return payload["preds"] if isinstance(payload, dict) else payload
 
     # prefix-resume: the computation is causal per position and the retrain
@@ -149,22 +151,44 @@ def rolling_predictions_cached(
         pattern = _re.compile(
             _re.escape(stem) + r"-[0-9a-f]{16}\.pkl$"
         )
+        state_pattern = _re.compile(
+            _re.escape(state_stem) + r"-[0-9a-f]{16}\.pkl$"
+        )
         for cand in CACHE_DIR.iterdir():
-            if not pattern.match(cand.name):
+            is_state = bool(state_pattern.match(cand.name))
+            if not is_state and not pattern.match(cand.name):
                 continue
             try:
                 with open(cand, "rb") as fh:
                     payload = pickle.load(fh)
             except Exception:
                 continue
-            if not isinstance(payload, dict):
-                continue  # legacy format: no terminal state, cannot resume
-            n0 = int(payload["n_rows"])
+            if not isinstance(payload, dict) or not {"n_rows", "digest", "model", "trained_through"} <= payload.keys():
+                continue  # raw prediction series: exact-hit only, no terminal state
+            try:
+                n0 = int(payload["n_rows"])
+            except Exception:
+                continue
             if n0 >= len(df) or n0 < window + horizon + 1:
                 continue  # not a strict prefix, or too short to matter
             if best is not None and n0 <= best[0]:
                 continue  # a longer prefix already won
-            if frame_digest(df.iloc[:n0]) == payload["digest"]:
+            if frame_digest(df.iloc[:n0]) != payload["digest"]:
+                continue
+            if is_state and "preds" not in payload:
+                preds_path = artifact_file(CACHE_DIR, stem, payload["digest"])
+                if not preds_path.exists():
+                    continue  # an interrupted write never becomes evidence
+                try:
+                    with open(preds_path, "rb") as fh:
+                        preds_payload = pickle.load(fh)
+                except Exception:
+                    continue
+                prefix_preds = preds_payload["preds"] if isinstance(preds_payload, dict) else preds_payload
+                if not isinstance(prefix_preds, pd.Series) or len(prefix_preds) != n0:
+                    continue
+                payload = {**payload, "preds": prefix_preds}
+            if "preds" in payload:
                 best = (n0, payload)
 
     if best is not None:
@@ -184,13 +208,13 @@ def rolling_predictions_cached(
         )
 
     write_artifact(
-        CACHE_DIR, stem, digest,
+        CACHE_DIR, state_stem, digest,
         {
-            "preds": preds,
             "n_rows": len(df),
             "digest": digest,
             "model": model,
             "trained_through": trained,
         },
     )
+    write_artifact(CACHE_DIR, stem, digest, preds)
     return preds

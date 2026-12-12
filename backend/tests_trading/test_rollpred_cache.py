@@ -110,5 +110,25 @@ def test_small_extension_and_chained_resume_stay_bit_exact(tmp_path, monkeypatch
     pd.testing.assert_series_equal(
         resumed_large, rolling_predictions(larger, horizon=H, window=W, cadence=C)
     )
-    # eviction keeps exactly one family member regardless of the resume chain
-    assert len(list(tmp_path.iterdir())) == 1
+    # eviction keeps exactly one prediction artifact plus its resume-state
+    # sidecar regardless of the resume chain; exact hits need never unpickle
+    # the sklearn model carried only by the sidecar
+    files = sorted(path.name for path in tmp_path.iterdir())
+    assert len(files) == 2
+    state_name = next(name for name in files if "-state-" in name)
+    pred_name = next(name for name in files if "-state-" not in name)
+
+    import pickle
+
+    with open(tmp_path / pred_name, "rb") as fh:
+        assert isinstance(pickle.load(fh), pd.Series)
+    with open(tmp_path / state_name, "rb") as fh:
+        state = pickle.load(fh)
+    assert "model" in state and "preds" not in state
+
+    from trading.predictions import discover_artifacts, scan_one
+
+    discovered = discover_artifacts(tmp_path)
+    assert len(discovered) == 1
+    assert "-state-" not in discovered[0]["path"].name
+    assert scan_one(discovered[0], larger) is not None

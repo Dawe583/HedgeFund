@@ -387,9 +387,16 @@ def test_load_candles_pages_exactly_and_keeps_provenance(tmp_path):
     with sf() as session:
         upsert_candles(session, "BTCUSDT", "1h", rows, venue="binance-usdm", instrument_type="perp")
         frame = load_candles_df(session, "BTCUSDT", "1h", chunk=3, venue="binance-usdm")
+        bounded = load_candles_df(
+            session, "BTCUSDT", "1h", chunk=3, venue="binance-usdm",
+            open_before=start + dt.timedelta(hours=3),
+        )
     assert len(frame) == 7
     assert frame.index.is_monotonic_increasing
+    assert str(frame.index.dtype).startswith("datetime64")
     assert frame["close"].tolist() == [row["close"] for row in rows]
+    assert len(bounded) == 3
+    assert bounded["close"].tolist() == [row["close"] for row in rows[:3]]
     assert frame.attrs["venue"] == "binance-usdm"
     assert frame.attrs["instrument_type"] == "perp"
     engine.dispose()

@@ -197,6 +197,43 @@ def load_candles_df(
     if open_before is not None:
         filters.append(Candle.open_time < open_before)
     chosen = resolve_candle_venue(session, filters, venue=venue)
+
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "sqlite":
+        # SQLite is a local file in this architecture: there is no pooler to
+        # protect from one large result transfer, so the keyset loop below is
+        # pure ORM-row overhead there. Keep that conservative path for
+        # Postgres and read the local tape in one driver query.
+        sql = (
+            "SELECT open_time, open, high, low, close, volume, instrument_type "
+            "FROM candles WHERE symbol = :symbol AND timeframe = :timeframe"
+        )
+        params = {"symbol": symbol, "timeframe": timeframe}
+        if open_before is not None:
+            sql += " AND open_time < :open_before"
+            cutoff = open_before
+            if cutoff.tzinfo is not None:
+                cutoff = cutoff.astimezone(dt.UTC).replace(tzinfo=None)
+            params["open_before"] = _sqlite_datetime_literal(cutoff)
+        if chosen is not None:
+            sql += " AND venue = :venue"
+            params["venue"] = chosen
+        sql += " ORDER BY open_time"
+        raw = pd.read_sql(
+            text(sql), session.connection(), params=params, parse_dates=["open_time"],
+        )
+        if raw.empty:
+            return pd.DataFrame()
+        instrument_type = ""
+        for value in reversed(raw["instrument_type"].tolist()):
+            if not pd.isna(value) and value:
+                instrument_type = str(value)
+                break
+        out = raw.drop(columns=["instrument_type"]).set_index("open_time")
+        out.attrs["venue"] = chosen or ""
+        out.attrs["instrument_type"] = instrument_type
+        return out
+
     frames: list[pd.DataFrame] = []
     last_ts: dt.datetime | None = None
     instrument_type = ""

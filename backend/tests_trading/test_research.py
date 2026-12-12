@@ -220,6 +220,19 @@ def test_walk_forward_counts_profitable_windows():
     assert wf["n_windows"] == 5
 
 
+def test_exec_window_span_cuts_tail_without_losing_provenance():
+    from trading.research import exec_window_span
+
+    exec_index = pd.date_range("2025-01-01", periods=120, freq="h", tz="UTC")
+    tape = pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0}, index=exec_index)
+    tape.attrs["venue"] = "binance-usdm"
+    window = tape.iloc[80::4].copy()
+    span = exec_window_span(tape, window, "4h")
+    assert span.index[0] == window.index[0]
+    assert len(span) == 4 * len(window)
+    assert span.attrs["venue"] == "binance-usdm"
+
+
 # ------------------------------------------------------------- CLI end-to-end
 
 

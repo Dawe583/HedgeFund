@@ -566,6 +566,15 @@ def exec_covering(tape: pd.DataFrame | None, window: pd.DataFrame, timeframe: st
     )
 
 
+def exec_window_span(tape: pd.DataFrame, window: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+    """Fine rows whose opens belong to one signal window, preserving tape attrs."""
+    end_ns = window.index[-1].value + TIMEFRAME_NS[timeframe]
+    tape_ns = tape.index.values.astype("datetime64[ns]").view("int64")
+    span = tape[(tape_ns >= window.index[0].value) & (tape_ns < end_ns)]
+    span.attrs.update(tape.attrs)
+    return span
+
+
 
 def load_certified_tick_tape(
     research_db: str,
@@ -714,11 +723,7 @@ def validate_core(
             # and the revealing close of the final coarse bar is the close after
             # its final fine bar. Trailing rows beyond it are harmless — the
             # kernel records post-window fills without booking them.
-            end_ns = df.index[-1].value + TIMEFRAME_NS[timeframe]
-            tape_ns = tape.index.values.astype("datetime64[ns]").view("int64")
-            span = tape[(tape_ns >= df.index[0].value) & (tape_ns < end_ns)]
-            span.attrs.update(tape.attrs)
-            exec_df, exec_tf = span, tape_tf
+            exec_df, exec_tf = exec_window_span(tape, df, timeframe), tape_tf
         else:
             if TIMEFRAME_NS[EXEC_TIMEFRAME] >= TIMEFRAME_NS[timeframe]:
                 exec_note = (
@@ -802,16 +807,17 @@ def validate_core(
     # fifth of the frame is replayed with the identical strategy and risk
     # config, untouched by any parameter choice the search made on the
     # estimation window. Reported in the payload — a visibility tier like
-    # the entries-null confirmation, never a veto. The execution tape spans
-    # the full window already, so the tail inherits its fill quality.
+    # the entries-null confirmation, never a veto. Its execution tape is
+    # sliced to the tail: rows before the holdout cannot fill a holdout order.
     if df is not None and len(df) >= 250:
         try:
             split_at = int(len(df) * 0.8)
             tail = df.iloc[split_at:]
             if len(tail) >= 40:
+                hold_exec_df = exec_window_span(exec_df, tail, timeframe) if exec_df is not None else None
                 hold_result = run_kernel_backtest(
                     tail, strategy, cfg, timeframe, symbol=canonical_symbol(symbol),
-                    exec_df=exec_df, exec_timeframe=exec_tf, exec_ticks=exec_ticks,
+                    exec_df=hold_exec_df, exec_timeframe=exec_tf, exec_ticks=exec_ticks,
                 )
                 hold_initial = float(cfg.initial_equity)
                 validation_payload["holdout"] = {

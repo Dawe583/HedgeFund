@@ -121,3 +121,26 @@ def test_frame_scalar_matches_public_indexing_on_mixed_frames():
         expected_values = view[column].values
         assert values.dtype == expected_values.dtype
         np.testing.assert_array_equal(values, expected_values)
+
+
+def test_frame_row_view_matches_series_access():
+    from trading.bots.base import frame_row
+
+    frame = pd.DataFrame({
+        "close": [2.0, 3.0],
+        "state": [None, "x"],
+    }, index=pd.date_range("2025-01-01", periods=2, freq="1h", tz="UTC"))
+    for pos in range(len(frame)):
+        actual = frame_row(frame, pos)
+        expected = frame.iloc[pos]
+        assert actual["close"] == expected["close"]
+        assert actual.get("close") == expected.get("close")
+        assert actual.get("missing") is expected.get("missing")
+        assert actual.get("missing", 7) == expected.get("missing", 7)
+        assert ("close" in actual) == ("close" in expected)
+        assert ("missing" in actual) == ("missing" in expected)
+        assert list(actual.index) == list(expected.index)
+        if pd.isna(expected["state"]):
+            assert pd.isna(actual["state"])
+        else:
+            assert actual["state"] == expected["state"]

@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_row
 
 
 def finite(value) -> float:
@@ -124,7 +124,7 @@ class TradAssetOrderFlow(BaseStrategy):
         try:
             if i < 96 or i >= len(df):
                 return None
-            row = df.iloc[i]
+            row = frame_row(df, i)
             required = (
                 "trade_intensity_z", "flow_delta_z", "flow_cvd_ratio", "range_pos",
                 "body_pct", "atr_pct", "signed_coverage",

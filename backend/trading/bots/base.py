@@ -41,6 +41,42 @@ def frame_column_values(df, column: str) -> np.ndarray:
         return df[column].values
 
 
+class FrameRowView:
+    """Mapping-shaped view of one positional frame row.
+
+    Strategies written against pandas rows can keep their logic without
+    paying for row materialization on every bar. The view exposes only the
+    current positional row, so it narrows access rather than weakening the
+    harness's no-future contract.
+    """
+
+    __slots__ = ("_df", "_pos")
+
+    def __init__(self, df, pos: int):
+        self._df = df
+        self._pos = pos
+
+    def __getitem__(self, column: str):
+        return frame_scalar(self._df, column, self._pos)
+
+    def get(self, column: str, default=None):
+        try:
+            return self[column]
+        except KeyError:
+            return default
+
+    def __contains__(self, column: str) -> bool:
+        return column in self._df.columns
+
+    @property
+    def index(self):
+        return self._df.columns
+
+
+def frame_row(df, pos: int) -> FrameRowView:
+    return FrameRowView(df, pos)
+
+
 class BaseStrategy:
     """Subclasses implement `signal(i, df)` using ONLY rows <= i.
 

@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_scalar
 
 
 class RegimeContinuation(BaseStrategy):
@@ -61,8 +61,8 @@ class RegimeContinuation(BaseStrategy):
         need = max(self.dev_lookback, self.regime_lookback) + 1
         if i < need or i >= len(df):
             return None
-        close_now = float(df["close"].iloc[i])
-        atr_pct = float(df["atr_pct"].iloc[i])
+        close_now = float(frame_scalar(df, "close", i))
+        atr_pct = float(frame_scalar(df, "atr_pct", i))
         if any(math.isnan(v) for v in (close_now, atr_pct)) or atr_pct <= 0:
             return None
         closes = df["close"].values

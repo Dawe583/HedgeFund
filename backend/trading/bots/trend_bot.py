@@ -24,7 +24,7 @@ rows <= i of a frame the harness truncates at the just-closed bar.
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_scalar
 
 
 class TrendMomentum(BaseStrategy):
@@ -58,9 +58,9 @@ class TrendMomentum(BaseStrategy):
         Returns None whenever the inputs cannot honestly exist."""
         if i < self.lookback_bars + 1 or i >= len(df):
             return None
-        close_now = float(df["close"].iloc[i])
-        close_then = float(df["close"].iloc[i - self.lookback_bars])
-        atr_pct = float(df["atr_pct"].iloc[i])
+        close_now = float(frame_scalar(df, "close", i))
+        close_then = float(frame_scalar(df, "close", i - self.lookback_bars))
+        atr_pct = float(frame_scalar(df, "atr_pct", i))
         if any(math.isnan(v) for v in (close_now, close_then, atr_pct)):
             return None
         if atr_pct <= 0 or close_then <= 0:
@@ -75,7 +75,7 @@ class TrendMomentum(BaseStrategy):
         return total_ret / window_vol
 
     def _vol_ok(self, i: int, df) -> bool:
-        atr_pct = float(df["atr_pct"].iloc[i])
+        atr_pct = float(frame_scalar(df, "atr_pct", i))
         if math.isnan(atr_pct):
             return False
         pct = atr_pct * 100

@@ -18,7 +18,7 @@ Every default below carries a WHY comment. Signal API
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_scalar
 
 
 class HFTMomentum(BaseStrategy):
@@ -78,18 +78,22 @@ class HFTMomentum(BaseStrategy):
     def signal(self, i: int, df) -> Signal | None:
         if i < 96:
             return None
-        row = df.iloc[i]
-        vals = [row["vol_z"], row["body_pct"], row["range_pos"], row["regime"], row["atr_pct"]]
+        vol_z_raw = frame_scalar(df, "vol_z", i)
+        body_raw = frame_scalar(df, "body_pct", i)
+        range_pos = frame_scalar(df, "range_pos", i)
+        regime_raw = frame_scalar(df, "regime", i)
+        atr_raw = frame_scalar(df, "atr_pct", i)
+        vals = [vol_z_raw, body_raw, range_pos, regime_raw, atr_raw]
         if any(isinstance(v, float) and math.isnan(v) for v in vals):
             return None
 
-        body = float(row["body_pct"]) * 100  # candle body in %
-        vol_z = float(row["vol_z"])
-        regime = float(row["regime"])
+        body = float(body_raw) * 100  # candle body in %
+        vol_z = float(vol_z_raw)
+        regime = float(regime_raw)
 
         # --- breakout continuation: burst + conviction body + drift aligned ---
-        atr_dec = float(row["atr_pct"])  # decimal, e.g. 0.0004 = 0.04%
-        body_dec = float(row["body_pct"])  # decimal, same units as atr_pct
+        atr_dec = float(atr_raw)  # decimal, e.g. 0.0004 = 0.04%
+        body_dec = float(body_raw)  # decimal, same units as atr_pct
         body_atr = abs(body_dec) / max(atr_dec, 1e-9)
         body_ok = abs(body) >= self.body_min_pct or body_atr >= self.body_atr_mult
         if vol_z >= self.vol_z_min and body_ok:
@@ -109,7 +113,7 @@ class HFTMomentum(BaseStrategy):
         # close pinned at the LOW of its bar => buyers stepped in => bounce long
         # NOTE: tp_rr keeps full RR (>= quant floor 1.5); the wider stop
         # (x1.2 below) compensates instead of cutting RR.
-        rng = float(row["range_pos"])
+        rng = float(range_pos)
         flat_regime = abs(regime) < self.flat_regime_max
         reject_low = rng <= self.fade_range_pos
         reject_high = rng >= 1 - self.fade_range_pos

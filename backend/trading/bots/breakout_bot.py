@@ -8,7 +8,7 @@ Pure pandas/numpy; signal() never raises.
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_scalar
 
 
 class BreakoutVol(BaseStrategy):
@@ -34,9 +34,9 @@ class BreakoutVol(BaseStrategy):
         self.tp_rr = tp_rr
         self.max_bars_in_trade = max_bars_in_trade
 
-    def _f(self, row, key, default: float) -> float:
+    def _f(self, df, i: int, key, default: float) -> float:
         try:
-            v = float(row[key])
+            v = float(frame_scalar(df, key, i))
         except Exception:
             return default
         if isinstance(v, float) and math.isnan(v):
@@ -47,13 +47,12 @@ class BreakoutVol(BaseStrategy):
         try:
             if df is None or i < self.lookback + 5 or i >= len(df):
                 return None
-            row = df.iloc[i]
-            close = self._f(row, "close", float("nan"))
+            close = self._f(df, i, "close", float("nan"))
             if math.isnan(close):
                 return None
-            vol_z = self._f(row, "vol_z", 0.0)
-            body_dec = self._f(row, "body_pct", 0.0)
-            atr_dec = self._f(row, "atr_pct", 0.0004)
+            vol_z = self._f(df, i, "vol_z", 0.0)
+            body_dec = self._f(df, i, "body_pct", 0.0)
+            atr_dec = self._f(df, i, "atr_pct", 0.0004)
             if atr_dec <= 0 or math.isnan(atr_dec):
                 atr_dec = 0.0004
 

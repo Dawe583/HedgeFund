@@ -8,7 +8,7 @@ Pure pandas/numpy; signal() never raises.
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_scalar
 
 
 class MeanRev(BaseStrategy):
@@ -32,9 +32,9 @@ class MeanRev(BaseStrategy):
         self.tp_rr = tp_rr
         self.max_bars_in_trade = max_bars_in_trade
 
-    def _f(self, row, key, default: float) -> float:
+    def _f(self, df, i: int, key, default: float) -> float:
         try:
-            v = float(row[key])
+            v = float(frame_scalar(df, key, i))
         except Exception:
             return default
         if isinstance(v, float) and math.isnan(v):
@@ -45,18 +45,17 @@ class MeanRev(BaseStrategy):
         try:
             if df is None or i < 30 or i >= len(df):
                 return None
-            row = df.iloc[i]
-            close = self._f(row, "close", float("nan"))
+            close = self._f(df, i, "close", float("nan"))
             if math.isnan(close):
                 return None
-            rsi = self._f(row, "rsi", 50.0)
-            ema_fast = self._f(row, "ema_fast", float("nan"))
+            rsi = self._f(df, i, "rsi", 50.0)
+            ema_fast = self._f(df, i, "ema_fast", float("nan"))
             if math.isnan(ema_fast):
                 try:
                     ema_fast = float(df["close"].iloc[max(0, i - 21):i + 1].mean())
                 except Exception:
                     ema_fast = close
-            atr_dec = self._f(row, "atr_pct", 0.0004)
+            atr_dec = self._f(df, i, "atr_pct", 0.0004)
             if atr_dec <= 0 or math.isnan(atr_dec):
                 atr_dec = 0.0004
             dist_atr = (close - ema_fast) / max(atr_dec * close, 1e-9)

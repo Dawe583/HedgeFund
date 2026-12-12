@@ -8,7 +8,7 @@ and later to position sizing (0.25x Kelly cap upstream).
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_scalar
 
 
 class ScalpTrend(BaseStrategy):
@@ -52,31 +52,34 @@ class ScalpTrend(BaseStrategy):
         try:
             if df is None or i < 96 or i >= len(df):
                 return None
-            row = df.iloc[i]
-            vals = [row["trend_strength"], row["rsi"], row["atr_pct"], row["regime"]]
+            trend_strength = frame_scalar(df, "trend_strength", i)
+            rsi = frame_scalar(df, "rsi", i)
+            atr_raw = frame_scalar(df, "atr_pct", i)
+            regime = frame_scalar(df, "regime", i)
+            vals = [trend_strength, rsi, atr_raw, regime]
             if any(isinstance(v, float) and math.isnan(v) for v in vals):
                 return None
 
-            atr_pct = float(row["atr_pct"])
+            atr_pct = float(atr_raw)
             if math.isnan(atr_pct) or atr_pct <= 0:
                 return None
             if atr_pct * 100 > self.vol_ceiling_pct:
                 return None  # chaos filter — skip explosive regimes
 
-            close, fast = float(row["close"]), float(row["ema_fast"])
+            close, fast = float(frame_scalar(df, "close", i)), float(frame_scalar(df, "ema_fast", i))
             if math.isnan(close) or math.isnan(fast):
                 return None
             dist_atr = abs(close - fast) / max(atr_pct * close, 1e-9)
 
-            ts = float(row["trend_strength"])
+            ts = float(trend_strength)
             long_setup = (
                 ts >= self.regime_min
-                and row["rsi"] <= self.rsi_long_max
+                and rsi <= self.rsi_long_max
                 and dist_atr <= self.pullback_band
             )
             short_setup = (
                 ts <= -self.regime_min
-                and row["rsi"] >= self.rsi_short_min
+                and rsi >= self.rsi_short_min
                 and dist_atr <= self.pullback_band
             )
 
@@ -87,9 +90,9 @@ class ScalpTrend(BaseStrategy):
             strength = min(1.0, abs(ts) / 3.0)
             calm = max(0.0, 1.0 - (atr_pct * 100) / self.vol_ceiling_pct)
             room = (
-                (self.rsi_long_max - row["rsi"]) / 24.0
+                (self.rsi_long_max - rsi) / 24.0
                 if long_setup
-                else (row["rsi"] - self.rsi_short_min) / 24.0
+                else (rsi - self.rsi_short_min) / 24.0
             )
             conf = 0.55 + 0.30 * strength + 0.10 * calm + 0.05 * max(0.0, min(room, 1.0))
             conf = round(min(conf, 0.95), 3)

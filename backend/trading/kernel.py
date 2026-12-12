@@ -371,6 +371,20 @@ class HarnessRunState:
         return not self.pending_cancel_ids and all(oid in self.adjudicated_order_ids for oid in self.order_meta)
 
 
+def _narrow_signal_frame(df: pd.DataFrame, strategy) -> pd.DataFrame:
+    columns = getattr(strategy, "signal_columns", None)
+    if columns is None:
+        return df
+    required = list(dict.fromkeys(("open", "high", "low", "close", "volume", "atr_pct", *columns)))
+    missing = [column for column in required if column not in df.columns]
+    if missing:
+        raise ValueError(f"{getattr(strategy, 'name', type(strategy).__name__)} signal columns missing from the frame: {missing}")
+    wanted = set(required)
+    out = df.loc[:, [column for column in df.columns if column in wanted]]
+    out.attrs.update(df.attrs)
+    return out
+
+
 class StaticFrame:
     """Frame source for backtests — behaves incrementally, exactly like the
     desk's IncrementalFrame: each closed bar uncovers one more row of the
@@ -1593,11 +1607,12 @@ def run_kernel_backtest(
     if (exec_df is None) != (exec_timeframe is None):
         raise ValueError("exec_df and exec_timeframe are a pair — pass both or neither")
     dual = exec_df is not None
+    signal_df = _narrow_signal_frame(df, strategy)
     if dual:
-        frame_source = FineExecutionFrame(df, exec_df, timeframe, exec_timeframe)
+        frame_source = FineExecutionFrame(signal_df, exec_df, timeframe, exec_timeframe)
         stream_tf = exec_timeframe
     else:
-        frame_source = StaticFrame(df)
+        frame_source = StaticFrame(signal_df)
         stream_tf = timeframe
     # the ambiguity window of a protective exit is the EXECUTION interval —
     # the unknowable intrabar span of the bar whose close stamps the fill.

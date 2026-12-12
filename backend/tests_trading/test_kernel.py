@@ -62,6 +62,17 @@ class AlwaysLong:
         return Signal(side="long", confidence=0.9, stop_atr=2.0, tp_rr=1.5)
 
 
+class NarrowColumnsOnly:
+    signal_columns = ("close", "ema_fast")
+
+    def signal(self, i, df):
+        if set(df.columns) != {"open", "high", "low", "close", "volume", "atr_pct", "ema_fast"}:
+            return None
+        if i >= 96:
+            return Signal(side="long", confidence=0.9, stop_atr=2.0, tp_rr=1.5)
+        return None
+
+
 _CFG = BTConfig(confidence_min=0.5, max_bars_in_trade=10)
 
 
@@ -78,6 +89,15 @@ def test_cheating_strategy_cannot_see_the_next_coarse_bar_with_fine_execution():
         signal, CheatingStrategy(), _CFG, "1d", exec_df=execution, exec_timeframe="1h",
     )
     assert result.trades == []
+
+
+def test_declared_signal_columns_narrow_the_frame_without_hiding_required_inputs():
+    df = build_features(_ohlcv(n=700))
+    cfg = BTConfig(fee_pct=0.0, slippage_bps=0.0, confidence_min=0.0)
+    reference = run_kernel_backtest(df, AlwaysLong(), cfg, "4h")
+    result = run_kernel_backtest(df, NarrowColumnsOnly(), cfg, "4h")
+    assert result.trades == reference.trades
+    assert result.equity.equals(reference.equity)
 
 
 def test_no_fill_precedes_the_bar_after_its_signal():

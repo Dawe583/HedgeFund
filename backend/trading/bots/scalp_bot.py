@@ -14,6 +14,7 @@ from trading.bots.base import BaseStrategy
 class ScalpTrend(BaseStrategy):
     name = "scalp"
     timeframe = "4h"
+    signal_columns = ("close", "ema_fast", "rsi", "atr_pct", "trend_strength", "regime")
 
     def __init__(
         self,

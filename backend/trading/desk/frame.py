@@ -16,6 +16,7 @@ instrument-day-year) make this a non-issue at desk cadences.
 import logging
 from math import isfinite
 
+import numpy as np
 import pandas as pd
 
 from trading.features import build_features
@@ -54,7 +55,7 @@ class IncrementalFrame:
         boot-time lottery.
         """
         self._rows: list[dict] = []
-        self._index: list[pd.Timestamp] = []
+        self._index: list[int] = []
         self._frame: pd.DataFrame = build_features(self._empty())
         self._last_open_ns: int | None = None
         self._interval_ns = interval_ns
@@ -201,15 +202,16 @@ class IncrementalFrame:
             ts = pd.Timestamp(r["open_time"])
             if ts.tzinfo is None:
                 ts = ts.tz_localize("UTC")
-            if ts in existing:
+            key = int(ts.value)
+            if key in existing:
                 continue
-            self._index.append(ts)
+            self._index.append(key)
             row = self._base_row(r)
             row.update(self._extra_row(ts, r))
             self._rows.append(row)
-            existing.add(ts)
+            existing.add(key)
         if self._index:
-            self._last_open_ns = int(self._index[-1].value)
+            self._last_open_ns = self._index[-1]
         self._rebuild()
 
     @staticmethod
@@ -256,13 +258,14 @@ class IncrementalFrame:
             ts = pd.Timestamp(r["open_time"])
             if ts.tzinfo is None:
                 ts = ts.tz_localize("UTC")
-            if ts in existing:
+            key = int(ts.value)
+            if key in existing:
                 continue
-            self._index.append(ts)
+            self._index.append(key)
             row = self._base_row(r)
             row.update(self._extra_row(ts, r))
             self._rows.append(row)
-            existing.add(ts)
+            existing.add(key)
             n += 1
         return n
 
@@ -322,7 +325,7 @@ class IncrementalFrame:
             self._check_gap(open_ns, self._last_open_ns)
         self._last_open_ns = open_ns
         ts = pd.Timestamp(open_ns, unit="ns", tz="UTC")
-        self._index.append(ts)
+        self._index.append(open_ns)
         row = self._base_row(bar)
         flow = self._flow_extra(open_ns)
         if flow.get("signed_volume") is not None and row["volume"]:
@@ -369,5 +372,6 @@ class IncrementalFrame:
     def _rebuild(self) -> None:
         if not self._rows:
             return
-        df = pd.DataFrame(self._rows, index=pd.DatetimeIndex(self._index, tz="UTC"))
+        index = pd.DatetimeIndex(np.asarray(self._index, dtype=np.int64)).tz_localize("UTC")
+        df = pd.DataFrame(self._rows, index=index)
         self._frame = build_features(df)

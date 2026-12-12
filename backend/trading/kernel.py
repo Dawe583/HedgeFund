@@ -386,6 +386,25 @@ def _narrow_signal_frame(df: pd.DataFrame, strategy) -> pd.DataFrame:
     return out
 
 
+def _frame_prefix(df: pd.DataFrame, count: int) -> pd.DataFrame:
+    """Return the causal row prefix with the same data-sharing semantics as iloc.
+
+    The kernel pays this slice once per signal bar. pandas' public path spends
+    a large fraction of it deep-copying metadata rather than describing the
+    row view; the block-manager path below produces the same rows/index and
+    the same read-only shared blocks, then copies the attrs mapping shallowly
+    (the frame carries immutable provenance strings by contract). Any pandas
+    internals surprise falls back to the exact public implementation.
+    """
+    try:
+        mgr = df._mgr.get_slice(slice(0, count), axis=1)
+        out = df._constructor_from_mgr(mgr, axes=mgr.axes)
+        out.attrs.update(df.attrs)
+        return out
+    except (AttributeError, TypeError, ValueError, IndexError):
+        return df.iloc[:count]
+
+
 class StaticFrame:
     """Frame source for backtests — behaves incrementally, exactly like the
     desk's IncrementalFrame: each closed bar uncovers one more row of the
@@ -413,7 +432,7 @@ class StaticFrame:
         # desk's concern, not this class's
 
     def frame_upto(self, count: int) -> pd.DataFrame:
-        return self._full.iloc[:count]
+        return _frame_prefix(self._full, count)
 
     def frame(self) -> pd.DataFrame:
         return self.frame_upto(self._n)
@@ -527,7 +546,7 @@ class FineExecutionFrame:
         self.signal_bar_revealed = revealed
 
     def frame_upto(self, count: int) -> pd.DataFrame:
-        return self._full.iloc[:count]
+        return _frame_prefix(self._full, count)
 
     def frame(self) -> pd.DataFrame:
         return self.frame_upto(self._n)

@@ -21,7 +21,7 @@ from trading.backtest.engine import BTConfig, Signal
 from trading.bots import ScalpTrend
 from trading.features import build_features
 from trading.funding import attach_funding
-from trading.kernel import TIMEFRAME_NS, _narrow_signal_frame, run_kernel_backtest
+from trading.kernel import TIMEFRAME_NS, _frame_prefix, _narrow_signal_frame, run_kernel_backtest
 
 
 def _ohlcv(n=700, drift=2.0, seed=11, freq="4h"):
@@ -98,6 +98,19 @@ def test_declared_signal_columns_narrow_the_frame_without_hiding_required_inputs
     result = run_kernel_backtest(df, NarrowColumnsOnly(), cfg, "4h")
     assert result.trades == reference.trades
     assert result.equity.equals(reference.equity)
+
+
+def test_frame_prefix_matches_iloc_rows_index_attrs_and_dtypes():
+    df = build_features(_ohlcv(n=20))
+    df["events"] = [() for _ in range(len(df))]
+    df.attrs.update(venue="binance-usdm", instrument_type="perp")
+    for count in (0, 1, 7, len(df), len(df) + 3):
+        actual = _frame_prefix(df, count)
+        expected = df.iloc[:count]
+        assert actual.equals(expected)
+        assert actual.index.equals(expected.index)
+        assert actual.dtypes.equals(expected.dtypes)
+        assert actual.attrs == expected.attrs
 
 
 def test_optional_signal_columns_are_kept_only_when_present():

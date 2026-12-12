@@ -48,6 +48,8 @@ class RustQuantEnsemble(BaseStrategy):
     name = "rustquant"
     timeframe = "4h"
     series_column = "_rq_signal"
+    signal_columns = ("close", "atr_pct")
+    optional_signal_columns = (series_column,)
 
     def __init__(
         self,

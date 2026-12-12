@@ -31,6 +31,32 @@ def _insert_stmt(session: Session, model=Candle):
     return sqlite_insert(model)
 
 
+_SQLITE_CANDLE_INSERT = """
+INSERT INTO candles (symbol, timeframe, venue, instrument_type, open_time, open, high, low, close, volume)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(symbol, timeframe, venue, open_time) DO NOTHING
+"""
+
+
+def _sqlite_datetime_literal(value) -> str:
+    if not isinstance(value, (dt.date, dt.datetime)):
+        raise TypeError("SQLite DateTime type only accepts Python datetime and date objects as input")
+    return value.strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+def _upsert_candles_sqlite(session: Session, fresh: list[dict]) -> int:
+    params = [
+        (
+            r["symbol"], r["timeframe"], r["venue"], r["instrument_type"],
+            _sqlite_datetime_literal(r["open_time"]), r["open"], r["high"], r["low"], r["close"], r["volume"],
+        )
+        for r in fresh
+    ]
+    result = session.connection().exec_driver_sql(_SQLITE_CANDLE_INSERT, params)
+    session.commit()
+    return int(result.rowcount or 0)
+
+
 def upsert_candles(
     session: Session,
     symbol: str,
@@ -69,8 +95,15 @@ def upsert_candles(
         }
         for r in rows
     ]
-    # SQLite caps a statement at ~999 bound variables — 10 columns per row,
-    # so chunk multi-row inserts well below the limit.
+    bind = session.get_bind()
+    if bind is not None and hasattr(bind, "dialect") and bind.dialect.name == "sqlite":
+        try:
+            return _upsert_candles_sqlite(session, fresh)
+        except (IntegrityError, NotImplementedError):
+            session.rollback()
+            return _upsert_fallback(session, symbol, timeframe, fresh, venue=venue)
+
+    # Keep ORM multi-row inserts chunked for dialects without the driver fast path.
     chunk_size = 90
     inserted = 0
     for i in range(0, len(fresh), chunk_size):

@@ -357,6 +357,9 @@ class IncrementalFrame:
                 del self._flow_buckets[key]
         self._rebuild()
 
+    def frame_upto(self, count: int) -> pd.DataFrame:
+        return self._frame.iloc[:count]
+
     def frame(self) -> pd.DataFrame:
         return self._frame
 

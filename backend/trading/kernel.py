@@ -397,8 +397,14 @@ class StaticFrame:
         # ordered stream and never masks a live-feed gap, which is the
         # desk's concern, not this class's
 
+    def frame_upto(self, count: int) -> pd.DataFrame:
+        return self._full.iloc[:count]
+
     def frame(self) -> pd.DataFrame:
-        return self._full.iloc[: self._n]
+        return self.frame_upto(self._n)
+
+    def __len__(self) -> int:
+        return self._n
 
 class FineExecutionFrame:
     """Dual-stream frame source: coarse SIGNAL rows revealed by the fine
@@ -505,8 +511,14 @@ class FineExecutionFrame:
             revealed = True
         self.signal_bar_revealed = revealed
 
+    def frame_upto(self, count: int) -> pd.DataFrame:
+        return self._full.iloc[:count]
+
     def frame(self) -> pd.DataFrame:
-        return self._full.iloc[: self._n]
+        return self.frame_upto(self._n)
+
+    def __len__(self) -> int:
+        return self._n
 
     def cost_frame(self) -> pd.DataFrame:
         return self._exec_source.frame()
@@ -640,13 +652,12 @@ def _make_strategy_class():
             self._last_bar_close_s = close_ns / 1e9
             if self._state.funding_schedule or self._state.funding_feed is not None:
                 self._advance_funding(close_ns)
-            df = self._frame_source.frame()
             cfg = self._cfg
             # the universal bar index: the just-closed bar's POSITION in the
             # visible frame. Identical arithmetic in both contexts — in the
             # backtest the frame grows one row per bar exactly like the live
             # tape, so k is the same number here and in production.
-            k = len(df) - 1
+            k = len(self._frame_source) - 1
             if k < 1:
                 return  # nothing precedes the first bar; no signal can exist
 
@@ -689,11 +700,12 @@ def _make_strategy_class():
 
             sig_bar = k - 1
             # Keep the fill bar outside the strategy frame in paper and replay.
-            sig = self._strategy.signal(sig_bar, df.iloc[: sig_bar + 1])
+            signal_frame = self._frame_source.frame_upto(sig_bar + 1)
+            sig = self._strategy.signal(sig_bar, signal_frame)
 
             atr_abs = 0.0
             if sig is not None:
-                row = df.iloc[sig_bar]
+                row = signal_frame.iloc[sig_bar]
                 atr_pct = row["atr_pct"]
                 if not (isinstance(atr_pct, float) and math.isnan(atr_pct)) and atr_pct > 0:
                     atr_abs = float(atr_pct) * float(row["close"])
@@ -737,9 +749,8 @@ def _make_strategy_class():
                 outcome = "flat_noop"
 
             if sig is not None and outcome is not None and self._state.on_signal is not None:
-                frame = self._frame_source.frame()
                 record = {
-                    "bar_time": frame.index[sig_bar].to_pydatetime() if len(frame) > sig_bar >= 0 else None,
+                    "bar_time": signal_frame.index[sig_bar].to_pydatetime() if len(signal_frame) > sig_bar >= 0 else None,
                     "side": sig.side,
                     "confidence": float(sig.confidence),
                     "outcome": outcome,

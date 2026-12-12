@@ -8,7 +8,7 @@ Pure pandas/numpy; signal() never raises.
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy, frame_scalar
+from trading.bots.base import BaseStrategy, frame_column_values, frame_scalar
 
 
 class MeanRev(BaseStrategy):
@@ -52,7 +52,7 @@ class MeanRev(BaseStrategy):
             ema_fast = self._f(df, i, "ema_fast", float("nan"))
             if math.isnan(ema_fast):
                 try:
-                    ema_fast = float(df["close"].iloc[max(0, i - 21):i + 1].mean())
+                    ema_fast = float(frame_column_values(df, "close")[max(0, i - 21):i + 1].mean())
                 except Exception:
                     ema_fast = close
             atr_dec = self._f(df, i, "atr_pct", 0.0004)

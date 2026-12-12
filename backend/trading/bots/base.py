@@ -1,5 +1,7 @@
 """Strategy contract shared by backtest + paper engines."""
 
+import numpy as np
+
 from trading.backtest.engine import Signal
 
 
@@ -18,6 +20,25 @@ def frame_scalar(df, column: str, pos: int):
         return df._mgr.iget_values(loc)[pos]
     except (AttributeError, TypeError, KeyError, IndexError):
         return df[column].iloc[pos]
+
+
+def frame_column_values(df, column: str) -> np.ndarray:
+    """Return one column's positional ndarray without Series construction.
+
+    The caller receives the same dtype and values as `df[column].values`;
+    non-ndarray extension storage deliberately falls back to that public
+    contract instead of changing window arithmetic underneath a strategy.
+    """
+    try:
+        loc = df.columns.get_loc(column)
+        if type(loc) is not int:
+            raise TypeError("non-unique column label")
+        values = df._mgr.iget_values(loc)
+        if not isinstance(values, np.ndarray):
+            raise TypeError("extension-array column")
+        return values
+    except (AttributeError, TypeError, KeyError, IndexError):
+        return df[column].values
 
 
 class BaseStrategy:

@@ -100,7 +100,7 @@ def test_walk_forward_returns_folds():
 
 
 def test_frame_scalar_matches_public_indexing_on_mixed_frames():
-    from trading.bots.base import frame_scalar
+    from trading.bots.base import frame_column_values, frame_scalar
 
     frame = pd.DataFrame({
         "open": [1.5, 2.5, 3.5],
@@ -117,3 +117,7 @@ def test_frame_scalar_matches_public_indexing_on_mixed_frames():
                 assert pd.isna(actual)
             else:
                 assert actual == expected
+        values = frame_column_values(view, column)
+        expected_values = view[column].values
+        assert values.dtype == expected_values.dtype
+        np.testing.assert_array_equal(values, expected_values)

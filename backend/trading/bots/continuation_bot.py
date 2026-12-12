@@ -20,7 +20,7 @@ import math
 import numpy as np
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy, frame_scalar
+from trading.bots.base import BaseStrategy, frame_column_values, frame_scalar
 
 
 class Continuation1h(BaseStrategy):
@@ -53,7 +53,7 @@ class Continuation1h(BaseStrategy):
         atr_pct = float(frame_scalar(df, "atr_pct", i))
         if any(math.isnan(v) for v in (close_now, atr_pct)) or atr_pct <= 0:
             return None
-        closes = df["close"].values
+        closes = frame_column_values(df, "close")
         window = closes[i - self.dev_lookback + 1: i + 1]
         mean = float(window.mean())
         atr_abs = atr_pct * close_now  # atr_pct is already a fraction (atr/close), not percent —

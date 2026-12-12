@@ -8,7 +8,7 @@ Pure pandas/numpy; signal() never raises.
 import math
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy, frame_scalar
+from trading.bots.base import BaseStrategy, frame_column_values, frame_scalar
 
 
 class BreakoutVol(BaseStrategy):
@@ -58,9 +58,10 @@ class BreakoutVol(BaseStrategy):
 
             # prior Donchian channel from high/low (fallback to close)
             try:
-                highs = df["high"].iloc[max(0, i - self.lookback):i].to_numpy(dtype=float)
-                lows = df["low"].iloc[max(0, i - self.lookback):i].to_numpy(dtype=float)
                 import numpy as np
+                start = max(0, i - self.lookback)
+                highs = np.asarray(frame_column_values(df, "high")[start:i], dtype=float)
+                lows = np.asarray(frame_column_values(df, "low")[start:i], dtype=float)
                 prior_high = float(np.nanmax(highs)) if len(highs) else close
                 prior_low = float(np.nanmin(lows)) if len(lows) else close
             except Exception:

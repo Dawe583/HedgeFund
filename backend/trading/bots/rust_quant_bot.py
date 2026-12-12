@@ -34,7 +34,7 @@ import math
 import numpy as np
 
 from trading.backtest.engine import Signal
-from trading.bots.base import BaseStrategy
+from trading.bots.base import BaseStrategy, frame_column_values
 
 try:
     from hedgefund_native import quant_ensemble_signals as _native_signals
@@ -89,8 +89,8 @@ class RustQuantEnsemble(BaseStrategy):
         """
         if _native_signals is None or self.series_column in df:
             return df
-        close = np.ascontiguousarray(df["close"].values, dtype=np.float64)
-        atr_pct = np.ascontiguousarray(df["atr_pct"].values, dtype=np.float64)
+        close = np.ascontiguousarray(frame_column_values(df, "close"), dtype=np.float64)
+        atr_pct = np.ascontiguousarray(frame_column_values(df, "atr_pct"), dtype=np.float64)
         out = df.copy()
         out[self.series_column] = _native_signals(
             close,
@@ -111,11 +111,11 @@ class RustQuantEnsemble(BaseStrategy):
         carry it in a column; the fallback digest still covers close/atr so a
         different tape never reuses a series it did not earn."""
         if self.series_column in df:
-            return df[self.series_column].to_numpy()
+            return frame_column_values(df, self.series_column)
         if _native_signals is None:
             return None
-        close = np.ascontiguousarray(df["close"].values, dtype=np.float64)
-        atr_pct = np.ascontiguousarray(df["atr_pct"].values, dtype=np.float64)
+        close = np.ascontiguousarray(frame_column_values(df, "close"), dtype=np.float64)
+        atr_pct = np.ascontiguousarray(frame_column_values(df, "atr_pct"), dtype=np.float64)
         key = hashlib.blake2b(close.tobytes() + atr_pct.tobytes(), digest_size=16).hexdigest()
         if key != self._cache_key:
             self._cache_series = _native_signals(

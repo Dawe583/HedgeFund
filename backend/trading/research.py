@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime as dt
+import gc
 import json
 import math
 import logging
@@ -1286,6 +1287,61 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0 if payload["verdict"] == "validated" else 1
 
 
+def cmd_validate_grid(args: argparse.Namespace) -> int:
+    """Validate a small cartesian grid in one process.
+
+    The per-cell measurement is still the ordinary validation gate; batching
+    only avoids paying the native Nautilus import in every cell. Frames are
+    explicitly released between cells because one Pi process must not retain
+    a dozen market tapes at once.
+    """
+    bots = [x.strip() for x in args.bots.split(",") if x.strip()]
+    symbols = [canonical_symbol(x.strip()) for x in args.symbols.split(",") if x.strip()]
+    unknown = sorted(set(bots) - set(STRATEGIES))
+    if unknown:
+        raise SystemExit(f"unknown bots {unknown!r}; choices: {sorted(STRATEGIES)}")
+    timeframes = {}
+    for item in args.bot_timeframe or []:
+        try:
+            bot, tf = item.split("=", 1)
+        except ValueError as exc:
+            raise SystemExit("--bot-timeframe entries must use bot=timeframe") from exc
+        if bot not in STRATEGIES:
+            raise SystemExit(f"unknown bot in --bot-timeframe: {bot!r}")
+        timeframes[bot] = tf
+
+    errors = 0
+    for bot in bots:
+        tf = timeframes.get(bot, args.timeframe)
+        for symbol in symbols:
+            try:
+                payload = validate_strategy(
+                    bot_key=bot,
+                    symbol=symbol,
+                    timeframe=tf,
+                    research_db=args.db,
+                    app_db=args.app_db,
+                    seed=args.seed,
+                    min_trades=args.min_trades,
+                    risk_profile=args.risk_profile,
+                    approved_leverage=args.leverage,
+                )
+                row = {
+                    "bot": bot,
+                    "symbol": payload["symbol"],
+                    "timeframe": tf,
+                    "verdict": payload["verdict"],
+                    "trades": payload["trades"],
+                    "validation_id": payload["validation_id"],
+                }
+            except Exception as exc:  # one failed cell must not erase the rest of the grid's evidence
+                errors += 1
+                row = {"bot": bot, "symbol": symbol, "timeframe": tf, "error": str(exc)[:300]}
+            print(json.dumps(row, default=str), flush=True)
+            gc.collect()
+    return 1 if errors else 0
+
+
 def cmd_certify_tape(args) -> int:
     """Inspect a bounded interval without creating or updating either database."""
     path = Path(args.db).expanduser().resolve()
@@ -1388,6 +1444,20 @@ def main(argv: list[str] | None = None) -> int:
     p_val.add_argument("--leverage", type=float, default=None,
                        help="approved modest leverage within the chosen risk profile")
     p_val.set_defaults(fn=cmd_validate)
+
+    p_grid = sub.add_parser("validate-grid", help="run a bot-by-symbol validation grid in one process")
+    p_grid.add_argument("--bots", default=",".join(sorted(STRATEGIES)), help="comma-separated bot keys")
+    p_grid.add_argument("--symbols", default="BTCUSDT,ETHUSDT,SOLUSDT")
+    p_grid.add_argument("--timeframe", default="4h")
+    p_grid.add_argument("--bot-timeframe", action="append", default=[],
+                        help="per-bot override as bot=timeframe; may be repeated")
+    p_grid.add_argument("--db", default=DEFAULT_RESEARCH_DB, help="candle store the backtests read")
+    p_grid.add_argument("--app-db", default=DEFAULT_APP_DB, help="database the verdict rows land in")
+    p_grid.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    p_grid.add_argument("--min-trades", type=int, default=MIN_TRADES)
+    p_grid.add_argument("--risk-profile", choices=PROFILE_ORDER, default=None)
+    p_grid.add_argument("--leverage", type=float, default=None)
+    p_grid.set_defaults(fn=cmd_validate_grid)
 
     p_tape = sub.add_parser("certify-tradflow-tape", help="check a stored 1-24h tape window read-only")
     p_tape.add_argument("--symbol", required=True, choices=("xyz:GOLD", "xyz:SILVER", "xyz:XYZ100"))

@@ -393,3 +393,60 @@ def test_load_candles_pages_exactly_and_keeps_provenance(tmp_path):
     assert frame.attrs["venue"] == "binance-usdm"
     assert frame.attrs["instrument_type"] == "perp"
     engine.dispose()
+
+
+def test_validate_grid_batches_cells_and_honors_timeframe_overrides(monkeypatch, capsys):
+    from trading import research
+
+    calls = []
+
+    def fake_validate_strategy(**kwargs):
+        calls.append((kwargs["bot_key"], kwargs["symbol"], kwargs["timeframe"]))
+        return {
+            "symbol": kwargs["symbol"],
+            "verdict": "untestable",
+            "trades": 0,
+            "validation_id": len(calls),
+        }
+
+    monkeypatch.setattr(research, "validate_strategy", fake_validate_strategy)
+    code = research.main([
+        "validate-grid",
+        "--bots", "scalp,fundingcarry",
+        "--symbols", "BTCUSDT,ETHUSDT",
+        "--timeframe", "4h",
+        "--bot-timeframe", "fundingcarry=1h",
+        "--db", "sqlite:///research.db",
+        "--app-db", "sqlite:///app.db",
+    ])
+
+    assert code == 0
+    assert calls == [
+        ("scalp", "BTCUSDT", "4h"),
+        ("scalp", "ETHUSDT", "4h"),
+        ("fundingcarry", "BTCUSDT", "1h"),
+        ("fundingcarry", "ETHUSDT", "1h"),
+    ]
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [line["validation_id"] for line in lines] == [1, 2, 3, 4]
+    assert all(line["verdict"] == "untestable" for line in lines)
+
+
+def test_validate_grid_continues_after_a_cell_error(monkeypatch, capsys):
+    from trading import research
+
+    def fake_validate_strategy(**kwargs):
+        if kwargs["symbol"] == "ETHUSDT":
+            raise RuntimeError("boom")
+        return {"symbol": kwargs["symbol"], "verdict": "untestable", "trades": 0, "validation_id": 1}
+
+    monkeypatch.setattr(research, "validate_strategy", fake_validate_strategy)
+    code = research.main([
+        "validate-grid", "--bots", "scalp", "--symbols", "BTCUSDT,ETHUSDT,SOLUSDT",
+        "--db", "sqlite:///research.db", "--app-db", "sqlite:///app.db",
+    ])
+
+    assert code == 1
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [line.get("error") is not None for line in lines] == [False, True, False]
+    assert lines[1]["error"] == "boom"

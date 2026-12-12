@@ -24,7 +24,6 @@ dependencies = [
     "scikit-learn>=1.9.1",
     "ccxt>=4.5.94",
     "statsmodels>=0.14.6",
-    "quant-trading-math",
 ]
 
 [dependency-groups]
@@ -44,4 +43,3 @@ asyncio_mode = "auto"
 
 [tool.uv.sources]
 justetf-scraping = { git = "https://github.com/druzsan/justetf-scraping.git" }
-quant-trading-math = { git = "https://github.com/51bodila/quant-trading-math", rev = "19e5237" }

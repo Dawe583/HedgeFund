@@ -41,6 +41,25 @@ def test_gate_requires_finite_bootstrap_and_walk_forward_evidence(monkeypatch, b
     assert result["verdict"] == expected
 
 
+def test_gate_computes_probabilistic_sharpe(monkeypatch):
+    from trading import research
+
+    returns = [0.02, -0.01, 0.03, 0.0, 0.01, -0.02, 0.04, 0.01, 0.02, -0.01]
+    monkeypatch.setattr(research, "monte_carlo_test", lambda *a, **kw: {"p_value_sharpe": 0.9})
+    monkeypatch.setattr(
+        research, "bootstrap_sharpe_ci",
+        lambda *a, **kw: {"ci_lower": 0.1, "observed_sharpe": 0.4707234295342245},
+    )
+    monkeypatch.setattr(research, "walk_forward_analysis", lambda *a, **kw: {"n_windows": 3, "profitable_windows": 3})
+    result = research.gate_stats(
+        _mktrades([value * 10000 for value in returns]), [], 15000, 42, 8760, 30, 30,
+    )
+    measured = result["validation_payload"]["multiple_testing"]
+    assert measured["probabilistic_sharpe"] == 0.9179
+    assert measured["skew"] == 0.048
+    assert measured["kurtosis"] == 1.96
+
+
 def _synthetic_ohlcv(n=700, seed=11, freq="4h"):
     # high/low must enclose BOTH open and close: the kernel validates OHLC
     # consistency per bar and refuses a frame whose wicks don't cover the body

@@ -916,6 +916,14 @@ def validate_core(
     }
 
 
+def _probabilistic_sharpe_ratio(sr: float, n_obs: int, skew: float, kurtosis: float) -> float:
+    variance = 1.0 - skew * sr + (kurtosis - 1.0) / 4.0 * sr**2
+    if n_obs < 2 or variance <= 0 or not math.isfinite(variance):
+        raise ValueError("invalid moments for this Sharpe")
+    z = sr * math.sqrt(n_obs - 1) / math.sqrt(variance)
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
 def gate_stats(records, equity, initial, seed, bars_per_year, min_trades, n_trades) -> dict:
     """The gate over arbitrary trade records and an equity series — the
     basket path composes its inputs across symbols and still answers to the
@@ -975,34 +983,36 @@ def gate_stats(records, equity, initial, seed, bars_per_year, min_trades, n_trad
     verdict = "validated" if not reasons else "rejected"
     validation_payload = {"monte_carlo": mc, "bootstrap": bs, "walk_forward": wf}
 
-    # Multiple-testing context (quant-trading-math integration, 2026-12-10):
+    # Multiple-testing context:
     # the ledger measures many candidates, so a raw Sharpe is not the whole
     # evidence. The payload carries the probabilistic Sharpe ratio against a
     # zero benchmark with the return distribution's own skew/kurtosis — a
     # measurement, never a veto. Deflated Sharpe belongs to the search layer
     # that knows the trial count; the gate never invents one.
     try:
-        import qtmath as qm
-
-        rets = [float(r.get("return_pct", r.get("pnl_pct", 0.0)) or 0.0) for r in records]
+        rets = []
+        for record in records:
+            if isinstance(record, dict):
+                value = record.get("return_pct", record.get("pnl_pct", 0.0))
+            else:
+                value = getattr(record, "return_pct", getattr(record, "pnl_pct", 0.0))
+            rets.append(float(value or 0.0))
         if len(rets) >= 8:
-            import numpy as _np
-            from scipy import stats as _stats
-
-            arr = _np.asarray(rets, dtype=float)
-            skew = float(_stats.skew(arr))
-            kurt = float(_stats.kurtosis(arr, fisher=False))
-            sr_actual = bs.get("sharpe") or bs.get("sharpe_actual")
-            if sr_actual is not None and math.isfinite(float(sr_actual)):
-                validation_payload["multiple_testing"] = {
-                    "probabilistic_sharpe": round(
-                        qm.research.probabilistic_sharpe_ratio(
-                            float(sr_actual), 0.0, len(arr), skew=skew, kurtosis=kurt
-                        ), 4),
-                    "skew": round(skew, 3),
-                    "kurtosis": round(kurt, 3),
-                    "note": "PSR vs zero benchmark; deflated Sharpe needs the search layer's trial count",
-                }
+            arr = np.asarray(rets, dtype=float)
+            centered = arr - arr.mean()
+            m2 = float(np.mean(centered**2))
+            if m2 > 0:
+                skew = float(np.mean(centered**3) / m2**1.5)
+                kurt = float(np.mean(centered**4) / m2**2)
+                sr_actual = bs.get("sharpe") or bs.get("sharpe_actual") or bs.get("observed_sharpe")
+                if sr_actual is not None and math.isfinite(float(sr_actual)):
+                    validation_payload["multiple_testing"] = {
+                        "probabilistic_sharpe": round(
+                            _probabilistic_sharpe_ratio(float(sr_actual), len(arr), skew, kurt), 4),
+                        "skew": round(skew, 3),
+                        "kurtosis": round(kurt, 3),
+                        "note": "PSR vs zero benchmark; deflated Sharpe needs the search layer's trial count",
+                    }
     except Exception:
         pass  # evidence enrichment never vetoes, never breaks the gate
     return {

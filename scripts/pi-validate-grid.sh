@@ -17,12 +17,14 @@ for sym in BTCUSDT ETHUSDT SOLUSDT; do
   timeout 600 "$PY" -m trading.research ingest --symbol "$sym" --timeframe 4h --days 30 --db "$RDB" 2>/dev/null | tail -1
   timeout 600 "$PY" -m trading.research ingest-funding --symbol "$sym" --days 30 --db "$RDB" 2>/dev/null | tail -1
 done
-for bot in scalp hft meanrev breakout tradflow rustquant modeldecision fundingcarry; do
-  for sym in BTCUSDT ETHUSDT SOLUSDT; do
-    tf=4h; [ "$bot" = fundingcarry ] && tf=1h
-    echo "--- validate $bot $sym $tf $(date -u +%H:%M) ---"
-    timeout 1200 "$PY" -m trading.research validate --bot "$bot" --symbol "$sym" --timeframe "$tf" \
-      --db "$RDB" --app-db "$ADB" 2>/dev/null | grep -iE "verdict|validated|rejected" | tail -1
-  done
-done
+echo "--- validate grid $(date -u +%H:%M) ---"
+# One process pays the native backtester import once for all 24 cells. The
+# cells themselves are unchanged validation-gate runs and stream one JSON
+# evidence line each, so a failure is visible without cancelling prior cells.
+timeout 7200 "$PY" -m trading.research validate-grid \
+  --bots scalp,hft,meanrev,breakout,tradflow,rustquant,modeldecision,fundingcarry \
+  --symbols BTCUSDT,ETHUSDT,SOLUSDT \
+  --timeframe 4h \
+  --bot-timeframe fundingcarry=1h \
+  --db "$RDB" --app-db "$ADB" 2>/dev/null
 echo "=== grid-done $(date -u) ==="

@@ -184,6 +184,17 @@ def test_bootstrap_ci_sign_follows_equity_direction():
     assert b_down["ci_upper"] < 0 and b_down["prob_positive"] == 0.0
 
 
+def test_stationary_bootstrap_is_deterministic_ring_sample():
+    from trading.validation.validation import _stationary_bootstrap
+
+    returns = np.arange(17, dtype=float)
+    first = _stationary_bootstrap(returns, 83, 20, np.random.default_rng(42))
+    second = _stationary_bootstrap(returns, 83, 20, np.random.default_rng(42))
+    np.testing.assert_array_equal(first, second)
+    assert len(first) == 83
+    assert set(first).issubset(set(returns))
+
+
 def test_power_uses_annualized_bar_returns_and_their_serial_dependence():
     rng = np.random.default_rng(29)
     clustered = np.repeat(rng.normal(0.0, 0.002, 30), 12)

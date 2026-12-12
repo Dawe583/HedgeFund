@@ -175,16 +175,22 @@ def _stationary_bootstrap(returns: np.ndarray, length: int, mean_block: int, rng
     if n < 2 or mean_block < 1:
         return returns.copy()
     p = 1.0 / mean_block
-    out = np.empty(length)
-    idx = int(rng.integers(0, n))
-    filled = 0
-    while filled < length:
-        if rng.random() < p:
-            idx = int(rng.integers(0, n))
-        out[filled] = returns[idx % n]
-        idx += 1
-        filled += 1
-    return out
+    count = max(8, int(np.ceil(length / mean_block * 1.25)) + 1)
+    starts = rng.integers(0, n, size=count)
+    lengths = rng.geometric(p, size=count)
+    while lengths.sum() < length:
+        extra = max(8, count // 2)
+        starts = np.concatenate([starts, rng.integers(0, n, size=extra)])
+        lengths = np.concatenate([lengths, rng.geometric(p, size=extra)])
+        count += extra
+    cumulative = np.cumsum(lengths)
+    used = int(np.searchsorted(cumulative, length)) + 1
+    starts = starts[:used]
+    lengths = lengths[:used].copy()
+    lengths[-1] -= int(cumulative[used - 1] - length)
+    block_offsets = np.repeat(np.cumsum(lengths) - lengths, lengths)
+    indices = (np.repeat(starts, lengths) + np.arange(length) - block_offsets) % n
+    return returns[indices]
 
 
 # ─── Bootstrap Sharpe CI ───

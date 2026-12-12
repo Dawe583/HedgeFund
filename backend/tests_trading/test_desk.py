@@ -93,6 +93,23 @@ def test_gap_backfill_counts_only_on_grid_bars_and_appends_them_in_order():
     assert frame.missed_bars == 1
 
 
+def test_append_only_frame_cache_matches_a_full_rebuild_with_sparse_flow():
+    raw = _ohlcv(n=20)
+    candles = _candles_from_df(raw)
+    frame = IncrementalFrame(pd.Timedelta(hours=4).value)
+    frame.seed(candles[:8])
+    for j, candle in enumerate(candles[8:], start=8):
+        open_ns = int(candle["open_time"].value)
+        frame.add_quote_flow(open_ns + 1, 100.0, 101.0, 2.0, 3.0)
+        if j % 3 == 0:
+            frame.add_trade_flow(open_ns + 2, 1.5, True, price=100.5, event_key=f"trade-{j}")
+        frame.on_bar_close(SimpleNamespace(ts_event=open_ns, **candle))
+
+    index = pd.DatetimeIndex(np.asarray(frame._index, dtype=np.int64)).tz_localize("UTC")
+    expected = build_features(pd.DataFrame(frame._rows, index=index))
+    pd.testing.assert_frame_equal(frame.frame(), expected, check_exact=True)
+
+
 @pytest.fixture()
 def session_factory(tmp_path):
     engine = make_engine(f"sqlite:///{tmp_path}/desk.db")

@@ -56,6 +56,7 @@ class IncrementalFrame:
         """
         self._rows: list[dict] = []
         self._index: list[int] = []
+        self._raw_frame: pd.DataFrame | None = None
         self._frame: pd.DataFrame = build_features(self._empty())
         self._last_open_ns: int | None = None
         self._interval_ns = interval_ns
@@ -372,6 +373,18 @@ class IncrementalFrame:
     def _rebuild(self) -> None:
         if not self._rows:
             return
-        index = pd.DatetimeIndex(np.asarray(self._index, dtype=np.int64)).tz_localize("UTC")
-        df = pd.DataFrame(self._rows, index=index)
-        self._frame = build_features(df)
+        raw = self._raw_frame
+        if raw is None:
+            index = pd.DatetimeIndex(np.asarray(self._index, dtype=np.int64)).tz_localize("UTC")
+            raw = pd.DataFrame(self._rows, index=index)
+        elif len(raw) < len(self._rows):
+            start = len(raw)
+            keys = np.asarray(self._index[start:], dtype=np.int64)
+            index = pd.DatetimeIndex(keys).tz_localize("UTC")
+            rows = [
+                {key: (np.nan if value is None else value) for key, value in row.items()}
+                for row in self._rows[start:]
+            ]
+            raw = pd.concat([raw, pd.DataFrame(rows, index=index)])
+        self._raw_frame = raw
+        self._frame = build_features(raw)

@@ -13,3 +13,51 @@ of tests. Keep paper ledgers and credentials on their host. Serialize admissions
 across books before submission, and retain pending exposure until the entry is
 durable. Test competing admissions, missing evidence and failed rearm. Evaluate
 news only after first observation; no promotion from descriptive returns.
+
+# Native Quant Core: delivery plan
+
+Status: proposed, paper only. Baseline `d17a1ed`. The
+[architecture and acceptance criteria](../docs/design/native-quant-roadmap.md)
+define what to build. [Execution checklist](todo.md) records completion.
+Existing recovery checks above are historical, not approval to change a running desk.
+
+## Critical path
+
+`1 Data integrity -> 2 TradFlow recovery -> 3 Native core -> 4 Alternative data
+-> 5 Portfolio intelligence -> 6 Cloud research -> 7 Alpha validation`
+
+Start with a deterministic fixture, not a deployment. Hardware work and new
+data accumulation can proceed in parallel with offline engineering. Do not
+advance a production dependency on the strength of a synthetic test. The
+existing three-book gate is a pending operational rollout in stage 1, not
+the new marked-risk policy in stage 5.
+
+| Stage | Engineering estimate | Deliverable that unblocks the next stage |
+| --- | ---: | --- |
+| 1 | 6-10 days | Restart-independent collector, replay manifest, power and recovery evidence |
+| 2 | 3-5 days | Per-market readiness report with independently checked tape |
+| 3 | 8-15 days | One measured native vertical slice shipped or rejected with evidence |
+| 4 | 5-10 days | Time-correct dataset and one source ablation |
+| 5 | 5-8 days | Shadow marked exposure and risk reconciliation across books |
+| 6 | 4-7 days | Bounded private replay job with reproducible outputs |
+| 7 | 4-7 days | Audited out-of-sample verdict, including negative outcomes |
+
+Estimate: 35-62 engineering days for a first vertical path, not all feeds,
+strategies or rewrites. Re-estimate after stages 2 and 3. Excludes hardware
+repair, provider access, procurement, waiting for observations and paper soak.
+96 valid hourly buckets require at least four days from a cold start, not
+four days from opening a ticket. Statistical sufficiency has no deadline.
+
+## Working agreement
+
+One integrator owns contracts, implementation and release. One independent
+reviewer checks failure modes and evidence; use a second only for disjoint
+fixture or documentation checks. No concurrent edits to the same paths.
+Keep the owner's model allowlist in the session, not in public CI. Never
+silently substitute an unavailable model.
+
+Each checklist item is a separately reviewable change. Pin revision, inputs
+and expected behavior first; test the failure before the fix. Keep parity
+evidence with the build and raw evidence in private storage. Push reviewed
+code only, never the owner's snapshots. Close a stage only after its exit
+checks; record an unresolved gate as blocked, not complete.

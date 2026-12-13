@@ -6,3 +6,26 @@
 - [x] Exercise shared paper limits and restart failure reporting with isolated books.
 - [x] Verify news event time alignment and report missing horizons.
 - [x] Check Vercel and cloud gates; verify final revision and deployed versions in the release session.
+
+## Native Quant Core - proposed work
+
+See [sequence and estimates](plan.md) and [acceptance criteria](../docs/design/native-quant-roadmap.md).
+IDs are dependencies in execution order within each stage unless noted.
+
+- [ ] 1A Offline: replay duplicate, reconnect, missing-hour and out-of-order fixtures; freeze expected counts.
+- [ ] 1B Extract one independent collector; validate archival replay and writer fencing on a private shadow stream.
+- [ ] 1C After physical power repair: verify stable power, backup service revision, restore and worker isolation.
+- [ ] 1D After 1B and 1C: rehearse and authorize coordinated paper rollout; check orders, heartbeats and rollback.
+- [ ] 2A Reconcile four consecutive 24h windows per market with official candles and event provenance.
+- [ ] 2B Verify feature readiness, continuity and explicit no-trade reasons after a desk restart.
+- [ ] 3A Freeze matched ARM64/x86-64 benchmarks; identify the largest end-to-end cost.
+- [ ] 3B Run Rust shadow parity and reject any non-equivalent or uneconomic port.
+- [ ] 3C Exercise native artifact selection, fallback and rollback on both architectures.
+- [ ] 4A Version availability, revisions, freshness and source permissions; test future-data invariance.
+- [ ] 4B Measure incremental information per source against a frozen baseline with costs.
+- [ ] 5A Reconcile marked risk, overlaps, stale inputs and pending orders against all three books.
+- [ ] 5B Shadow stress scenarios and fault-inject admission races before any policy change.
+- [ ] 6A Provision only approved private compute and storage; test access isolation, budget stop and recovery.
+- [ ] 6B Reproduce one local run in cloud twice; prove retry idempotence and output parity.
+- [ ] 7A Pre-register trials, untouched splits, costs and rejection criteria.
+- [ ] 7B Publish a reviewed, redacted verdict; require separate approval for paper changes.

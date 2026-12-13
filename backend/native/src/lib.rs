@@ -1,5 +1,5 @@
 use numpy::{PyArray1, PyReadonlyArray1};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 
 #[pyfunction]
@@ -154,8 +154,131 @@ fn quant_ensemble_signals<'py>(
     Ok(PyArray1::from_vec(py, out))
 }
 
+/// Per-bucket signed volume over one ordered batch of prints.
+///
+/// The stage 3B candidate: Python keeps I/O, symbol mapping, tick conversion
+/// and persistence, so no float crosses this boundary and every sum is exact.
+/// `size_ticks` is the print size already scaled to integer ticks, `side` is
+/// 1 buyer-initiated, -1 seller-initiated, 0 unknown, and `valid` marks the
+/// prints the producer can vouch for — a masked-out print is skipped whole,
+/// side and size included, because the mask means "unusable", not "zero".
+///
+/// Unknown is not zero: an unknown-side print counts in `trade_count` but in
+/// neither side sum, and a bucket with no known side reports `has_signed`
+/// false instead of a signed value of 0. Only buckets present in the input are
+/// returned, so a silent hour yields no row rather than an invented zero.
+///
+/// Timestamps must be non-decreasing — Python sorts before the call — and
+/// accumulation is checked, so an overflowing bucket raises instead of
+/// wrapping. Bucket keys floor (`div_euclid`), matching Python's `//`.
+#[pyfunction]
+fn signed_flow_buckets<'py>(
+    py: Python<'py>,
+    ts_ns: PyReadonlyArray1<'py, i64>,
+    size_ticks: PyReadonlyArray1<'py, i64>,
+    side: PyReadonlyArray1<'py, i8>,
+    valid: PyReadonlyArray1<'py, bool>,
+    bucket_ns: i64,
+) -> PyResult<(
+    Bound<'py, PyArray1<i64>>,
+    Bound<'py, PyArray1<i64>>,
+    Bound<'py, PyArray1<i64>>,
+    Bound<'py, PyArray1<i64>>,
+    Bound<'py, PyArray1<bool>>,
+)> {
+    let ts = ts_ns.as_array();
+    let size = size_ticks.as_array();
+    let direction = side.as_array();
+    let ok = valid.as_array();
+    let n = ts.len();
+    if size.len() != n || direction.len() != n || ok.len() != n {
+        return Err(PyValueError::new_err(
+            "signed flow inputs must have the same length",
+        ));
+    }
+    if bucket_ns <= 0 {
+        return Err(PyValueError::new_err("bucket_ns must be positive"));
+    }
+
+    let mut starts: Vec<i64> = Vec::new();
+    let mut buy: Vec<i64> = Vec::new();
+    let mut sell: Vec<i64> = Vec::new();
+    let mut count: Vec<i64> = Vec::new();
+    let mut previous: Option<i64> = None;
+
+    for i in 0..n {
+        let t = ts[i];
+        if let Some(before) = previous {
+            if t < before {
+                return Err(PyValueError::new_err(format!(
+                    "timestamps must be non-decreasing: index {i} goes back from {before} to {t}"
+                )));
+            }
+        }
+        previous = Some(t);
+        if !ok[i] {
+            continue;
+        }
+        let signed_side = direction[i];
+        if !(-1..=1).contains(&signed_side) {
+            return Err(PyValueError::new_err(format!(
+                "side codes must be -1, 0 or 1: index {i} is {signed_side}"
+            )));
+        }
+        let ticks = size[i];
+        if ticks < 0 {
+            return Err(PyValueError::new_err(format!(
+                "sizes must be non-negative ticks: index {i} is {ticks}"
+            )));
+        }
+        let start = t
+            .div_euclid(bucket_ns)
+            .checked_mul(bucket_ns)
+            .ok_or_else(|| {
+                PyOverflowError::new_err(format!("bucket start overflows i64 at index {i}"))
+            })?;
+        if starts.last().copied() != Some(start) {
+            starts.push(start);
+            buy.push(0);
+            sell.push(0);
+            count.push(0);
+        }
+        let bucket = starts.len() - 1;
+        count[bucket] = count[bucket]
+            .checked_add(1)
+            .ok_or_else(|| PyOverflowError::new_err("trade count overflows i64"))?;
+        let sums = if signed_side > 0 {
+            &mut buy
+        } else if signed_side < 0 {
+            &mut sell
+        } else {
+            continue;
+        };
+        sums[bucket] = sums[bucket].checked_add(ticks).ok_or_else(|| {
+            PyOverflowError::new_err(format!("side volume overflows i64 at index {i}"))
+        })?;
+    }
+
+    // `buy + sell > 0` in the desk; written as two comparisons so the check
+    // itself cannot overflow.
+    let has_signed: Vec<bool> = buy
+        .iter()
+        .zip(&sell)
+        .map(|(b, s)| *b > 0 || *s > 0)
+        .collect();
+
+    Ok((
+        PyArray1::from_vec(py, starts),
+        PyArray1::from_vec(py, buy),
+        PyArray1::from_vec(py, sell),
+        PyArray1::from_vec(py, count),
+        PyArray1::from_vec(py, has_signed),
+    ))
+}
+
 #[pymodule]
 fn hedgefund_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(barrier_labels, module)?)?;
-    module.add_function(wrap_pyfunction!(quant_ensemble_signals, module)?)
+    module.add_function(wrap_pyfunction!(quant_ensemble_signals, module)?)?;
+    module.add_function(wrap_pyfunction!(signed_flow_buckets, module)?)
 }

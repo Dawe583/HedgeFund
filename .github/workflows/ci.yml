@@ -99,13 +99,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.2.0
-      - name: Build and verify Pi wheel
+      - name: Build Pi wheel against manylinux glibc
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: backend/native
+          target: aarch64
+          manylinux: '2_28'
+          maturin-version: '1.9.6'
+          args: --release --locked --interpreter /opt/python/cp312-cp312/bin/python --out dist
+      - name: Verify Pi wheel
         run: |
           uv sync --locked --dev --group research
           out="$RUNNER_TEMP/linux-arm64"
-          uvx --from maturin==1.9.6 --with ziglang==0.14.1 maturin build --release --locked --zig \
-            --compatibility manylinux_2_28 --manifest-path native/Cargo.toml \
-            --interpreter .venv/bin/python --out "$out"
+          mkdir -p "$out"
+          cp native/dist/*.whl "$out/"
           uv pip install --python .venv/bin/python --no-deps "$out"/*.whl
           .venv/bin/python -c 'from hedgefund_native import signed_flow_buckets'
           .venv/bin/python -m pytest -q tests_trading/test_native_flow.py \

@@ -33,6 +33,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 [[ "$host" =~ ^[a-zA-Z0-9][a-zA-Z0-9._@-]*$ ]] || fail "invalid SSH host"
+if [ -n "$artifact" ]; then
+  artifact=$(cd "$artifact" && pwd) || fail "invalid artifact directory"
+fi
 
 cd "$(dirname "$0")/.."
 [ -d backend ] && [ -d frontend ] || fail "not in the HedgeFund repo"
@@ -41,7 +44,7 @@ git fetch origin main -q || fail "could not verify origin/main"
 head_sha=$(git rev-parse HEAD)
 remote_sha=$(git rev-parse FETCH_HEAD)
 [ "$head_sha" = "$remote_sha" ] || fail "HEAD is not origin/main — push the exact commit first"
-short=$(git rev-parse --short HEAD)
+short=$(git rev-parse --short "$head_sha")
 say "gate: shipping exact origin/main commit $short"
 
 if [ "$dry_run" -eq 1 ]; then
@@ -49,13 +52,13 @@ if [ "$dry_run" -eq 1 ]; then
   echo "    target: $host:~/.local/share/hedgefund-releases/$short"
   echo "    archive: exact source revision excluding backend/data + verified cloud artifacts"
   echo "    state: separate release venv; no runtime files copied"
-  echo "    verify: release smoke tests, symlink switch, web health check with rollback"
+  echo "    verify: release smoke tests"
+  echo "    web: switch, health check, rollback on failure"
   echo "    engines: unchanged"
   exit 0
 fi
 
 [ -n "$artifact" ] || fail "--artifact-dir must contain the exact revision's cloud artifacts"
-artifact=$(cd "$artifact" && pwd) || fail "invalid artifact directory"
 for lane in frontend linux-arm64; do
   dir="$artifact/$lane"
   [ -f "$dir/revision" ] && [ "$(cat "$dir/revision")" = "$head_sha" ] || fail "$lane artifact revision mismatch"
@@ -81,14 +84,16 @@ ssh $ssh_opts "$host" "set -e; test ! -e $releases/$short && test ! -e $releases
   fail "could not create the remote release staging directory"
 }
 
-git archive HEAD -- . ':!backend/data' | ssh $ssh_opts "$host" "tar -x -C $releases/.incoming-$short" \
+git archive "$head_sha" -- . ':!backend/data' | ssh $ssh_opts "$host" "tar -x -C $releases/.incoming-$short" \
   || fail "git archive transfer failed; no symlink was moved"
 ssh $ssh_opts "$host" "mkdir -p $releases/.incoming-$short/frontend/dist && tar -xz -C $releases/.incoming-$short/frontend/dist" \
   < "$artifact/frontend/frontend.tar.gz" || fail "frontend artifact transfer failed; no symlink was moved"
 scp -q $ssh_opts "$wheel" "$host:$releases/.incoming-$short/" || fail "native wheel transfer failed"
 printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$head_sha" | ssh $ssh_opts "$host" "cat > $releases/.incoming-$short/.deployed-sha"
-ssh $ssh_opts "$host" "mv $releases/.incoming-$short $releases/$short" \
-  || fail "could not promote the staged release directory; no symlink was moved"
+# Build the venv at its final path. Never point any service at this path
+# until the smoke test has finished.
+ssh $ssh_opts "$host" "mv -T $releases/.incoming-$short $releases/$short" \
+  || fail "could not move the staged release directory; no symlink was moved"
 
 say "prepare: venv and smoke tests"
 ssh $ssh_opts "$host" "bash -s" -- "$short" <<'REMOTE'

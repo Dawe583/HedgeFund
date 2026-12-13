@@ -439,12 +439,13 @@ def test_validate_grid_batches_cells_and_honors_timeframe_overrides(monkeypatch,
     assert all(line["verdict"] == "untestable" for line in lines)
 
 
-def test_validate_grid_continues_after_a_cell_error(monkeypatch, capsys):
+@pytest.mark.parametrize("error", [RuntimeError, SystemExit])
+def test_validate_grid_continues_after_a_cell_error(monkeypatch, capsys, error):
     from trading import research
 
     def fake_validate_strategy(**kwargs):
         if kwargs["symbol"] == "ETHUSDT":
-            raise RuntimeError("boom")
+            raise error("boom")
         return {"symbol": kwargs["symbol"], "verdict": "untestable", "trades": 0, "validation_id": 1}
 
     monkeypatch.setattr(research, "validate_strategy", fake_validate_strategy)

@@ -1297,6 +1297,8 @@ def cmd_validate_grid(args: argparse.Namespace) -> int:
     """
     bots = [x.strip() for x in args.bots.split(",") if x.strip()]
     symbols = [canonical_symbol(x.strip()) for x in args.symbols.split(",") if x.strip()]
+    if not bots or not symbols:
+        raise SystemExit("validate-grid requires at least one bot and symbol")
     unknown = sorted(set(bots) - set(STRATEGIES))
     if unknown:
         raise SystemExit(f"unknown bots {unknown!r}; choices: {sorted(STRATEGIES)}")
@@ -1334,7 +1336,7 @@ def cmd_validate_grid(args: argparse.Namespace) -> int:
                     "trades": payload["trades"],
                     "validation_id": payload["validation_id"],
                 }
-            except Exception as exc:  # one failed cell must not erase the rest of the grid's evidence
+            except (Exception, SystemExit) as exc:  # validate_core uses SystemExit for missing tapes
                 errors += 1
                 row = {"bot": bot, "symbol": symbol, "timeframe": tf, "error": str(exc)[:300]}
             print(json.dumps(row, default=str), flush=True)

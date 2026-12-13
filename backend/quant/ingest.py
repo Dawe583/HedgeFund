@@ -24,7 +24,7 @@ from quant import cross_section, features, providers, store, universe
 log = logging.getLogger("quant.ingest")
 
 UNIVERSE = [s.strip() for s in os.getenv(
-    "QUANT_UNIVERSE", "BTC-USD,ETH-USD,SOL-USD,NVDA,MSFT,AAPL,SPY,GLD,xyz:GOLD,xyz:NVDA,xyz:SP500"
+    "QUANT_UNIVERSE", "BTC-USD,ETH-USD,SOL-USD,NVDA,MSFT,AAPL,SPY,GLD,xyz:GOLD,xyz:NVDA,xyz:SP500,xyz:SILVER,xyz:XYZ100"
 ).split(",") if s.strip()]
 MACRO = ["DGS10", "DGS2", "VIXCLS", "CPIAUCSL"]
 MACRO_YAHOO = {"^VIX": "VIX", "^TNX": "US10Y", "EURUSD=X": "EURUSD"}

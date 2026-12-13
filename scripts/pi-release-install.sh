@@ -167,6 +167,23 @@ scaledown_unit hedgefund-scaledown-events.service scaledown_events 1800
 scaledown_unit hedgefund-scaledown-filings.service scaledown_filings 3600
 scaledown_unit hedgefund-scaledown-postmortem.service scaledown_postmortem 3600
 
+# Run the sidecar-aware backup from the release, not the mutable state checkout.
+cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-paper-backup.service
+[Unit]
+Description=Local SQLite snapshots for all HedgeFund paper books
+
+[Service]
+Type=oneshot
+User=$USER
+UMask=0077
+Nice=19
+IOSchedulingClass=idle
+WorkingDirectory=$RELEASE_DIR/backend
+ExecStart=$PY -m app.backup --rotate-paper $HOME/hedgefund-paper-backups $STATE_BACKEND
+TimeoutStartSec=300
+UNIT
+sudo install -m 644 "$RELEASE_DIR/deploy/systemd/hedgefund-paper-backup.timer" /etc/systemd/system/
+
 # Research portal: static build from central docs+ledger, served on 5831.
 cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-portal-build.service
 [Unit]
@@ -264,7 +281,7 @@ PYEOF
     hedgefund-quant-ingest hedgefund-quant-ingest-fast hedgefund-market-data \
     hedgefund-scaledown-research hedgefund-scaledown-news hedgefund-scaledown-alerts \
     hedgefund-scaledown-digest hedgefund-scaledown-events hedgefund-scaledown-filings \
-    hedgefund-scaledown-postmortem hedgefund-portal hedgefund-portal-build.timer
+    hedgefund-scaledown-postmortem hedgefund-portal hedgefund-portal-build.timer hedgefund-paper-backup.timer
   systemctl --user enable --now hedgefund-engine-tradflow 2>/dev/null || \
     XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user enable --now hedgefund-engine-tradflow
   sudo systemctl restart hedgefund-web hedgefund-engine hedgefund-engine-crypto \

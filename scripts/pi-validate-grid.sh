@@ -28,6 +28,8 @@ timeout 7200 "$PY" -m trading.research validate-grid \
   --bot-timeframe fundingcarry=1h \
   --db "$RDB" --app-db "$ADB" || status=$?
 # Signed order flow is collected for HIP-3, not the Binance majors.
+timeout 900 "$PY" ../scripts/collect_trad_asset_quant.py --days 30 \
+  --db "$STATE/data/research.db" || status=$?
 timeout 1200 "$PY" -m trading.research validate-grid --bots tradflow \
   --symbols xyz:GOLD,xyz:SILVER,xyz:XYZ100 --timeframe 1h \
   --db "$RDB" --app-db "$ADB" || status=$?

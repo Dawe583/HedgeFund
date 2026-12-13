@@ -222,8 +222,12 @@ async def run_once(args) -> None:
     init_schema(engine)
     session = make_session_factory(engine)()
     try:
-        cot_rows = await fetch_cot_positioning()
-        log.info("COT positioning rows inserted=%d", upsert_series_points(session, cot_rows))
+        try:
+            cot_rows = await fetch_cot_positioning()
+        except (httpx.HTTPError, ValueError, IndexError) as exc:
+            log.warning("COT positioning failed: %s", exc)
+        else:
+            log.info("COT positioning rows inserted=%d", upsert_series_points(session, cot_rows))
         try:
             news_rows = await fetch_news_attention()
             log.info("news attention rows inserted=%d", upsert_series_points(session, news_rows))

@@ -1,0 +1,19 @@
+[Unit]
+Description=HedgeFund isolated Hyperliquid shadow capture
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/hedgefund-releases/current/backend
+ExecStart=%h/.local/share/hedgefund-releases/current/backend/.venv/bin/python -m trading.shadow_capture --root %h/.local/share/hedgefund-shadow --seconds 0 --min-free-mb 8192
+UMask=0077
+Restart=on-failure
+RestartSec=15s
+RestartPreventExitStatus=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

@@ -256,7 +256,7 @@ async def collect(capture, tick=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--seconds", type=int, default=60)
+    parser.add_argument("--seconds", type=int, default=60, help="collection duration; 0 runs until stopped")
     parser.add_argument("--publish-hour-ms", type=int, help="export one closed hour instead of collecting")
     parser.add_argument("--publish-closed", action="store_true",
                         help="export every closed hour in the window instead of collecting")
@@ -265,8 +265,8 @@ def main():
     parser.add_argument("--min-free-mb", type=int, default=1024,
                         help="stop capture when free space falls below this floor")
     args = parser.parse_args()
-    if args.seconds <= 0:
-        parser.error("seconds must be positive")
+    if args.seconds < 0:
+        parser.error("seconds must be nonnegative")
     if not 1 <= args.lookback_hours <= 96:
         parser.error("lookback-hours must be within 1-96")
     if args.min_free_mb <= 0:
@@ -287,7 +287,7 @@ def main():
 
             async def run():
                 try:
-                    async with asyncio.timeout(args.seconds):
+                    async with asyncio.timeout(args.seconds or None):
                         await collect(capture, tick)
                 except TimeoutError:
                     pass

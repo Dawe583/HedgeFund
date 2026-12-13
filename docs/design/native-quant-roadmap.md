@@ -150,9 +150,11 @@ at hour boundaries. Use `--publish-closed` for an explicit sweep or
 the digest is checked on consumption. A gap without any print or quote
 has no partition and must be reported as missing, never as zero activity.
 `--min-free-mb` stops collection at the disk floor; reserve headroom for
-an export. This is a local single-writer
-pilot, not distributed leader election. No automatic upload, provisioning,
-backfill, continuous supervision or import into canonical tables. A partial
+an export. An opt-in `deploy/systemd/hedgefund-shadow-capture.service` is
+provided for the release host's user manager. It is not installed or started
+by promotion. It stops on the disk floor and rate-limits reconnect process
+failures. This remains a local single-writer pilot, not distributed leader
+election. No automatic upload, backfill or import into canonical tables. A partial
 hour may be archived but is never certified. A successful capture exit
 indicates activity in all six subscriptions, not a complete tape.
 

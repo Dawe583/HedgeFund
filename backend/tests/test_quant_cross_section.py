@@ -24,6 +24,18 @@ def test_cross_section_ranks_latest_momentum(tmp_path):
     assert set(ranks) == {"BTC-USD", "ETH-USD", "SOL-USD"}
 
 
+def test_ranks_do_not_backdate_peers_or_break_ties_by_symbol(tmp_path):
+    path = tmp_path / "quant.db"
+    store.upsert_features([
+        _feature("BTC-USD", "momentum_20", 0.1, 200),
+        _feature("ETH-USD", "momentum_20", 0.1, 200),
+        _feature("SOL-USD", "momentum_20", 0.9, 100),
+    ], path)
+    assert {r["symbol"]: r["value"] for r in cross_section.compute(path)} == {
+        "BTC-USD": 0.5, "ETH-USD": 0.5,
+    }
+
+
 def test_health_uses_timeframe_thresholds(tmp_path):
     path = tmp_path / "quant.db"
     now = int(time.time())

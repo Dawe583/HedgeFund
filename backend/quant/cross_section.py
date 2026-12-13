@@ -8,6 +8,7 @@ them through the same as-of lookup as every other input.
 from __future__ import annotations
 
 from collections import defaultdict
+from math import isfinite
 from pathlib import Path
 
 from quant import store
@@ -24,28 +25,31 @@ def _rank(values: dict[str, float]) -> dict[str, float]:
     n = len(ordered)
     if n < 2:
         return {}
-    return {symbol: (i + 0.5) / n for i, (symbol, _) in enumerate(ordered)}
+    ranks = {}
+    start = 0
+    for i, (_, value) in enumerate(ordered):
+        if i and value != ordered[i - 1][1]:
+            start = i
+        ranks[value] = (start + i + 1) / (2 * n)
+    return {symbol: ranks[value] for symbol, value in ordered}
 
 
 def compute(path: Path | str | None = None) -> list[dict]:
-    latest: dict[tuple[str, str], dict] = defaultdict(dict)
+    cohorts = defaultdict(dict)
     with store.connect(path) as con:
         for row in con.execute(
             """select f.symbol,f.timeframe,f.ts,f.feature,f.value from features f
-               join (select symbol,timeframe,max(ts) as ts from features group by symbol,timeframe) x
-                 on f.symbol=x.symbol and f.timeframe=x.timeframe and f.ts=x.ts
+               join (select timeframe,max(ts) as ts from features group by timeframe) x
+                 on f.timeframe=x.timeframe and f.ts=x.ts
                where f.feature in ('momentum_20','volatility_20','funding_z')"""
         ):
-            key = (row["symbol"], row["timeframe"])
-            latest[key].setdefault("ts", int(row["ts"]))
-            latest[key].setdefault("values", {})[row["feature"]] = float(row["value"])
+            if row["value"] is not None and isfinite(row["value"]):
+                key = (row["timeframe"], int(row["ts"]), row["feature"])
+                cohorts[key][row["symbol"]] = row["value"]
     out = []
-    for timeframe in {key[1] for key in latest}:
-        for metric, feature in METRICS.items():
-            ranked = _rank({symbol: item["values"][metric] for (symbol, tf), item in latest.items()
-                            if tf == timeframe and metric in item["values"]})
-            for symbol, value in ranked.items():
-                item = latest[(symbol, timeframe)]
-                out.append({"symbol": symbol, "timeframe": timeframe, "ts": item["ts"],
-                            "feature": feature, "value": value, "version": "xs-v1"})
+    # Never stamp a newer peer's observation onto an older symbol.
+    for (timeframe, ts, metric), values in cohorts.items():
+        for symbol, value in _rank(values).items():
+            out.append({"symbol": symbol, "timeframe": timeframe, "ts": ts,
+                        "feature": METRICS[metric], "value": value, "version": "xs-v2"})
     return out

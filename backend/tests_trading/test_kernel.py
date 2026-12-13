@@ -141,6 +141,13 @@ def test_no_fill_precedes_the_bar_after_its_signal():
         assert t["exit_bar"] >= t["entry_bar"]
 
 
+@pytest.mark.parametrize("atr", [np.nan, np.inf, 0.0, -0.01])
+def test_unusable_atr_cannot_size_an_entry(atr):
+    df = build_features(_ohlcv(n=150))
+    df["atr_pct"] = atr
+    assert not run_kernel_backtest(df, AlwaysLong(), _CFG, "4h").trades
+
+
 def test_kernel_runs_are_deterministic():
     df = build_features(_ohlcv(n=400, seed=5))
     a = run_kernel_backtest(df, ScalpTrend(), _CFG, "4h")

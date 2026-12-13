@@ -78,6 +78,7 @@ from decimal import Decimal
 import pandas as pd
 
 from trading.backtest.engine import BTConfig, BTResult, BarsPerYear, _metrics
+from trading.bots.base import frame_scalar
 from trading.funding import Settlement, funding_coverage_issue, funding_schedule
 
 # pandas 3 keeps datetime64 in its creation unit (µs for date_range) instead
@@ -737,13 +738,6 @@ def _make_strategy_class():
             signal_frame = self._frame_source.frame_upto(sig_bar + 1)
             sig = self._strategy.signal(sig_bar, signal_frame)
 
-            atr_abs = 0.0
-            if sig is not None:
-                row = signal_frame.iloc[sig_bar]
-                atr_pct = row["atr_pct"]
-                if not (isinstance(atr_pct, float) and math.isnan(atr_pct)) and atr_pct > 0:
-                    atr_abs = float(atr_pct) * float(row["close"])
-
             # outcome bookkeeping for the signal recording seam: one closed
             # vocabulary (trading/models.py SignalRecord documents the words);
             # details carries the sizing chain for entered/vetoed emissions
@@ -771,12 +765,15 @@ def _make_strategy_class():
                     outcome = "in_position"
                 elif sig.confidence < cfg.confidence_min:
                     outcome = "below_confidence"
-                elif atr_abs <= 0:
-                    outcome = "no_atr"
                 else:
-                    entry = self._enter(sig.side, sig.confidence, sig.stop_atr, sig.tp_rr, sig_bar, atr_abs)
-                    outcome = entry["outcome"]
-                    details = entry["details"]
+                    atr_pct = float(frame_scalar(signal_frame, "atr_pct", sig_bar))
+                    atr_abs = atr_pct * float(frame_scalar(signal_frame, "close", sig_bar))
+                    if not math.isfinite(atr_abs) or atr_pct <= 0 or atr_abs <= 0:
+                        outcome = "no_atr"
+                    else:
+                        entry = self._enter(sig.side, sig.confidence, sig.stop_atr, sig.tp_rr, sig_bar, atr_abs)
+                        outcome = entry["outcome"]
+                        details = entry["details"]
             elif sig is not None and sig.side == "flat" and outcome is None:
                 # a flat emission with nothing to close: still a signal, and
                 # its no-op-ness is the honest outcome, never invisibility

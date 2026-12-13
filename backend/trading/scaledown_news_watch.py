@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 import scaledown_client
-from app import websearch
+from app import market, websearch
 
 ROOT = Path(__file__).resolve().parent.parent
 NOTES = Path(os.environ.get("SCALEDOWN_NEWS_NOTES", ROOT.parent / "docs" / "research" / "scaledown-news.md")).expanduser()
@@ -31,10 +31,14 @@ QUERIES = [
 def run_once(index: int) -> None:
     query = QUERIES[index % len(QUERIES)]
     found = websearch.search(query)
-    if found.failure:
-        body = f"search failed: {found.failure}"
+    if found.failure or not found.pages:
+        items = market._fetch_top_news(query)[:6]
+        body = "Google News RSS (headlines only)\n" + "\n".join(
+            f"- {item['title']} ({item['publisher']}, {item['publishedAt']}) {item['link']}"
+            for item in items
+        ) if items else "search failed: no RSS headlines or web pages"
     else:
-        pages = getattr(found, "pages", [])
+        pages = found.pages
         text = "\n\n".join(
             f"{page.title}\n{page.url}\n{page.excerpt}" for page in pages[:6]
         )

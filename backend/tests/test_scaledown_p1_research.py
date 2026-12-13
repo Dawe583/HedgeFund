@@ -175,7 +175,21 @@ def test_two_writers_keep_both_sections(tmp_path):
 # --- The events -------------------------------------------------------------
 
 
-def test_an_event_is_one_row_however_often_it_is_seen(enabled, monkeypatch):
+def test_news_watch_uses_sourced_headlines_without_openrouter(tmp_path, monkeypatch):
+    from trading import scaledown_news_watch as watch
+
+    notes = tmp_path / "news.md"
+    monkeypatch.setattr(watch, "NOTES", notes)
+    monkeypatch.setattr(watch.websearch, "search", lambda q: watch.websearch.Search(query=q, failure="offline"))
+    monkeypatch.setattr(watch.market, "_fetch_top_news", lambda q: [
+        {"title": "ETF flows", "link": "https://example.org/flows", "publisher": "Wire", "publishedAt": "Tue"}
+    ])
+    watch.run_once(0)
+    assert "ETF flows (Wire, Tue) https://example.org/flows" in notes.read_text()
+
+
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_an_event_is_one_row_however_often_it_is_seen(enabled, monkeypatch, wrapped):
     monkeypatch.setattr(
         events,
         "_fetch_news",
@@ -200,6 +214,11 @@ def test_an_event_is_one_row_however_often_it_is_seen(enabled, monkeypatch):
     )
     monkeypatch.setattr(scaledown_client, "classify", lambda text, labels, **kw: {"top_label": "high"})
 
+    if wrapped:
+        extract = scaledown_client.extract
+        monkeypatch.setattr(scaledown_client, "extract", lambda *a, **kw: {
+            "entities": [], "structured_result": extract(*a, **kw),
+        })
     first = events.run_once()
     second = events.run_once()
 

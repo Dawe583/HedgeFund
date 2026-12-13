@@ -212,6 +212,8 @@ def collect(query: str, limit: int = 8) -> list[dict]:
         if item.get("title")
     )
     answer = scaledown_client.extract(headlines, EVENT_SCHEMA, system=EVENT_SYSTEM)
+    if isinstance(answer, dict) and isinstance(answer.get("structured_result"), dict):
+        answer = answer["structured_result"]
     if isinstance(answer, dict):
         extracted = answer.get("events")
     else:

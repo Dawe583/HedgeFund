@@ -319,6 +319,7 @@ def test_restart_rearms_position_and_preserves_economics(tmp_path):
 
     if closed:
         trade_pos = closed[0]
+        assert trade_pos["signal_bar"] == 150
         # economics anchor to the ORIGINAL entry, not the rearm print
         assert trade_pos["entry_price"] == pytest.approx(original_entry, rel=1e-9)
         engine = make_engine(f"sqlite:///{db_path}")
@@ -334,6 +335,7 @@ def test_restart_rearms_position_and_preserves_economics(tmp_path):
         finally:
             s.close()
         assert len(trades) == 1
+        assert trades[0].signal_time.isoformat() == row["signal_time"]
         assert trades[0].exit_reason == trade_pos["exit_role"]
         assert trades[0].stop_loss_at_exit == pytest.approx(original_sl)
         assert trades[0].take_profit_at_exit == pytest.approx(original_tp)
@@ -357,7 +359,7 @@ def test_restart_rearms_position_and_preserves_economics(tmp_path):
         assert still_open["stop_loss"] == pytest.approx(original_sl, rel=1e-6)
         assert still_open["take_profit"] == pytest.approx(original_tp, rel=1e-6)
         # signal bar re-derived from the frame, not reset to now
-        assert still_open["signal_bar"] >= 0
+        assert still_open["signal_bar"] == 150
 
 
 def test_two_symbols_never_share_state(session_factory):

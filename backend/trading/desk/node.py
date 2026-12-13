@@ -1025,7 +1025,8 @@ class DeskNode:
                     stop_loss=row.stop_loss,
                     take_profit=row.take_profit,
                     confidence=row.confidence,
-                    signal_time=row.opened_at,
+                    # The signal precedes its fill; only legacy rows lack its timestamp.
+                    signal_time=row.signal_time or row.opened_at,
                     ledger_row_id=row.id,
                     entry_price=row.entry_price,
                     entry_ts_event=entry_ts,

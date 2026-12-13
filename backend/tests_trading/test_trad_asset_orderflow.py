@@ -85,6 +85,22 @@ def test_macro_context_never_uses_availability_from_the_future(tmp_path):
     session.close()
 
 
+def test_out_of_order_and_duplicate_bars_keep_their_own_availability_cutoff(tmp_path):
+    session = session_for(tmp_path)
+    release = dt.datetime(2026, 12, 7, 12)
+    upsert_series_points(session, [{
+        "series_key": "macro.rate.10y", "ts": release - dt.timedelta(days=1),
+        "available_time": release, "value": 5.0, "source": "test", "unit": "pct",
+    }])
+    times = pd.to_datetime([release, release, release - dt.timedelta(hours=1)], utc=True)
+    frame = pd.DataFrame({"close": [1, 2, 3]}, index=times)
+    out = attach_quant_context(frame, session, "xyz:GOLD")
+    assert out.index.equals(times)
+    assert out["macro_rate_10y"].iloc[:2].tolist() == [5, 5]
+    assert pd.isna(out["macro_rate_10y"].iloc[2])
+    session.close()
+
+
 def test_hyperliquid_perp_funding_is_attached_and_certified(tmp_path):
     session = session_for(tmp_path)
     start = dt.datetime(2026, 12, 1, 0)

@@ -252,7 +252,8 @@ def _merge_asof(frame: pd.DataFrame, series: pd.DataFrame, column: str) -> pd.Da
     if series.empty:
         frame[column] = pd.NA
         return frame
-    left = frame.reset_index().sort_values("open_time")
+    # Merge chronologically, then restore row positions (timestamps may repeat).
+    left = pd.DataFrame({"open_time": frame.index, "_row": range(len(frame))}).sort_values("open_time")
     merged = pd.merge_asof(
         left,
         series.sort_values("available_time"),
@@ -260,7 +261,7 @@ def _merge_asof(frame: pd.DataFrame, series: pd.DataFrame, column: str) -> pd.Da
         right_on="available_time",
         direction="backward",
     )
-    frame[column] = merged["value"].to_numpy()
+    frame[column] = merged.sort_values("_row")["value"].to_numpy()
     return frame
 
 

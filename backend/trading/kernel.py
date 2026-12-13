@@ -67,6 +67,19 @@ the venue still publishes no matching/funding priority inside that instant.
 The kernel trusts an already certified tape; research validation is the
 gatekeeper and falls back to the coarser fail-closed paths whenever the
 tape does not reconcile completely.
+
+Order failures are a risk fact (P0, 2026-12-12). A rearm the venue rejected
+or denied, a protective leg it refused, or a rearm that could not even build
+its order because the instrument cache had not loaded: each leaves the
+harness believing in a position the venue does not have, and the pre-repair
+shape recorded none of them. They now land on the existing rail-event tape
+as rail `order_failure` (decisions `rejected` / `denied` /
+`instrument_missing`, the desk's risk_events row rides the same hook) plus
+an error line, and they fail closed: an abandoned rearm drops its phantom
+pending position and latches entries until the next boot re-arms, a refused
+protective leg flags the open position `protective_failed` and reports its
+level. Nothing is retried and no order is invented — the trading economics
+of a run are exactly what they were.
 """
 
 from __future__ import annotations
@@ -603,6 +616,10 @@ def _make_strategy_class():
             # the wall's
             self._last_bar_close_s = 0.0
             self._rearm_halt_notified = False
+            # the fail-closed latch for a rearm the venue never accepted (see
+            # _abandon_rearm): entries stop while the kernel's position state
+            # is unknown, and the firing that set it is the explanation
+            self._order_failure = None
             from trading.rails import RailBook
 
             self._rails = RailBook(
@@ -657,17 +674,32 @@ def _make_strategy_class():
                     from nautilus_trader.model.enums import TimeInForce
 
                     instrument = self.cache.instrument(self.instrument_id)
-                    order = self.order_factory.market(
-                        self.instrument_id,
-                        pending_rearm["order_side"],
-                        instrument.make_qty(pending_rearm["qty"]),
-                        time_in_force=TimeInForce.GTC,
-                    )
-                    self._state.order_meta[str(order.client_order_id)] = pending_rearm["meta"]
-                    pending_rearm["pos"]["entry_order_id"] = str(order.client_order_id)
-                    self._pending_rearm = None
-                    self._rearm_halt_notified = False
-                    self.submit_order(order)
+                    if instrument is None:
+                        # the provider answered too late (or never): no order
+                        # can be built, and the old shape raised on the None
+                        # instrument inside on_bar — a dead bar handler with
+                        # no evidence. Fail closed and say so instead.
+                        self._abandon_rearm(
+                            "instrument_missing",
+                            {
+                                "ledger_row_id": pending_rearm["pos"].get("ledger_row_id"),
+                                "side": pending_rearm["meta"]["side"],
+                                "qty": pending_rearm["qty"],
+                                "instrument": str(self.instrument_id),
+                            },
+                        )
+                    else:
+                        order = self.order_factory.market(
+                            self.instrument_id,
+                            pending_rearm["order_side"],
+                            instrument.make_qty(pending_rearm["qty"]),
+                            time_in_force=TimeInForce.GTC,
+                        )
+                        self._state.order_meta[str(order.client_order_id)] = pending_rearm["meta"]
+                        pending_rearm["pos"]["entry_order_id"] = str(order.client_order_id)
+                        self._pending_rearm = None
+                        self._rearm_halt_notified = False
+                        self.submit_order(order)
             # the bar that closed is pushed into the frame source BEFORE any
             # evaluation — ordering is structural, never subscription luck
             self._frame_source.on_bar_close(bar)
@@ -830,10 +862,12 @@ def _make_strategy_class():
             is the signal bar's own. If the seeded history doesn't reach back
             that far, the position times out at the first opportunity — an
             honestly unknowable age, never a silently reset clock.
-            """
-            from nautilus_trader.model.enums import OrderSide, TimeInForce
 
-            instrument = self.cache.instrument(self.instrument_id)
+            Resolve the instrument at submission: the provider may still be
+            seeding its cache during boot.
+            """
+            from nautilus_trader.model.enums import OrderSide
+
             order_side = OrderSide.BUY if side == "long" else OrderSide.SELL
             meta = {
                 "side": side,
@@ -893,6 +927,28 @@ def _make_strategy_class():
                     self._state.on_rail_event(event)
                 except Exception:
                     self.log.exception("rail event hook failed — event kept in run state")
+
+        def _report_order_failure(self, decision: str, inputs: dict) -> dict:
+            """An order the venue never accepted is a risk fact, not a no-op
+            (P0, 2026-12-12). The firing rides the existing risk-event tape
+            (rail `order_failure`, so the desk writes its risk_events row with
+            no new write path), and the error line is the operator's visible
+            diagnostic where no desk hook exists — a backtest."""
+            self._emit_rail_event("order_failure", decision, inputs, self._last_bar_close_s)
+            self.log.error(f"order {decision} — {inputs}")
+            return {"decision": decision, **inputs}
+
+        def _abandon_rearm(self, decision: str, inputs: dict) -> None:
+            """A rearm that never became exposure. Fail closed: the kernel is
+            flat while the desk's ledger row is unreconciled, so a new entry
+            here would stack exposure on a position this process cannot see —
+            the latch vetoes every entry until the next boot re-arms (a
+            restart, not a retry; nothing is resubmitted here). The phantom
+            pending position is dropped because the kernel never opened it,
+            and no trade is invented: the rearm's economics never existed."""
+            self._order_failure = self._report_order_failure(decision, inputs)
+            self._pending_rearm = None
+            self._open_pos = None
 
         def _report_rail_highwater(self) -> None:
             """The rail peak is rail truth a restart must reconstruct
@@ -996,6 +1052,24 @@ def _make_strategy_class():
         ):
             from nautilus_trader.model.enums import ContingencyType, OrderSide, TimeInForce
 
+            # an unresolved order failure outranks the rails (P0, 2026-12-12):
+            # the kernel's position state is unknown — a rearm the venue never
+            # accepted, or an instrument the cache has not loaded — and a rail
+            # can only judge a book it can see. The veto rides the existing
+            # tape, so "why didn't it trade" keeps one answer surface.
+            failure = self._order_failure
+            if failure is not None:
+                veto = {
+                    "rail": "order_failure",
+                    "reason": failure["decision"],
+                    "inputs": dict(failure),
+                    "instrument": str(self.instrument_id),
+                    "side": side_str,
+                    "signal_bar": sig_bar,
+                }
+                self._veto_entry(veto)
+                return {"outcome": "veto:order_failure", "details": veto}
+
             # Layer 0 before sizing (design §6): the rails speak first — an
             # entry a rail refuses never becomes a quantity at all, and the
             # veto carries the rail's inputs as its explanation.
@@ -1023,6 +1097,10 @@ def _make_strategy_class():
                 liquidity_cap = cap_notional
                 qty_raw = min(qty_raw, cap_notional / close_k)
             instrument = self.cache.instrument(self.instrument_id)
+            if instrument is None:
+                veto = {"reason": "instrument_missing", "instrument": str(self.instrument_id)}
+                self._veto_entry(veto)
+                return {"outcome": "veto:instrument_missing", "details": veto}
             try:
                 qty = float(instrument.make_qty(qty_raw).as_decimal())
             except ValueError:
@@ -1346,6 +1424,21 @@ def _make_strategy_class():
             from nautilus_trader.model.enums import OrderSide, TimeInForce
 
             instrument = self.cache.instrument(self.instrument_id)
+            if instrument is None:
+                # no instrument, no protective order: the position is real
+                # exposure running naked, and it must say so rather than raise
+                # on the None instrument (the old shape killed on_bar here)
+                pos["protective_failed"] = self._report_order_failure(
+                    "instrument_missing",
+                    {
+                        "role": "protective",
+                        "ledger_row_id": pos.get("ledger_row_id"),
+                        "side": pos["side"],
+                        "qty": pos["qty"],
+                        "instrument": str(self.instrument_id),
+                    },
+                )
+                return
             qty = instrument.make_qty(pos["qty"])
             close_side = OrderSide.SELL if pos["side"] == "long" else OrderSide.BUY
             meta_base = {
@@ -1354,7 +1447,7 @@ def _make_strategy_class():
                 "qty": pos["qty"],
                 "confidence": pos["confidence"],
             }
-            child_ids = []
+            pos["child_order_ids"] = []
             for role, price, is_stop in (
                 ("stop", pos["stop_loss"], True),
                 ("take_profit", pos["take_profit"], False),
@@ -1388,9 +1481,9 @@ def _make_strategy_class():
                         reduce_only=True,
                     )
                 self._state.order_meta[str(order.client_order_id)] = {**meta_base, "role": role}
+                # A denial can arrive synchronously inside submit_order.
+                pos["child_order_ids"].append(str(order.client_order_id))
                 self.submit_order(order)
-                child_ids.append(str(order.client_order_id))
-            pos["child_order_ids"] = child_ids
 
         def _cancel_sibling_protective(self, pos: dict, filled_role: str) -> None:
             """After a protective leg fills, its sibling must not survive —
@@ -1499,7 +1592,64 @@ def _make_strategy_class():
             self._state.adjudicated_order_ids.add(str(event.client_order_id))
 
         def on_order_rejected(self, event):
-            self._state.adjudicated_order_ids.add(str(event.client_order_id))
+            oid = str(event.client_order_id)
+            self._state.adjudicated_order_ids.add(oid)
+            # a rejected order is terminal — any cancel still traveling the
+            # chain is dead on arrival whether or not its rejection is seen
+            self._state.pending_cancel_ids.discard(oid)
+            self._on_order_failure(oid, "rejected", event)
+
+        def on_order_denied(self, event):
+            # a denied order never reached the venue — terminal all the same,
+            # and it must adjudicate: an unadjudicated id stalls
+            # order_chain_drained() forever, which hangs the desk's replay gate
+            oid = str(event.client_order_id)
+            self._state.adjudicated_order_ids.add(oid)
+            self._on_order_failure(oid, "denied", event)
+
+        def _on_order_failure(self, oid: str, decision: str, event) -> None:
+            """Classify a rejected or denied order by the role it was
+            submitted for — the pre-repair shape only adjudicated the id, so
+            two live hazards were invisible:
+
+            - a REARM entry the venue refused left a phantom pending
+              position: no trade ever, no veto ever, every later signal
+              answered "in_position" while the desk's ledger still showed the
+              position. The rearm is abandoned and entries latch (fail closed,
+              never retried).
+            - a STOP/TAKE-PROFIT leg the venue refused left the position
+              open with no protective order at that level while the harness
+              recorded it as protected. The position is flagged unprotected
+              and the firing names the level; nothing is resubmitted, because
+              an invented replacement order would be a trading decision the
+              operator never made.
+
+            Every other role (entries, signal/timeout/kill exits) is reported
+            only: the position state stays whatever it is, which is the honest
+            record, and the firing is the evidence it was never silent."""
+            meta = self._state.order_meta.get(oid)
+            if meta is None:
+                return
+            pos = self._open_pos
+            role = meta.get("role")
+            inputs = {
+                "role": role,
+                "client_order_id": oid,
+                "reason": str(getattr(event, "reason", "") or ""),
+                "side": meta.get("side"),
+                "qty": meta.get("qty"),
+                "ledger_row_id": (pos or {}).get("ledger_row_id"),
+            }
+            if role == "rearm":
+                if pos is not None and pos.get("entry_order_id") == oid:
+                    self._abandon_rearm(decision, inputs)
+                else:
+                    self._report_order_failure(decision, inputs)
+            elif role in ("stop", "take_profit") and pos is not None and oid in pos["child_order_ids"]:
+                inputs["level"] = pos.get("stop_loss" if role == "stop" else "take_profit")
+                pos["protective_failed"] = self._report_order_failure(decision, inputs)
+            else:
+                self._report_order_failure(decision, inputs)
 
         def on_order_canceled(self, event):
             oid = str(event.client_order_id)

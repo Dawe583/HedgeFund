@@ -144,7 +144,13 @@ completeness. No synthetic sequence numbers or retrospective side inference.
 The stream does not guarantee redelivery. No data is auto-deleted.
 
 Read only Parquet files with a matching published JSON manifest and SHA-256.
-Re-export an affected hour after late arrivals. This is a local single-writer
+Collection sweeps the preceding 96 closed hours by default on startup and
+at hour boundaries. Use `--publish-closed` for an explicit sweep or
+`--publish-hour-ms` for an older hour. Only changed partitions are written;
+the digest is checked on consumption. A gap without any print or quote
+has no partition and must be reported as missing, never as zero activity.
+`--min-free-mb` stops collection at the disk floor; reserve headroom for
+an export. This is a local single-writer
 pilot, not distributed leader election. No automatic upload, provisioning,
 backfill, continuous supervision or import into canonical tables. A partial
 hour may be archived but is never certified. A successful capture exit

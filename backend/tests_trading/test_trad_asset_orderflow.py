@@ -101,6 +101,27 @@ def test_out_of_order_and_duplicate_bars_keep_their_own_availability_cutoff(tmp_
     session.close()
 
 
+def test_news_context_expires_at_same_boundary_in_replay_and_desk(tmp_path):
+    from trading.quant_data import make_quant_enrichment
+
+    session = session_for(tmp_path)
+    release = dt.datetime(2026, 12, 7, 12)
+    upsert_series_points(session, [{
+        "series_key": "news.gold.attention_24h", "ts": release,
+        "available_time": release, "value": 31.0, "source": "test", "unit": "count",
+    }])
+    stamps = pd.date_range(release - dt.timedelta(hours=1), periods=27, freq="h", tz="UTC")
+    enrich = make_quant_enrichment("xyz:GOLD", f"sqlite:///{tmp_path}/research.db")
+    out = attach_quant_context(pd.DataFrame({"close": 100}, index=stamps), session, "xyz:GOLD")
+    for i, stamp in enumerate(stamps):
+        value = enrich(stamp).get("news_attention_24h")
+        if i in (0, 26):
+            assert value is None and pd.isna(out.iloc[i]["news_attention_24h"])
+        else:
+            assert value == out.iloc[i]["news_attention_24h"] == 31
+    session.close()
+
+
 def test_hyperliquid_perp_funding_is_attached_and_certified(tmp_path):
     session = session_for(tmp_path)
     start = dt.datetime(2026, 12, 1, 0)

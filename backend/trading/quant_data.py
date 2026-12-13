@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from trading.models import QuantSeriesPoint
 
 FRED_BASE = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+NEWS_MAX_AGE = pd.Timedelta(hours=24)
 
 # Free FRED series covering rates, real rates, inflation expectations, money
 # market liquidity, credit, broad dollar, growth/inflation and labour macro.
@@ -248,7 +249,7 @@ def load_series_frame(session: Session, series_key: str) -> pd.DataFrame:
     )
 
 
-def _merge_asof(frame: pd.DataFrame, series: pd.DataFrame, column: str) -> pd.DataFrame:
+def _merge_asof(frame: pd.DataFrame, series: pd.DataFrame, column: str, *, max_age=None) -> pd.DataFrame:
     if series.empty:
         frame[column] = pd.NA
         return frame
@@ -260,6 +261,7 @@ def _merge_asof(frame: pd.DataFrame, series: pd.DataFrame, column: str) -> pd.Da
         left_on="open_time",
         right_on="available_time",
         direction="backward",
+        tolerance=max_age,
     )
     frame[column] = merged.sort_values("_row")["value"].to_numpy()
     return frame
@@ -285,7 +287,7 @@ def attach_quant_context(frame: pd.DataFrame, session: Session, symbol: str) -> 
             out = _merge_asof(out, load_series_frame(session, key), f"cot_{metric}")
         for metric in ("attention_24h", "sentiment"):
             key = f"news.{cot_asset}.{metric}"
-            out = _merge_asof(out, load_series_frame(session, key), f"news_{metric}")
+            out = _merge_asof(out, load_series_frame(session, key), f"news_{metric}", max_age=NEWS_MAX_AGE)
     upper = symbol.upper()
     if any(x in upper for x in ("GOLD", "SILVER")):
         asset_class = "precious_metal"
@@ -473,6 +475,8 @@ def make_quant_enrichment(symbol: str, research_db: str):
                 continue
             pos = int(np.searchsorted(times, key64, side="right") - 1)
             if pos >= 0:
+                if key.startswith("news.") and key64 - times[pos] > NEWS_MAX_AGE.to_timedelta64():
+                    continue
                 out[column] = float(values[pos])
         out.update(cache["flow"].get(naive.to_pydatetime(), {}))
         return out

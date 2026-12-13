@@ -11,4 +11,7 @@ Static site rendering the research program's evidence: every document in
 - Void rows: measurements invalidated by a documented engine defect render
   as `VOID*` — published, never deleted (incident doctrine).
 
-Deploys to Vercel on every push to main.
+Vercel's Git integration deploys main. GitHub Actions builds independently
+and checks the public index, ignoring only its generation minute. The Mac
+stages changed Pi measurements outside the checkout for review, never for
+automatic publication. Review the research-only rows before committing.

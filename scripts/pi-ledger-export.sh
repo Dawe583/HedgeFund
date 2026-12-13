@@ -7,7 +7,7 @@ set -eu
 DB="${1:-$HOME/HedgeFund/backend/data/research.db}"
 OUT="${2:-$HOME/HedgeFund/backend/data/ledger_snapshot.json}"
 python3 - "$DB" "$OUT" <<'PYEOF'
-import json, sqlite3, sys
+import datetime, json, os, sqlite3, sys
 db, out = sys.argv[1], sys.argv[2]
 conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
 try:
@@ -15,11 +15,11 @@ try:
     rows = conn.execute("SELECT * FROM search_ledger ORDER BY id").fetchall()
 finally:
     conn.close()
-payload = {"rows": [dict(zip(cols, r)) for r in rows]}
+payload = {"exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+           "rows": [dict(zip(cols, r)) for r in rows]}
 tmp = out + ".tmp"
 with open(tmp, "w") as fh:
     json.dump(payload, fh)
-import os
 os.replace(tmp, out)
 print(f"exported {len(rows)} rows")
 PYEOF

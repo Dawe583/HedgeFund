@@ -30,7 +30,7 @@ jobs:
           uvx --from maturin==1.9.6 maturin build --release --locked --manifest-path native/Cargo.toml --interpreter .venv/bin/python
           uv pip install --python .venv/bin/python --no-deps native/target/wheels/*.whl
           .venv/bin/python -c 'from hedgefund_native import barrier_labels'
-          .venv/bin/python -m pytest -q tests_trading/test_features.py tests_trading/test_hardening.py
+          .venv/bin/python -m pytest -q tests_trading/test_features.py tests_trading/test_hardening.py tests_trading/test_rust_quant.py
 
   l2-fill-tests:
     runs-on: ubuntu-latest
@@ -56,6 +56,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Lint
+        run: npm run lint
       - name: Type-check & build
         run: npm run build
       # Node's own runner strips the types itself: no test framework to install.

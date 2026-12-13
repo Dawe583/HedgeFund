@@ -1,19 +1,25 @@
 #!/bin/bash
-# Pull the Pi-exported ledger snapshot and redeploy the portal when it moved.
-# Keeps the Vercel evidence room on the Pi's live measurements without any
-# secret leaving the Mac: the Pi never sees a Vercel token, the Mac never
-# writes to the Pi. Install as a launchd job alongside portal-deploy.
-set -u
-REPO=/Users/dawe/Developer/HedgeFund
-SNAP="$REPO/backend/data/ledger_snapshot.json"
-TMP="${SNAP}.pi"
-rsync -qz --timeout=20 raspi:HedgeFund/backend/data/ledger_snapshot.json "$TMP" 2>/dev/null || exit 0
-if ! cmp -s "$TMP" "$SNAP" 2>/dev/null; then
-  mv "$TMP" "$SNAP"
-  cd "$REPO" && python3 portal/build.py >/dev/null 2>&1 || exit 0
-  VERCEL_TOKEN=$(python3 -c "import json; print(json.load(open('$HOME/Library/Application Support/com.vercel.cli/auth.json')).get('token',''))") \
-    python3 portal/deploy.py >> /tmp/portal-sync.log 2>&1
-  echo "$(date -u +%H:%M) synced+deployed pi ledger" >> /tmp/portal-sync.log
-else
-  rm -f "$TMP"
-fi
+# Pull into a private review area, never over an edited file in a public repo.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+cache="$HOME/Library/Caches/HedgeFund"
+mkdir -p "$cache"
+tmp=$(mktemp "$cache/ledger.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+rsync -qz --timeout=20 raspi:HedgeFund/backend/data/ledger_snapshot.json "$tmp"
+python3 - "$tmp" "$cache/ledger_snapshot.json" <<'PY'
+import json, os, subprocess, sys
+from pathlib import Path
+
+incoming, staged = map(Path, sys.argv[1:])
+rows = json.loads(incoming.read_text())["rows"]
+if not isinstance(rows, list) or not rows:
+    raise SystemExit("Invalid or empty research ledger")
+published = json.loads(subprocess.check_output(["git", "show", "HEAD:backend/data/ledger_snapshot.json"]))
+if rows != published["rows"]:
+    os.replace(incoming, staged)
+    print(f"Changed research evidence staged for review: {staged}")
+else:
+    print("Research rows unchanged")
+PY

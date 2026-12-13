@@ -2,7 +2,6 @@ import pytest
 
 from trading.shadow_tape import HOUR, replay
 
-
 GOLD = "xyz:GOLD"
 T = 480000 * HOUR
 

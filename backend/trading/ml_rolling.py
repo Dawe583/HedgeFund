@@ -77,7 +77,8 @@ def _walk(
     n = len(df)
     fwd_all = close.shift(-horizon) / close - 1.0
 
-    for pos in range(start, n):
+    pos = start
+    while pos < n:
         if model is None or pos - trained_through >= cadence:
             # fit on rows [pos-window-horizon, pos-horizon): labels for these
             # rows resolve strictly before pos — the embargo, structurally
@@ -85,23 +86,28 @@ def _walk(
             hi = pos - horizon
             train_slice = d.loc[(d.index >= df.index[lo]) & (d.index < df.index[hi])]
             if len(train_slice) < window // 2:
+                pos += 1
                 continue
             X = train_slice[FEATURES].values
             y = fwd_all.reindex(train_slice.index).values
             valid = np.isfinite(y)
             if valid.sum() < len(y) * 0.8:
+                pos += 1
                 continue
             model = HistGradientBoostingRegressor(max_iter=200, max_depth=3, learning_rate=0.06)
             model.fit(X[valid], y[valid])
             trained_through = pos
-        row = df.iloc[pos]
+        # A fitted estimator scores rows independently until the next retrain.
+        end = min(n, trained_through + max(1, cadence))
+        rows = df.iloc[pos:end][FEATURES]
         try:
-            x = [float(row[f]) for f in FEATURES]
-        except (KeyError, TypeError, ValueError):
-            continue
-        if not all(np.isfinite(x)):
-            continue
-        preds.iloc[pos] = float(model.predict([x])[0])
+            block = rows.to_numpy(dtype=float, na_value=np.nan)
+        except (TypeError, ValueError):
+            block = rows.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+        usable = np.isfinite(block).all(axis=1)
+        if usable.any():
+            preds.iloc[pos + np.flatnonzero(usable)] = model.predict(block[usable])
+        pos = end
     return preds, model, trained_through
 
 

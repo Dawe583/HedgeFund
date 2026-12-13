@@ -120,6 +120,42 @@ back ledgers, delete outstanding reservations or force-close positions.
 
 ## 2. TradFlow recovery
 
+### Shadow pilot (not the production projection)
+
+Use the locked backend environment on a local POSIX filesystem. Choose a
+private, dedicated directory outside the checkout, never a ledger path or
+network mount. The collector uses public Hyperliquid `trades` and `bbo`
+subscriptions; BBO is not an L2 history. From `backend/`:
+
+```sh
+uv run --no-sync python -m trading.shadow_capture --root "$SHADOW_ROOT" --seconds 300
+uv run --no-sync python -m trading.shadow_capture --root "$SHADOW_ROOT" --publish-hour-ms "$OPEN_MS"
+uv run --no-sync python ../scripts/tradflow_readiness.py --db "$RESEARCH_DB" --end "$END_UTC"
+```
+
+`OPEN_MS` is an already closed UTC hour's start in epoch milliseconds.
+`END_UTC` is the exclusive timezone-aware whole hour, e.g. `2026-12-13T16:00:00Z`.
+The two commands using `SHADOW_ROOT` can run concurrently. A host-local
+lock excludes a second writer and another serializes publication. SQLite
+commits one websocket message at a time. Raw rows retain duplicates, original
+decimal strings and venue timestamps; replay deduplicates by market, time
+and trade ID. The gap log records reconnect boundaries, not per-channel
+completeness. No synthetic sequence numbers or retrospective side inference.
+The stream does not guarantee redelivery. No data is auto-deleted.
+
+Read only Parquet files with a matching published JSON manifest and SHA-256.
+Re-export an affected hour after late arrivals. This is a local single-writer
+pilot, not distributed leader election. No automatic upload, provisioning,
+backfill, continuous supervision or import into canonical tables. A partial
+hour may be archived but is never certified. A successful capture exit
+indicates activity in all six subscriptions, not a complete tape.
+
+The diagnostic checks the **separate research store**, not the shadow
+archive. Exit 1 means missing count, volume, continuity or coverage evidence;
+exit 0 does not verify aggressor signs or authorize trading. Check the
+`last_evaluation` field in updated runner STATUS records for the actual
+strategy bar and reason. This precedes sizing, admission and fills.
+
 **2A - Prove input completeness.** The previous 96-hour sample had only
 68, 67 and 61 coverage-qualified hours for GOLD, SILVER and XYZ100.
 These are historical observations, not current status. For each market

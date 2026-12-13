@@ -256,6 +256,9 @@ def status_line(desk, started_monotonic: float) -> str:
                 "min_quantity": str(instrument.min_quantity),
             },
         }
+        evaluation = getattr(getattr(strat, "_strategy", None), "last_evaluation", None)
+        if evaluation is not None:
+            out["bots"][bot]["last_evaluation"] = evaluation
     return "STATUS " + json.dumps(out)
 
 # The watchdog distinguishes the two dead-feed shapes the soak measured

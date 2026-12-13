@@ -12,11 +12,14 @@
 See [sequence and estimates](plan.md) and [acceptance criteria](../docs/design/native-quant-roadmap.md).
 IDs are dependencies in execution order within each stage unless noted.
 
-- [ ] 1A Offline: replay duplicate, reconnect, missing-hour and out-of-order fixtures; freeze expected counts.
+- [x] 1A Offline: replay duplicate, reconnect, missing-hour and out-of-order fixtures; freeze expected counts.
+- [x] 1B pilot: isolate local trades/BBO capture, verify overlap replay, exclusive writer and immutable Parquet revisions.
 - [ ] 1B Extract one independent collector; validate archival replay and writer fencing on a private shadow stream.
 - [ ] 1C After physical power repair: verify stable power, backup service revision, restore and worker isolation.
 - [ ] 1D After 1B and 1C: rehearse and authorize coordinated paper rollout; check orders, heartbeats and rollback.
+- [x] 2A tooling: report four volume/count windows, signed coverage and individual gap reasons without asserting verified signs.
 - [ ] 2A Reconcile four consecutive 24h windows per market with official candles and event provenance.
+- [x] 2B tooling: expose last TradFlow signal evaluation bar and reason in runner status.
 - [ ] 2B Verify feature readiness, continuity and explicit no-trade reasons after a desk restart.
 - [ ] 3A Freeze matched ARM64/x86-64 benchmarks; identify the largest end-to-end cost.
 - [ ] 3B Run Rust shadow parity and reject any non-equivalent or uneconomic port.

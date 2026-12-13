@@ -196,6 +196,18 @@ def test_orderflow_bot_requires_signed_coverage():
         assert TradAssetOrderFlow().signal(len(df) - 1, df) is None
 
 
+def test_flow_diagnostic_tracks_current_decision_not_last_success():
+    bot = TradAssetOrderFlow()
+    df = flow_frame()
+    assert bot.signal(119, df).side == "long"
+    assert bot.last_evaluation == {"bar": "119", "reason": "signal_long"}
+    df.loc[119, "flow_delta_z"] = float("nan")
+    assert bot.signal(119, df) is None
+    assert bot.last_evaluation["reason"] == "unavailable:flow_delta_z"
+    assert bot.signal(10, df) is None
+    assert bot.last_evaluation == {"bar": "10", "reason": "warmup"}
+
+
 def test_orderflow_bot_absorption_signal():
     df = flow_frame(coverage=0.9)
     signal = TradAssetOrderFlow().signal(len(df) - 1, df)

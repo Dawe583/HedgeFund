@@ -13,10 +13,13 @@ paper-only until the normal Phase-A/B path validates a candidate.
 
 from __future__ import annotations
 
+import logging
 import math
 
 from trading.backtest.engine import Signal
 from trading.bots.base import BaseStrategy, frame_row
+
+log = logging.getLogger(__name__)
 
 
 def finite(value) -> float:
@@ -54,6 +57,11 @@ class TradAssetOrderFlow(BaseStrategy):
         self.stop_atr = float(stop_atr)
         self.tp_rr = float(tp_rr)
         self.paper_only = bool(paper_only)
+        self._last_evaluation = None
+
+    @property
+    def last_evaluation(self):
+        return self._last_evaluation
 
     def _macro_alignment(self, row, side: str) -> float:
         """Directional alignment in roughly z units; positive supports `side`.
@@ -121,33 +129,40 @@ class TradAssetOrderFlow(BaseStrategy):
         return adjustment
 
     def signal(self, i: int, df) -> Signal | None:
+        bar = None
+
+        def skip(reason):
+            self._last_evaluation = {"bar": bar, "reason": reason}
+
         try:
+            if 0 <= i < len(df):
+                bar = str(df.index[i])
             if i < 96 or i >= len(df):
-                return None
+                return skip("warmup" if 0 <= i < len(df) else "invalid_index")
             row = frame_row(df, i)
             required = (
                 "trade_intensity_z", "flow_delta_z", "flow_cvd_ratio", "range_pos",
                 "body_pct", "atr_pct", "signed_coverage",
             )
-            if any(key not in df.columns for key in required):
-                return None
-            values = {key: finite(row[key]) for key in required}
-            if any(not math.isfinite(value) for value in values.values()):
-                return None
+            values = {}
+            for key in required:
+                values[key] = finite(row.get(key))
+                if not math.isfinite(values[key]):
+                    return skip(f"unavailable:{key}")
             signed = finite(row.get("signed_volume"))
             coverage = values["signed_coverage"]
             if not math.isfinite(signed) or not self.coverage_min <= coverage <= 1.000001:
-                return None
+                return skip("signed_flow_or_coverage")
             intensity = values["trade_intensity_z"]
             delta_z = values["flow_delta_z"]
             cvd = values["flow_cvd_ratio"]
             position_in_range = values["range_pos"]
             body = values["body_pct"]
             if intensity < self.intensity_z_min or values["atr_pct"] <= 0:
-                return None
+                return skip("low_intensity" if intensity < self.intensity_z_min else "invalid_atr")
             spread_z = finite(row.get("book_spread_z"))
             if math.isfinite(spread_z) and spread_z > 2.0:
-                return None
+                return skip("wide_spread")
 
             close = finite(row.get("close"))
             vwap = finite(row.get("vwap_24"))
@@ -175,7 +190,7 @@ class TradAssetOrderFlow(BaseStrategy):
                 # Mean-reversion/absorption is structurally cleaner in a
                 # non-persistent series; missing Hurst is neutral, not a pass.
                 if side and math.isfinite(hurst) and hurst > 0.62:
-                    return None
+                    return skip("persistent_regime")
             else:
                 long_confirmed = (
                     signed > 0 and delta_z >= self.delta_z_min
@@ -196,28 +211,32 @@ class TradAssetOrderFlow(BaseStrategy):
                     side = "short"
                     conviction = abs(delta_z) + intensity + abs(cvd)
                 if side and math.isfinite(adx) and adx < 14:
-                    return None
+                    return skip("weak_trend")
                 if side and math.isfinite(hurst) and hurst < 0.42:
-                    return None
-                if side and math.isfinite(close) and math.isfinite(vwap):
-                    if (side == "long" and close < vwap) or (side == "short" and close > vwap):
-                        return None
+                    return skip("mean_reverting_regime")
+                if math.isfinite(close) and math.isfinite(vwap) and (
+                    (side == "long" and close < vwap) or (side == "short" and close > vwap)
+                ):
+                    return skip("vwap_disagrees")
 
             if side is None:
-                return None
+                return skip(f"no_{self.mode}")
             macro_alignment = self._macro_alignment(row, side)
             # A strongly adverse macro tape vetoes; a neutral/missing one does
             # not. This keeps macro as a risk overlay rather than the entry trigger.
             if self.macro_filter and macro_alignment < -1.25:
-                return None
+                return skip("macro_veto")
             confidence = 0.58 + 0.035 * conviction
             confidence += max(-0.06, min(0.06, 0.025 * macro_alignment))
             confidence += self._context_adjustment(row, side)
-            return Signal(
+            signal = Signal(
                 side=side,
                 confidence=round(max(0.45, min(0.88, confidence)), 3),
                 stop_atr=self.stop_atr,
                 tp_rr=self.tp_rr,
             )
+            self._last_evaluation = {"bar": bar, "reason": f"signal_{side}"}
+            return signal
         except Exception:
-            return None
+            log.exception("TradFlow evaluation failed at %s", bar)
+            return skip("evaluation_error")

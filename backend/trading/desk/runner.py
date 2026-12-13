@@ -208,6 +208,8 @@ def build_desk(args):
             control_session_factory=control_factory,
             research_db=f"sqlite:///{Path(args.research_db).expanduser().resolve()}",
         )
+        for state in desk.states.values():
+            state.entry_freeze_path = paper_dir.resolve().parents[1] / "FREEZE_NEW_ENTRIES"
         if os.getenv("TRADING_THREE_BOOK_BUDGET") == "1":
             from trading.desk.fund_budget import FundBudget
 
@@ -260,6 +262,8 @@ def status_line(desk, started_monotonic: float) -> str:
         evaluation = getattr(getattr(strat, "_strategy", None), "last_evaluation", None)
         if evaluation is not None:
             out["bots"][bot]["last_evaluation"] = evaluation
+        if state.entry_freeze_path is not None:
+            out["bots"][bot]["entry_freeze"] = strat.entry_freeze()
     return "STATUS " + json.dumps(out)
 
 # The watchdog distinguishes the two dead-feed shapes the soak measured

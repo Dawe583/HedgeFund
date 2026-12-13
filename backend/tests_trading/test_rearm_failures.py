@@ -290,6 +290,27 @@ def test_protective_acknowledgements_distinguish_both_legs_and_terminal_events()
     assert legs["stop"]["ts_event"] == 2_000
 
 
+def test_rollout_freeze_blocks_fresh_entries_without_blocking_rearm(tmp_path):
+    freeze = tmp_path / "FREEZE_NEW_ENTRIES"
+    freeze.touch()
+    strat, state, venue, bars, _ = _harness()
+    state.entry_freeze_path = freeze
+    for bar in bars[:4]:
+        strat._on_bar(bar)
+    assert state.vetoes and state.vetoes[-1]["rail"] == "entry_freeze"
+    assert not venue.submitted
+
+    recovering, recovery_state, broker, bars, frame = _harness()
+    recovery_state.entry_freeze_path = freeze
+    _rearm(recovering, frame)
+    recovering._on_bar(bars[0])
+    recovering._on_bar(bars[1])
+    [order] = broker.submitted
+    recovering.on_order_filled(_filled(order, broker.instrument, 100.0, int(bars[1].ts_init)))
+    assert set(recovering._open_pos["protective_orders"]) == {"stop", "take_profit"}
+    assert len(broker.submitted) == 3
+
+
 def test_rejected_protective_order_reports_the_position_unprotected():
     """The naked-position P0: the stop is refused, the position stays open
     and is flagged unprotected, the firing names the level — and no

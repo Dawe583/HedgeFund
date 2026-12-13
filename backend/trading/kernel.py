@@ -87,6 +87,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left, bisect_right
 from decimal import Decimal
+from pathlib import Path
 
 import pandas as pd
 
@@ -345,6 +346,7 @@ class HarnessRunState:
         # nothing, the desk wires the database row and the sentinel path.
         self.manual_halt_check = manual_halt_check
         self.halt_sentinel_path = halt_sentinel_path
+        self.entry_freeze_path: Path | None = None
         # the persisted per-bot drawdown-kill latch (kv `kill_tripped/<bot>`,
         # desk-wired; negative-control defect 2, 2026-11-28): consulted at
         # entry cadence ONLY while the in-memory latch says tripped, so the
@@ -984,6 +986,18 @@ def _make_strategy_class():
             if self._state.on_veto is not None:
                 self._state.on_veto(veto)
 
+        def entry_freeze(self) -> str | None:
+            path = self._state.entry_freeze_path
+            if path is None:
+                return None
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                return None
+            except OSError:
+                return "entry_freeze_unreadable"
+            return "entry_freeze"
+
         def _rail_entry_verdict(self, side_str: str, sig_bar: int) -> dict | None:
             """Layer-0 external halts + the RailBook verdict, evaluated BEFORE
             any sizing arithmetic (design §6: rails precede the order's
@@ -997,6 +1011,8 @@ def _make_strategy_class():
             if self._halt_sentinel_present():
                 return {**base, "rail": "halt_sentinel", "reason": "halt_sentinel",
                         "inputs": {"path": self._state.halt_sentinel_path}}
+            if reason := self.entry_freeze():
+                return {**base, "rail": "entry_freeze", "reason": reason, "inputs": {}}
             check = self._state.manual_halt_check
             if check is not None:
                 # fail-CLOSED: a manual kill-switch whose state cannot be read

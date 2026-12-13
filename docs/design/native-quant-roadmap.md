@@ -108,6 +108,13 @@ Rehearse an entry freeze that permits exits and rearm; a HALT sentinel
 can defer rearm and must not be repurposed or silently cleared. If no such
 freeze is available, implement and test it before changing workers.
 
+New Hyperliquid runners recognize `FREEZE_NEW_ENTRIES` in the shared
+runtime backend directory. It vetoes only new admissions, without canceling
+existing orders or blocking exits or rearm. Confirm it in each process's
+status. Older releases do not honor it: before the first adoption there
+must be no mixed running old/new workers. Verify protection and the pending
+ledger before unfreezing. This marker is independent of `HALT`.
+
 Enable `TRADING_THREE_BOOK_BUDGET=1` consistently on all three workers.
 Do not resume new entries during mixed versions. Inspect each process,
 fresh portfolio points, first closed bar per bot, unchanged original IDs

@@ -65,6 +65,27 @@ logout with `loginctl show-user dawe -p Linger`.
 
 ## Existing Pi release acceptance
 
+### Shared paper admission
+
+Set `TRADING_THREE_BOOK_BUDGET=1` on all three Hyperliquid workers together
+only on a complete three-book installation. Use the same local state root and
+service user. Verify the setting in each running process; a mixed rollout is
+not protected. The gate adds the existing gross, class and symbol limits to
+local checks. It measures absolute entry notional plus pending requests against
+summed realized portfolio equity, not live marked exposure or drawdown. It
+never resizes, exits or vetoes restart recovery. Missing, nonpositive or stale
+(over two minutes) equity blocks new entries.
+
+`data/paper_admissions.db` serializes checks and reservations. Successful ledger
+insertion releases a reservation. A crash or failed submission can leave one
+behind; `fund_unresolved_entry` is a reconciliation alarm. Inspect `pending`
+against all three ledgers and the original order trail with workers stopped.
+Do not expire reservations by age or restore a partial set of books and resume.
+Use the updated backup command: its completion marker requires the sidecar
+when present at capture. Copies are individually consistent, not simultaneous.
+
+### Release checks
+
 1. Record the exact deployed commit and effective working directory and command
    for web, Main, Crypto and TradFlow. Inspect installed unit locations with
    `systemctl show -p FragmentPath -p DropInPaths -p WorkingDirectory UNIT`

@@ -200,7 +200,7 @@ def build_desk(args):
         init_schema(control_engine)
         control_factory = make_session_factory(control_engine)
 
-        return build_hyperliquid_desk(
+        desk = build_hyperliquid_desk(
             specs=specs,
             session_factory=session_factory,
             feed_stale_after_s=args.stale_after,
@@ -208,6 +208,12 @@ def build_desk(args):
             control_session_factory=control_factory,
             research_db=f"sqlite:///{Path(args.research_db).expanduser().resolve()}",
         )
+        if os.getenv("TRADING_THREE_BOOK_BUDGET") == "1":
+            from trading.desk.fund_budget import FundBudget
+
+            for bot, state in desk.states.items():
+                state.desk_budget = FundBudget(paper_dir, bot, state.desk_budget)
+        return desk
     from trading.desk.live import build_production_desk, seed_drop_forming_bar
 
     return build_production_desk(

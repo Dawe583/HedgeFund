@@ -302,6 +302,9 @@ class DeskNode:
                 if event == "entry":
                     pos.update(self._measure_fill(spec, pos, pos["entry_fill"], "entry"))
                     pos["ledger_row_id"] = ledger.entry_opened(spec.bot, {"symbol": spec.symbol}, pos)
+                    budget = self.states[spec.bot].desk_budget
+                    if hasattr(budget, "committed"):
+                        budget.committed()
                     if spec.bot in self.funding_feeds:
                         # SQLite reuses a deleted max id; the closed row's funding must not carry over
                         self._clear_open_funding(spec)

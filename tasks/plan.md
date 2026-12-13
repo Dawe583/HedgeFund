@@ -50,6 +50,22 @@ four days from opening a ticket. Statistical sufficiency has no deadline.
 
 ## Working agreement
 
+Run tests, native builds, benchmarks and other heavy jobs in the dedicated
+Devin Cloud sandbox or CI, not on the owner's Mac. Use shell commands
+directly; no inference is needed for deterministic checks. Do not start
+redundant full suites from individual agents. Transfer only reviewed source
+files against the same base revision. Exclude books, snapshots and secrets.
+
+From `backend/` in the sandbox, `.venv/bin/python ../scripts/roadmap_loop.py`
+runs the allowlisted offline checks. Use repeated `--check 1A --check 1B`
+for focused checks or `--resume` after interruption on the same clean
+revision and environment. The checklist remains authoritative. Local
+`graphify-out/roadmap/graph.json` records dependency edges, acceptance
+status and separate check results; `history.jsonl` appends per-run evidence.
+No check authorizes release. Preserve these ignored files before retiring a
+sandbox. Stop on a missing prerequisite, fix one demonstrated cause at a
+time and do not repeat unchanged passing work.
+
 One integrator owns contracts, implementation and release. One independent
 reviewer checks failure modes and evidence; use a second only for disjoint
 fixture or documentation checks. No concurrent edits to the same paths.

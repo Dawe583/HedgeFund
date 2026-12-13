@@ -2,3 +2,7 @@
 - [x] Test macro and news fallback and point-in-time feature selection.
 - [x] Compare validation evidence and run regression checks.
 - [x] Verify the Pi baseline and recovery drill. Track post-push release checks in the deployment session.
+- [x] Verify CI and portal deployment status on the correct GitHub repository.
+- [x] Exercise shared paper limits and restart failure reporting with isolated books.
+- [x] Verify news event time alignment and report missing horizons.
+- [x] Check Vercel and cloud gates; verify final revision and deployed versions in the release session.

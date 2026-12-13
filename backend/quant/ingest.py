@@ -454,16 +454,22 @@ def run_fast(path: Path | str | None = None) -> dict[str, Any]:
 
 def ingest_features(path: Path | str | None = None) -> int:
     total = 0
+    observed = int(time.time())
+    intervals = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
     with store.connect(path) as con:
         pairs = con.execute("select distinct symbol,timeframe from bars").fetchall()
         for pair in pairs:
             symbol, timeframe = pair["symbol"], pair["timeframe"]
+            interval = intervals.get(timeframe)
+            if not interval:
+                continue
             rows = con.execute(
-                "select ts,open,high,low,close,volume from bars where symbol=? and timeframe=? "
-                "order by ts desc limit 120", (symbol, timeframe)
+                "select ts,open,high,low,close,volume from bars where symbol=? and timeframe=? and ts<=? "
+                "order by ts desc limit 120", (symbol, timeframe, observed - interval)
             ).fetchall()
             bars = [dict(row) for row in reversed(rows)]
-            cutoff = bars[-1]["ts"] if bars else 0
+            if not bars:
+                continue
             d_rows = con.execute(
                 "select * from derivatives where symbol=? order by ts desc limit 120",
                 (symbol,)).fetchall()
@@ -474,11 +480,14 @@ def ingest_features(path: Path | str | None = None) -> int:
             opt_rows = [dict(r) for r in con.execute(
                 "select * from options where symbol=? order by ts desc limit 500",
                 (symbol,)).fetchall()]
-            extra_ts = [int(r["ts"]) for r in derivatives + ob_rows + opt_rows if r.get("ts") is not None]
-            asof = max([int(bars[-1]["ts"])] + extra_ts) if bars else None
+            # A forming bar's eventual close must never be published at its open.
+            closed = int(bars[-1]["ts"]) + interval
+            extra_ts = [int(r["ts"]) for r in derivatives + ob_rows + opt_rows
+                        if r.get("ts") is not None and int(r["ts"]) <= observed]
+            asof = max([closed, *extra_ts])
             values = features.compute(bars, derivatives=derivatives, orderbook=ob_rows,
                                       options=opt_rows, asof=asof)
-            if bars and values:
+            if values:
                 total += store.upsert_features(features.rows(symbol, timeframe, asof, values), path)
     return total
 

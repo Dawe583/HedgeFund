@@ -27,6 +27,20 @@ def db(tmp_path, monkeypatch):
 # --- P0-P4 schema -----------------------------------------------------------
 
 
+def test_feature_snapshot_excludes_forming_bar_and_uses_close_time(db, monkeypatch):
+    monkeypatch.setattr(ingest.time, "time", lambda: 7500)
+    store.upsert_bars([
+        {"venue": "hyperliquid", "symbol": "BTC-USD", "timeframe": "1h", "ts": ts,
+         "open": price, "high": price, "low": price, "close": price, "volume": 1,
+         "trades": None, "source": "test", "ingested_at": "now"}
+        for ts, price in [(0, 100), (3600, 110), (7200, 999)]
+    ], db)
+    ingest.ingest_features(db)
+    rows = store.latest_features("BTC-USD", path=db)
+    assert {row["ts"] for row in rows} == {7200}
+    assert next(row["value"] for row in rows if row["feature"] == "close") == 110
+
+
 def test_macro_retains_successful_sources_when_one_fails(db, monkeypatch):
     def fred(series):
         if series == "DGS2":

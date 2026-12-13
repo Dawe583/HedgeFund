@@ -67,6 +67,9 @@ def copy_paper_books(directory: Path, state_root: Path) -> None:
     missing = [book for book, path in books.items() if not path.is_file()]
     if missing:
         raise SystemExit(f"paper backup refused: missing books: {', '.join(missing)}")
+    admissions = state_root / "data" / "paper_admissions.db"
+    if admissions.exists():
+        books = {"paper_admissions": admissions, **books}
     needed = 0
     for source in books.values():
         needed += source.stat().st_size
@@ -77,27 +80,39 @@ def copy_paper_books(directory: Path, state_root: Path) -> None:
     directory.mkdir(mode=0o700)
     for book, source in books.items():
         copy_database(directory / f"{book}.db", source=source)
-    (directory / "complete").touch(exist_ok=False)
+    with (directory / "complete").open("x") as marker:
+        if "paper_admissions" in books:
+            marker.write("paper_admissions\n")
 
 
 def restore_paper_drill(snapshot: Path, target: Path) -> None:
     """Reopen a complete generation in a new directory, never in a live book."""
     if not (snapshot / "complete").is_file():
         raise SystemExit("restore refused: snapshot has no complete marker")
-    for book in PAPER_BOOKS:
+    books = PAPER_BOOKS
+    marker = (snapshot / "complete").read_text().strip()
+    if marker == "paper_admissions":
+        books += ("paper_admissions",)
+    elif marker:
+        raise SystemExit("restore refused: unrecognized snapshot marker")
+    for book in books:
         if not (snapshot / f"{book}.db").is_file():
             raise SystemExit(f"restore refused: snapshot lacks {book}.db")
     target.mkdir(mode=0o700, exist_ok=False)
-    for book in PAPER_BOOKS:
+    for book in books:
         restored = target / f"{book}.db"
         copy_database(restored, source=snapshot / restored.name)
         with closing(sqlite3.connect(f"{restored.resolve().as_uri()}?mode=ro", uri=True)) as db:
             if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise SystemExit(f"restore failed integrity check: {book}")
+            if book == "paper_admissions":
+                pending = db.execute("SELECT count(*) FROM pending").fetchone()[0]
+                print(f"{book}: integrity ok; pending={pending}")
+                continue
             positions = db.execute("SELECT count(*) FROM open_positions").fetchone()[0]
             trades = db.execute("SELECT count(*) FROM trades").fetchone()[0]
             print(f"{book}: integrity ok; open_positions={positions}; trades={trades}")
-    (target / "complete").touch(exist_ok=False)
+    (target / "complete").write_text(marker)
 
 
 def rotate_paper_books(root: Path, state_root: Path, *, keep: int = 24) -> None:

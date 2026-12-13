@@ -191,6 +191,24 @@ def test_second_rotation_cannot_remove_an_active_stage(tmp_path):
     assert active.is_dir()
 
 
+def test_paper_admissions_survive_backup_and_missing_sidecar_fails_restore(tmp_path):
+    for folder in ("data", "data-crypto", "data-tradflow"):
+        path = tmp_path / folder / "hyperliquid-paper" / "desk.db"
+        path.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("CREATE TABLE open_positions (id); CREATE TABLE trades (id);")
+    with closing(sqlite3.connect(tmp_path / "data/paper_admissions.db")) as db:
+        db.executescript("CREATE TABLE pending (amount); INSERT INTO pending VALUES (27);")
+    snapshot = tmp_path / "snapshot"
+    backup.copy_paper_books(snapshot, tmp_path)
+    backup.restore_paper_drill(snapshot, tmp_path / "restored")
+    with closing(sqlite3.connect(tmp_path / "restored/paper_admissions.db")) as db:
+        assert db.execute("SELECT amount FROM pending").fetchall() == [(27,)]
+    (snapshot / "paper_admissions.db").rename(snapshot / "missing")
+    with pytest.raises(SystemExit, match="lacks paper_admissions"):
+        backup.restore_paper_drill(snapshot, tmp_path / "incomplete")
+
+
 def test_restore_drill_requires_complete_snapshot_and_new_destination(tmp_path):
     snapshot = tmp_path / "snapshot"
     snapshot.mkdir()

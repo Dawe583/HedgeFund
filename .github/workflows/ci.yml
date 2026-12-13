@@ -20,6 +20,16 @@ jobs:
         run: uv sync --locked --dev --group research
       - name: Run pytest
         run: uv run --locked --group research pytest -q
+      - name: Reproduce isolated synthetic replay
+        env:
+          PYTHONPATH: .
+        run: |
+          out="$RUNNER_TEMP/hedgefund-replay"
+          .venv/bin/python ../scripts/verify_cloud_replay.py --output-dir "$out" > "$RUNNER_TEMP/replay-first"
+          .venv/bin/python ../scripts/verify_cloud_replay.py --output-dir "$out" > "$RUNNER_TEMP/replay-second"
+          cmp "$RUNNER_TEMP/replay-first" "$RUNNER_TEMP/replay-second"
+          test "$(find "$out" -name '*.json' | wc -l)" -eq 1
+          python3 -c 'import glob,json,sys; r=json.load(open(glob.glob(sys.argv[1]+"/*.json")[0])); print(r["result_sha256"],len(r["trades"]))' "$out"
       - name: Test isolated Alphalens diagnostic
         run: >-
           uv run --locked --group research --with alphalens-reloaded==0.5.1
@@ -66,3 +76,48 @@ jobs:
         run: npm test
       - name: Test Vercel relays
         run: node --test ../deploy/vercel-relay.test.mjs
+      - name: Package verified frontend
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p "$RUNNER_TEMP/frontend"
+          cd "$RUNNER_TEMP/frontend"
+          tar -czf frontend.tar.gz -C "$GITHUB_WORKSPACE/frontend/dist" .
+          sha256sum frontend.tar.gz | cut -d ' ' -f 1 > frontend.tar.gz.sha256
+          printf '%s\n' "$GITHUB_SHA" > revision
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: frontend
+          path: ${{ runner.temp }}/frontend/
+          if-no-files-found: error
+
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Build and verify Pi wheel
+        run: |
+          uv sync --locked --dev --group research
+          out="$RUNNER_TEMP/linux-arm64"
+          uvx --from maturin==1.9.6 --with ziglang==0.14.1 maturin build --release --locked --zig \
+            --compatibility manylinux_2_28 --manifest-path native/Cargo.toml \
+            --interpreter .venv/bin/python --out "$out"
+          uv pip install --python .venv/bin/python --no-deps "$out"/*.whl
+          .venv/bin/python -c 'from hedgefund_native import signed_flow_buckets'
+          .venv/bin/python -m pytest -q tests_trading/test_native_flow.py \
+            tests_trading/test_rust_quant.py tests_trading/test_rearm_failures.py \
+            tests_trading/test_fund_budget.py tests/test_backup_command.py
+          .venv/bin/python ../scripts/benchmark_native_flow.py --events 200000 --repeat 9
+          cd "$out"
+          for wheel in *.whl; do sha256sum "$wheel" | cut -d ' ' -f 1 > "$wheel.sha256"; done
+          printf '%s\n' "$GITHUB_SHA" > revision
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: linux-arm64
+          path: ${{ runner.temp }}/linux-arm64/
+          if-no-files-found: error

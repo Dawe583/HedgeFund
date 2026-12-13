@@ -66,6 +66,23 @@ No check authorizes release. Preserve these ignored files before retiring a
 sandbox. Stop on a missing prerequisite, fix one demonstrated cause at a
 time and do not repeat unchanged passing work.
 
+## Release-only handoff
+
+After a successful CI run for the exact `origin/main` SHA, download its
+artifacts with `gh run download RUN_ID --dir ARTIFACT_DIR`. Use the verified
+`frontend` and `linux-arm64` directories with
+`scripts/pi-release-promote.sh --artifact-dir ARTIFACT_DIR`. A dry run does
+not run tests, build artifacts or touch Pi. Promotion stages source and
+artifacts, smoke-tests the Pi and switches only web. A different dependency
+lock requires a separately prepared Pi environment; it never compiles
+dependencies or Rust on Pi. Leave workers unchanged until the coordinated
+rollout and power/backup checks pass.
+
+For a budget-bounded sandbox replay, run from `backend/`:
+`PYTHONPATH=. .venv/bin/python ../scripts/verify_cloud_replay.py --output-dir /tmp/hf-replay`.
+The command replays only a seeded public synthetic fixture and refuses a
+changed result for an existing immutable run ID. It is not strategy evidence.
+
 One integrator owns contracts, implementation and release. One independent
 reviewer checks failure modes and evidence; use a second only for disjoint
 fixture or documentation checks. No concurrent edits to the same paths.

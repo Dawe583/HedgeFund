@@ -53,6 +53,8 @@ def test_hip3_case_and_orderflow_survive_candle_restage(tmp_path):
     assert row.symbol == "xyz:GOLD"
     assert row.signed_volume == 50.0
     assert row.buy_volume == 70.0
+    assert row.book_samples == 4
+    assert row.source == measured["source"]
 
     from trading.storage import load_candles_df
 

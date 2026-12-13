@@ -329,7 +329,12 @@ def upsert_orderflow_bars(
             "book_ask_depth", "book_samples", "source", "instrument_type",
         ):
             inserted_value = getattr(stmt.excluded, key)
-            if key in {
+            if key in {"book_samples", "source"}:
+                update[key] = case(
+                    (stmt.excluded.source == "hyperliquid_candles", getattr(OrderFlowBar, key)),
+                    else_=inserted_value,
+                )
+            elif key in {
                 "trade_count", "buy_volume", "sell_volume", "signed_volume", "signed_coverage", "book_imbalance",
                 "book_spread_bps", "book_micro_skew_bps", "book_bid_depth", "book_ask_depth",
             }:
@@ -365,6 +370,8 @@ def upsert_orderflow_bars(
                 else:
                     for key, value in row.items():
                         if key in {"symbol", "timeframe", "venue", "open_time"}:
+                            continue
+                        if key in {"book_samples", "source"} and row["source"] == "hyperliquid_candles":
                             continue
                         if value is None and key in {
                             "trade_count", "buy_volume", "sell_volume", "signed_volume", "signed_coverage", "book_imbalance",

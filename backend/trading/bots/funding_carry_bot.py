@@ -63,7 +63,7 @@ class FundingCarry(BaseStrategy):
         bit-identical rather than a faster approximation.
         """
         need_regime = FUNDING_COLUMN in df.columns and self.regime_column not in df
-        need_dev_z = self.dev_z_column not in df and {"close", "atr_pct"} <= set(df.columns)
+        need_dev_z = self.entry_dev > 0 and self.dev_z_column not in df and {"close", "atr_pct"} <= set(df.columns)
         if not need_regime and not need_dev_z:
             return df
         out = df.copy()
@@ -120,22 +120,8 @@ class FundingCarry(BaseStrategy):
             if regime is None:
                 return None
             close = float(frame_scalar(df, "close", i))
-            atr_pct = float(frame_scalar(df, "atr_pct", i)) if "atr_pct" in df else float("nan")
             if not (math.isfinite(close) and close > 0):
                 return None
-            atr_abs = atr_pct * close if math.isfinite(atr_pct) and atr_pct > 0 else close * 0.01
-
-            # deviation in ATR units from the rolling 24h mean — computed
-            # internally because the feature frame has no dev_z column; the
-            # funding bot is the only consumer and a feature for one consumer
-            # is premature abstraction
-            if self.dev_z_column in df:
-                dev_z = float(frame_scalar(df, self.dev_z_column, i))
-            else:
-                look = df["close"].iloc[max(0, i - 24): i + 1]
-                dev_z = 0.0
-                if len(look) >= 8 and atr_abs > 0:
-                    dev_z = (close - float(look.mean())) / atr_abs
             # wide protective stops: carry positions sit through noise — the
             # harvest accrues per settlement, not per tick. 4 ATR stop, no
             # take-profit: the exit is the regime, not a price target.
@@ -155,6 +141,13 @@ class FundingCarry(BaseStrategy):
             # deviation timing: enter only when price is stretched against
             # the intended side — the carry is the same, the entry is cheaper
             if self.entry_dev > 0:
+                if self.dev_z_column in df:
+                    dev_z = float(frame_scalar(df, self.dev_z_column, i))
+                else:
+                    atr_pct = float(frame_scalar(df, "atr_pct", i)) if "atr_pct" in df else float("nan")
+                    atr_abs = atr_pct * close if math.isfinite(atr_pct) and atr_pct > 0 else close * 0.01
+                    look = df["close"].iloc[max(0, i - 24): i + 1]
+                    dev_z = (close - float(look.mean())) / atr_abs if len(look) >= 8 and atr_abs > 0 else 0.0
                 if direction == -1 and dev_z < self.entry_dev:
                     return None  # short wants price stretched UP first
                 if direction == +1 and dev_z > -self.entry_dev:

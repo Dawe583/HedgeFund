@@ -27,6 +27,21 @@ def db(tmp_path, monkeypatch):
 # --- P0-P4 schema -----------------------------------------------------------
 
 
+def test_macro_retains_successful_sources_when_one_fails(db, monkeypatch):
+    def fred(series):
+        if series == "DGS2":
+            raise TimeoutError
+        return {"date": "2026-12-10", "value": 4.2}
+
+    monkeypatch.setattr(market, "fred_latest", fred)
+    monkeypatch.setattr(market, "ecb_latest", lambda *_: {"date": "2026-12-10", "value": 1.1})
+    monkeypatch.setattr(market, "get_history", lambda *_: [])
+    ingest.ingest_macro(db)
+    assert store.latest_macro("DGS10", path=db)[0]["value"] == 4.2
+    assert not store.latest_macro("DGS2", path=db)
+    assert store.latest_macro("EURUSD", path=db)[0]["source"] == "ecb"
+
+
 def test_the_new_tables_exist(db):
     with store.connect() as con:
         names = {r["name"] for r in con.execute("select name from sqlite_master where type='table'")}

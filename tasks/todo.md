@@ -1,0 +1,4 @@
+- [x] Restore all three paper snapshots into an isolated directory and check integrity.
+- [x] Test macro and news fallback and point-in-time feature selection.
+- [x] Compare validation evidence and run regression checks.
+- [x] Verify the Pi baseline and recovery drill. Track post-push release checks in the deployment session.

@@ -1310,6 +1310,7 @@ def _make_strategy_class():
             state.funding_cursor = cursor
 
         def on_order_filled(self, event):
+            self._protective_status(event, "fill_observed")
             oid = str(event.client_order_id)
             self._state.adjudicated_order_ids.add(oid)
             # a filled order is terminal — any cancel still traveling the
@@ -1448,6 +1449,7 @@ def _make_strategy_class():
                 "confidence": pos["confidence"],
             }
             pos["child_order_ids"] = []
+            pos["protective_orders"] = {}
             for role, price, is_stop in (
                 ("stop", pos["stop_loss"], True),
                 ("take_profit", pos["take_profit"], False),
@@ -1483,7 +1485,22 @@ def _make_strategy_class():
                 self._state.order_meta[str(order.client_order_id)] = {**meta_base, "role": role}
                 # A denial can arrive synchronously inside submit_order.
                 pos["child_order_ids"].append(str(order.client_order_id))
+                pos["protective_orders"][role] = {
+                    "id": str(order.client_order_id), "status": "submitted", "ts_event": None,
+                }
                 self.submit_order(order)
+
+        def _protective_status(self, event, status: str) -> None:
+            pos = self._open_pos
+            if pos is None:
+                return
+            oid = str(event.client_order_id)
+            for leg in pos.get("protective_orders", {}).values():
+                if leg["id"] == oid:
+                    # A duplicate acceptance must never resurrect a terminal leg.
+                    if status == "accepted" and leg["status"] not in ("submitted", "accepted"):
+                        return
+                    leg.update(status=status, ts_event=int(event.ts_event))
 
         def _cancel_sibling_protective(self, pos: dict, filled_role: str) -> None:
             """After a protective leg fills, its sibling must not survive —
@@ -1590,8 +1607,10 @@ def _make_strategy_class():
             # quiescence evidence for replay pacing: an accepted order is
             # adjudicated — the venue has it resting or is done with it
             self._state.adjudicated_order_ids.add(str(event.client_order_id))
+            self._protective_status(event, "accepted")
 
         def on_order_rejected(self, event):
+            self._protective_status(event, "rejected")
             oid = str(event.client_order_id)
             self._state.adjudicated_order_ids.add(oid)
             # a rejected order is terminal — any cancel still traveling the
@@ -1605,6 +1624,7 @@ def _make_strategy_class():
             # order_chain_drained() forever, which hangs the desk's replay gate
             oid = str(event.client_order_id)
             self._state.adjudicated_order_ids.add(oid)
+            self._protective_status(event, "denied")
             self._on_order_failure(oid, "denied", event)
 
         def _on_order_failure(self, oid: str, decision: str, event) -> None:
@@ -1652,6 +1672,7 @@ def _make_strategy_class():
                 self._report_order_failure(decision, inputs)
 
         def on_order_canceled(self, event):
+            self._protective_status(event, "canceled")
             oid = str(event.client_order_id)
             self._state.adjudicated_order_ids.add(oid)
             self._state.pending_cancel_ids.discard(oid)
@@ -1663,6 +1684,7 @@ def _make_strategy_class():
             self._state.pending_cancel_ids.discard(str(event.client_order_id))
 
         def on_order_expired(self, event):
+            self._protective_status(event, "expired")
             self._state.adjudicated_order_ids.add(str(event.client_order_id))
 
         def on_stop(self):

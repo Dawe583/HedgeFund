@@ -244,6 +244,7 @@ def status_line(desk, started_monotonic: float) -> str:
             "fills": len(state.fills),
             "positions": len(state.positions),
             "open_position": strat._open_pos is not None,
+            "protective_orders": (strat._open_pos or {}).get("protective_orders"),
             "open_funding_pnl": None
             if strat._open_pos is None
             else round(float(strat._open_pos.get("funding_pnl", 0.0)), 6),

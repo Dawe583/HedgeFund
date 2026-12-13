@@ -273,6 +273,23 @@ def _rearmed_with_protection():
     return strat, state, venue, stop, take_profit
 
 
+def test_protective_acknowledgements_distinguish_both_legs_and_terminal_events():
+    strat, _, _, stop, take_profit = _rearmed_with_protection()
+    legs = strat._open_pos["protective_orders"]
+    assert {leg["status"] for leg in legs.values()} == {"submitted"}
+    ack = SimpleNamespace(client_order_id=stop.client_order_id, ts_event=1_000)
+    strat.on_order_accepted(ack)
+    assert legs["stop"]["status"] == "accepted"
+    assert legs["take_profit"]["id"] == str(take_profit.client_order_id)
+    assert legs["take_profit"]["status"] == "submitted"
+    strat.on_order_accepted(SimpleNamespace(client_order_id=take_profit.client_order_id, ts_event=1_500))
+    assert {leg["status"] for leg in legs.values()} == {"accepted"}
+    strat.on_order_expired(SimpleNamespace(client_order_id=stop.client_order_id, ts_event=2_000))
+    strat.on_order_accepted(ack)
+    assert legs["stop"]["status"] == "expired"
+    assert legs["stop"]["ts_event"] == 2_000
+
+
 def test_rejected_protective_order_reports_the_position_unprotected():
     """The naked-position P0: the stop is refused, the position stays open
     and is flagged unprotected, the firing names the level — and no

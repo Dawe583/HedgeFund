@@ -18,6 +18,7 @@ IDs are dependencies in execution order within each stage unless noted.
 - [ ] 1B Extract one independent collector; validate archival replay and writer fencing on a private shadow stream.
 - [ ] 1C After physical power repair: verify stable power, backup service revision, restore and worker isolation.
 - [ ] 1D After 1B and 1C: rehearse and authorize coordinated paper rollout; check orders, heartbeats and rollback.
+- [x] 1D tooling: report individual protective-order acknowledgements and terminal events.
 - [x] 2A tooling: report four volume/count windows, signed coverage and individual gap reasons without asserting verified signs.
 - [ ] 2A Reconcile four consecutive 24h windows per market with official candles and event provenance.
 - [x] 2B tooling: expose last TradFlow signal evaluation bar and reason in runner status.
@@ -35,4 +36,5 @@ IDs are dependencies in execution order within each stage unless noted.
 - [ ] 6B Reproduce one local run in cloud twice; prove retry idempotence and output parity.
 - [x] 6B tooling: repeat a revision-pinned synthetic Nautilus replay in cloud without overwriting the receipt.
 - [ ] 7A Pre-register trials, untouched splits, costs and rejection criteria.
+- [x] 7A tooling: draft the prospective protocol before opening any holdout.
 - [ ] 7B Publish a reviewed, redacted verdict; require separate approval for paper changes.

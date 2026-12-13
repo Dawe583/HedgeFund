@@ -333,11 +333,8 @@ class TradingPosition(BaseModel):
     # Booked hourly funding accrued on this open position (from funding_open/<bot>
     # KV state matching this row id). Null when no funding has been booked.
     funding_pnl: float | None = None
-    # Mark evidence: the freshest research-store close for this symbol and
-    # when that bar opened — the same tape the kernel marks against. Null is
-    # missing evidence, never an invented price; marked_at makes staleness
-    # visible instead of silent. unrealized_pnl = (mark - entry) * qty * side
-    # — the exact arithmetic the kernel's rails measure at bar close.
+    # Hyperliquid books use timestamped venue marks; the default book uses
+    # research closes. Missing evidence leaves all three fields null.
     mark_price: float | None = None
     marked_at: dt.datetime | None = None
     unrealized_pnl: float | None = None
@@ -1032,24 +1029,15 @@ class TradingCarryBook(BaseModel):
 
 
 class TradingDeskSummary(BaseModel):
-    """The desk's marked PNL figures — the answer the positions blotter
-    cannot give row by row. realized_pnl is Σ closed-trade pnl (funding
-    included, the kernels' own increment); unrealized is the sum over open
-    positions marked against the freshest research-store close — the same
-    tape and arithmetic the kernels' rails measure at bar close.
-    equity_marked = initial_equity + realized + unrealized: the desk's total
-    marked value. Any position without mark evidence contributes nothing
-    and is counted in unmarked_positions — absence is reported, never
-    silently zeroed. initial_equity is the desk's configured starting
-    bankroll, so pnl_total = equity_marked - initial_equity is checkable
-    on the wire instead of re-derived in the UI."""
+    """Hyperliquid uses the book's portfolio points (including funding)
+    and fresh venue marks. Incomplete valuations have null totals."""
 
     positions_open: int
     unmarked_positions: int
-    initial_equity: float
-    realized_pnl: float
-    unrealized_total: float
-    equity_marked: float
-    pnl_total: float
+    initial_equity: float | None
+    realized_pnl: float | None
+    unrealized_total: float | None
+    equity_marked: float | None
+    pnl_total: float | None
     oldest_mark_at: dt.datetime | None
     newest_mark_at: dt.datetime | None

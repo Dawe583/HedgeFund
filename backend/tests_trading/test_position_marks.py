@@ -1,10 +1,49 @@
 """The positions blotter's mark enrichment: unrealized pnl is (mark - entry)
 x qty x side against the freshest research-store close — the kernel's own
 rails arithmetic. Missing candle evidence is null, never an invented price."""
-from contextlib import closing
+import datetime as dt
 import sqlite3
+from contextlib import closing
+
+from sqlalchemy.orm import Session
 
 from app.routers import trading as trading_router
+from quant import store
+from trading.models import EquityPoint, OpenPosition, init_schema, make_engine
+
+
+def test_paper_summary_uses_book_capital_funding_and_only_post_entry_venue_marks(tmp_path, monkeypatch):
+    now = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    path = tmp_path / "desk.db"
+    engine = make_engine(f"sqlite:///{path}")
+    init_schema(engine)
+    with Session(engine) as db:
+        db.add_all([
+            EquityPoint(bot="portfolio", ts=now - dt.timedelta(days=1), equity=7500),
+            EquityPoint(bot="portfolio", ts=now, equity=7504),
+            OpenPosition(bot="test", symbol="xyz:NVDA", side="short", qty=2, entry_price=100,
+                         opened_at=now - dt.timedelta(seconds=60), stop_loss=105, take_profit=80),
+        ])
+        db.commit()
+    engine.dispose()
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "quant.db")
+    with closing(sqlite3.connect(store.DB_PATH)) as con, con:
+        con.execute("create table funding(venue, source, symbol, ts, mark_price)")
+        for age, px in [(61, 99), (-3600, 120), (30, 90)]:
+            con.execute("insert into funding values ('hyperliquid','hyperliquid','xyz:NVDA',?,?)",
+                        (int(now.timestamp()) - age, px))
+            con.commit()
+            with closing(trading_router._read_paper_book(path)) as sessions:
+                book = next(sessions)
+                summary = trading_router.desk_summary(book)
+                position = trading_router.list_positions(book)[0]
+            if age != 30:
+                assert summary["unmarked_positions"] == 1
+                assert summary["equity_marked"] is position["mark_price"] is None
+    assert summary["initial_equity"] == 7500
+    assert summary["realized_pnl"] == 4
+    assert summary["equity_marked"] == 7524
+    assert position["unrealized_pnl"] == 20
 
 
 def _research_db(tmp_path, rows):

@@ -3004,9 +3004,7 @@ export interface paths {
         };
         /**
          * Desk Summary
-         * @description The marked PNL figures of the book. Empty/offline books answer with
-         *     zeroed positions and honest nulls — the figures are sums over evidence,
-         *     and missing evidence contributes nothing.
+         * @description Marked book PnL. Missing book or incomplete marks never imply a flat return.
          */
         get: operations["desk_summary_api_trading_desk_summary_get"];
         put?: never;
@@ -8909,37 +8907,28 @@ export interface components {
         };
         /**
          * TradingDeskSummary
-         * @description The desk's marked PNL figures — the answer the positions blotter
-         *     cannot give row by row. realized_pnl is Σ closed-trade pnl (funding
-         *     included, the kernels' own increment); unrealized is the sum over open
-         *     positions marked against the freshest research-store close — the same
-         *     tape and arithmetic the kernels' rails measure at bar close.
-         *     equity_marked = initial_equity + realized + unrealized: the desk's total
-         *     marked value. Any position without mark evidence contributes nothing
-         *     and is counted in unmarked_positions — absence is reported, never
-         *     silently zeroed. initial_equity is the desk's configured starting
-         *     bankroll, so pnl_total = equity_marked - initial_equity is checkable
-         *     on the wire instead of re-derived in the UI.
+         * @description Hyperliquid uses the book's portfolio points (including funding)
+         *     and fresh venue marks. Incomplete valuations have null totals.
          */
         TradingDeskSummary: {
             /** Equity Marked */
-            equity_marked: number;
+            equity_marked: number | null;
             /** Initial Equity */
-            initial_equity: number;
+            initial_equity: number | null;
             /** Newest Mark At */
             newest_mark_at: string | null;
             /** Oldest Mark At */
             oldest_mark_at: string | null;
             /** Pnl Total */
-            pnl_total: number;
+            pnl_total: number | null;
             /** Positions Open */
             positions_open: number;
             /** Realized Pnl */
-            realized_pnl: number;
+            realized_pnl: number | null;
             /** Unmarked Positions */
             unmarked_positions: number;
             /** Unrealized Total */
-            unrealized_total: number;
+            unrealized_total: number | null;
         };
         /**
          * TradingDivergenceDistribution

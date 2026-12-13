@@ -151,7 +151,9 @@ def _paper_books() -> schemas.OverviewPaper:
             if symbol not in marks:
                 marks[symbol] = _paper_mark(symbol, int(now.timestamp()))
             mark = marks[symbol]
+            opened = _paper_utc(opened_at)
             valid = (mark is not None and str(side).lower() in ("long", "short")
+                     and (opened is None or mark[1] >= opened.timestamp())
                      and all(isfinite(v) and v > 0 for v in (qty, entry)))
             if not valid:
                 unpriced += 1
@@ -161,7 +163,6 @@ def _paper_books() -> schemas.OverviewPaper:
                 mark_times.append(dt.datetime.fromtimestamp(ts, dt.UTC))
                 direction = 1 if str(side).lower() == "long" else -1
                 unrealized += (px - float(entry)) * float(qty) * direction
-            opened = _paper_utc(opened_at)
             if opened is None or window_start is None:
                 inputs_complete = False
             elif opened < window_start:

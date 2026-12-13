@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session, sessionmaker, undefer
 from sqlalchemy.pool import NullPool
 
 from app.trading_auth import require_write_token
+from app.routers.overview import PAPER_MARK_MAX_AGE, _paper_mark, _paper_utc
 from app.schemas_trading import (
     TradingCarryBook,
     ApproveRequest,
@@ -70,6 +71,7 @@ from trading.models import (
     BacktestRun,
     BacktestValidation,
     BotStatus,
+    EquityPoint,
     OpenPosition,
     RiskEvent,
     StrategyState,
@@ -160,6 +162,7 @@ def _read_paper_book(path: Path):
         poolclass=NullPool,
     )
     session = sessionmaker(bind=engine, expire_on_commit=False)()
+    session.info["hyperliquid"] = True
     try:
         yield session
     finally:
@@ -207,8 +210,15 @@ def _latest_mark(symbol: str) -> tuple[float, dt.datetime] | None:
     return float(row[0]), marked_at
 
 
-def _mark_fields(row: OpenPosition) -> tuple[float | None, dt.datetime | None, float | None]:
-    mark = _latest_mark(row.symbol)
+def _mark_fields(row: OpenPosition, paper_now: dt.datetime | None = None) -> tuple[float | None, dt.datetime | None, float | None]:
+    if paper_now is not None:
+        quote = _paper_mark(row.symbol, int(paper_now.timestamp()))
+        mark = (quote[0], dt.datetime.fromtimestamp(quote[1], dt.UTC)) if quote else None
+        opened = _paper_utc(row.opened_at)
+        if opened is None or (mark and mark[1] < opened):
+            return None, None, None
+    else:
+        mark = _latest_mark(row.symbol)
     if mark is None:
         return None, None, None
     price, at = mark
@@ -750,66 +760,58 @@ def list_positions(db: Session | None = Depends(get_chart_book_db)) -> list[dict
         return []
     now = dt.datetime.now(dt.UTC)
     return [
-        _position_payload(r, now, _open_funding_pnl(db, r), _mark_fields(r))
+        _position_payload(r, now, _open_funding_pnl(db, r), _mark_fields(r, now if db.info.get("hyperliquid") else None))
         for r in rows
     ]
 
 
 @router.get("/desk-summary", response_model=TradingDeskSummary)
 def desk_summary(db: Session | None = Depends(get_chart_book_db)) -> dict:
-    """The marked PNL figures of the book. Empty/offline books answer with
-    zeroed positions and honest nulls — the figures are sums over evidence,
-    and missing evidence contributes nothing."""
-    from trading.config import get_settings
-
+    """Marked book PnL. Missing book or incomplete marks never imply a flat return."""
     initial = float(get_settings().paper_equity_start)
+    now = dt.datetime.now(dt.UTC)
+    paper = db is not None and db.info.get("hyperliquid")
+    unavailable = dict(positions_open=0, unmarked_positions=0, initial_equity=None,
+                       realized_pnl=None, unrealized_total=None, equity_marked=None,
+                       pnl_total=None, oldest_mark_at=None, newest_mark_at=None)
     if db is None or not _tables_present(db):
-        return {
-            "positions_open": 0,
-            "unmarked_positions": 0,
-            "initial_equity": initial,
-            "realized_pnl": 0.0,
-            "unrealized_total": 0.0,
-            "equity_marked": initial,
-            "pnl_total": 0.0,
-            "oldest_mark_at": None,
-            "newest_mark_at": None,
-        }
+        return unavailable
     try:
-        realized = sum(t.pnl for t in db.execute(select(Trade)).scalars())
+        if paper:
+            # Each book records its own starting balance and booked funding.
+            db.connection().exec_driver_sql("BEGIN")
+            points = select(EquityPoint).where(EquityPoint.bot == "portfolio")
+            first = db.scalar(points.order_by(EquityPoint.ts, EquityPoint.id).limit(1))
+            latest = db.scalar(points.order_by(EquityPoint.ts.desc(), EquityPoint.id.desc()).limit(1))
+            initial = first.equity if first else None
+            stamp = _paper_utc(latest.ts) if latest else None
+            realized = (latest.equity - initial if stamp and initial is not None
+                        and 0 <= (now - stamp).total_seconds() <= PAPER_MARK_MAX_AGE else None)
+        else:
+            realized = sum(t.pnl for t in db.execute(select(Trade)).scalars())
         rows = db.execute(select(OpenPosition)).scalars().all()
     except OperationalError:
-        return {
-            "positions_open": 0,
-            "unmarked_positions": 0,
-            "initial_equity": initial,
-            "realized_pnl": 0.0,
-            "unrealized_total": 0.0,
-            "equity_marked": initial,
-            "pnl_total": 0.0,
-            "oldest_mark_at": None,
-            "newest_mark_at": None,
-        }
+        return unavailable
     unrealized = 0.0
     unmarked = 0
     marks: list[dt.datetime] = []
     for r in rows:
-        price, at, upnl = _mark_fields(r)
+        price, at, upnl = _mark_fields(r, now if paper else None)
         if upnl is None:
             unmarked += 1
         else:
             unrealized += upnl
             if at is not None:
                 marks.append(at)
-    equity = initial + realized + unrealized
+    pnl = realized + unrealized if realized is not None and not unmarked else None
     return {
         "positions_open": len(rows),
         "unmarked_positions": unmarked,
         "initial_equity": initial,
         "realized_pnl": realized,
-        "unrealized_total": unrealized,
-        "equity_marked": equity,
-        "pnl_total": realized + unrealized,
+        "unrealized_total": unrealized if not unmarked else None,
+        "equity_marked": initial + pnl if pnl is not None else None,
+        "pnl_total": pnl,
         "oldest_mark_at": _as_iso(min(marks)) if marks else None,
         "newest_mark_at": _as_iso(max(marks)) if marks else None,
     }

@@ -14,6 +14,7 @@ IDs are dependencies in execution order within each stage unless noted.
 
 - [x] 1A Offline: replay duplicate, reconnect, missing-hour and out-of-order fixtures; freeze expected counts.
 - [x] 1B pilot: isolate local trades/BBO capture, verify overlap replay, exclusive writer and immutable Parquet revisions.
+- [x] 1B tooling: add opt-in user service with a disk floor; no live process installed.
 - [ ] 1B Extract one independent collector; validate archival replay and writer fencing on a private shadow stream.
 - [ ] 1C After physical power repair: verify stable power, backup service revision, restore and worker isolation.
 - [ ] 1D After 1B and 1C: rehearse and authorize coordinated paper rollout; check orders, heartbeats and rollback.
@@ -25,10 +26,13 @@ IDs are dependencies in execution order within each stage unless noted.
 - [ ] 3B Run Rust shadow parity and reject any non-equivalent or uneconomic port.
 - [ ] 3C Exercise native artifact selection, fallback and rollback on both architectures.
 - [ ] 4A Version availability, revisions, freshness and source permissions; test future-data invariance.
+- [x] 4A tooling: expire RSS context at the same boundary in replay and the live feature adapter.
 - [ ] 4B Measure incremental information per source against a frozen baseline with costs.
 - [ ] 5A Reconcile marked risk, overlaps, stale inputs and pending orders against all three books.
+- [x] 5A tooling: report non-netted marked exposure and separate pending notional on isolated fixtures.
 - [ ] 5B Shadow stress scenarios and fault-inject admission races before any policy change.
 - [ ] 6A Provision only approved private compute and storage; test access isolation, budget stop and recovery.
 - [ ] 6B Reproduce one local run in cloud twice; prove retry idempotence and output parity.
+- [x] 6B tooling: repeat a revision-pinned synthetic Nautilus replay in cloud without overwriting the receipt.
 - [ ] 7A Pre-register trials, untouched splits, costs and rejection criteria.
 - [ ] 7B Publish a reviewed, redacted verdict; require separate approval for paper changes.

@@ -25,7 +25,7 @@ CHECKS = {
     "3C": "test_rust_quant",
     "4A": "test_trad_asset_orderflow",
     "4B": "test_news_event_study",
-    "5A": "test_position_marks",
+    "5A": "test_marked_risk",
     "5B": "test_fund_budget",
     "7B": "test_research",
 }

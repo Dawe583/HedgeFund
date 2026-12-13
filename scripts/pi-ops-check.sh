@@ -36,10 +36,15 @@ check_unit() {
   fi
 }
 
-for unit in hedgefund-web hedgefund-engine hedgefund-engine-crypto hedgefund-market-data hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer hedgefund-paper-backup.timer; do
+for unit in hedgefund-web hedgefund-engine hedgefund-engine-crypto hedgefund-market-data hedgefund-alerts.timer hedgefund-backup.timer hedgefund-paper-backup.timer; do
   check_unit "$unit"
 done
 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" check_unit hedgefund-engine-tradflow --user
+if systemctl is-active --quiet hedgefund-predictions.timer; then
+  check_unit hedgefund-predictions.timer
+else
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" check_unit hedgefund-scan-predictions.timer --user
+fi
 
 # --- web health -------------------------------------------------------------
 if curl -fsS -m 8 "http://localhost:$WEB_PORT/api/health" >/dev/null 2>&1; then

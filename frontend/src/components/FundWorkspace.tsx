@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { TradingVenue } from "../api/trading";
-import { FUND_VIEWS, downloadFile, entryExposure, percent, toCsv, type FundDestination, type FundView } from "./fundModel";
+import { engineEquityTile, stamp, FUND_VIEWS, downloadFile, entryExposure, percent, toCsv, type FundDestination, type FundView } from "./fundModel";
 import { useFundData, type FundData } from "./useFundData";
 import FundIcon from "./FundIcon";
 import FundJournal from "./FundJournal";
@@ -11,7 +11,6 @@ type Navigate = (destination: FundDestination) => void;
 const value = (n: number | null | undefined, currency: string) => n == null ? "—" : money(currency).format(n);
 const signed = (n: number | null | undefined, currency: string) => n == null ? "—" : `${n >= 0 ? "+" : ""}${value(n, currency)}`;
 const number = (n: number | undefined) => n == null ? "—" : n.toLocaleString();
-const stamp = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "Not recorded";
 
 function Panel({ kicker, title, action, children, className = "" }: { kicker?: string; title: string; action?: ReactNode; children: ReactNode; className?: string }) {
   return <section className={`fund-panel ${className}`}><div className="fund-panel-heading"><div>{kicker && <p className="fund-kicker">{kicker}</p>}<h2>{title}</h2></div>{action}</div>{children}</section>;
@@ -122,6 +121,7 @@ export default function FundWorkspace({ navigate }: { navigate: Navigate }) {
   // shown beside the total, never folded into ledger wealth.
   const bookEquities = paper ? [paper.main_equity, paper.crypto_equity, paper.tradflow_equity] : [];
   const bookEquity = paper && bookEquities.some(v => v != null) ? bookEquities.map(v => value(v, paper.currency)).join(" / ") : "—";
+  const engineTile = engineEquityTile(venue, equity, paper);
   const heading = FUND_VIEWS.find(v => v.key === view)!;
   const cashflow = data.cashflow;
   return <div className="fund-workspace">
@@ -141,7 +141,7 @@ export default function FundWorkspace({ navigate }: { navigate: Navigate }) {
             note={paper?.unpriced_positions ? `${number(paper.unpriced_positions)} without a fresh Hyperliquid mark` : "Main + crypto + TradFlow paper books"} />
           <Metric label="Equity by book" amount={bookEquity} note="Main / crypto / TradFlow" />
         </div>
-        <div className="fund-grid-4"><Metric accent label="Ledger net worth" amount={summary ? value(summary.net_worth, summary.base_currency) : "—"} note={summary ? `Statement as of ${summary.as_of ?? "not recorded"}` : "Awaiting the capital ledger"} /><Metric label="Engine equity · ledger DB" amount={equity?.available && equity.currency ? value(equity.value, equity.currency) : "—"} note={equity?.available ? `Shared-ledger engine reading · ${stamp(equity.as_of)}` : "No portfolio equity in the ledger DB"} /><Metric label="Liquid cash · ledger" amount={summary ? value(summary.cash_total, summary.base_currency) : "—"} note={summary ? `${summary.institutions} recorded institutions` : "No account data loaded"} /><Metric label="Open positions" amount={number(data.positions?.length)} note={`${venue === "hyperliquid" ? "Hyperliquid" : "Default"} execution book`} /></div>
+        <div className="fund-grid-4"><Metric accent label="Ledger net worth" amount={summary ? value(summary.net_worth, summary.base_currency) : "—"} note={summary ? `Statement as of ${summary.as_of ?? "not recorded"}` : "Awaiting the capital ledger"} /><Metric label={engineTile.label} amount={engineTile.amount} note={engineTile.note} /><Metric label="Liquid cash · ledger" amount={summary ? value(summary.cash_total, summary.base_currency) : "—"} note={summary ? `${summary.institutions} recorded institutions` : "No account data loaded"} /><Metric label="Open positions" amount={number(data.positions?.length)} note={`${venue === "hyperliquid" ? "Hyperliquid" : "Default"} execution book`} /></div>
       <div className="fund-chart-grid"><CapitalChart data={data} /><Allocation data={data} navigate={navigate} /></div>
       <div className="fund-grid-3"><Panel kicker="Capital integrity" title="Reconciliation"><div className="fund-big-number">{data.overview?.reconciliation.gap != null && summary ? value(data.overview.reconciliation.gap, summary.base_currency) : "Not measured"}</div><p className="fund-caption">Ledger statement less engine equity. These are two readings of the same capital, not two pools to add.</p><LinkButton to="dashboard" navigate={navigate}>Review mapping & statements</LinkButton></Panel><Panel kicker="Risk oversight" title="Entry controls"><div className="fund-big-number">{data.rails ? data.rails.manual_killswitch || data.rails.halt_sentinel ? "Halted" : "Not halted" : "Unknown"}</div><p className="fund-caption">{data.rails ? `${data.rails.vetoes_today.length} vetoes today · ${data.rails.bots.length} strategy risk snapshots` : "Waiting for the engine's protective rails"}</p><button className="fund-text-button" onClick={() => setView("risk")}>Inspect risk monitor<FundIcon name="arrow" size={15} /></button></Panel><Panel kicker="Research discipline" title="Evidence first"><div className="fund-big-number">{data.runs ? `${data.runs.filter(r => r.verdict === "validated").length} / ${data.runs.length}` : "—"}</div><p className="fund-caption">Recorded backtests with a validated verdict. Latest 50 default-archive runs; not an allocation recommendation.</p><button className="fund-text-button" onClick={() => setView("research")}>Open strategy lab<FundIcon name="arrow" size={15} /></button></Panel></div><Positions data={data} navigate={navigate} />
       <div className="fund-quick-links">{[{ title: "Read the markets", detail: "Charts, cross-asset data & calendar", to: "desk" }, { title: "Follow the thesis", detail: "News, context & intelligence", to: "intel" }, { title: "Keep the ledger current", detail: "Statements, holdings & cash movements", to: "records" }].map(link => <button key={link.to} onClick={() => navigate(link.to as FundDestination)}><div><strong>{link.title}</strong><small>{link.detail}</small></div><FundIcon name="arrow" /></button>)}</div></div>}

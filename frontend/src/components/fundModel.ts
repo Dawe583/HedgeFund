@@ -1,4 +1,21 @@
-import type { TradingPosition } from "../api/trading.ts";
+import type { TradingPosition, TradingVenue } from "../api/trading.ts";
+import type { OverviewFund } from "../api/overview.ts";
+import { money } from "./money.ts";
+
+export const stamp = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "Not recorded";
+
+export function engineEquityTile(venue: TradingVenue, equity: OverviewFund["trading_equity"] | undefined, paper: OverviewFund["paper"] | undefined): { label: string; amount: string; note: string } {
+  if (venue === "hyperliquid") {
+    const main = paper?.main_equity;
+    return main != null && paper
+      ? { label: "Main book equity · Hyperliquid", amount: money(paper.currency).format(main), note: `Marked book equity · oldest input ${stamp(paper.as_of)}` }
+      : { label: "Main book equity · Hyperliquid", amount: "—", note: "Main book valuation unavailable" };
+  }
+  if (equity?.available && equity.currency) {
+    return { label: "Engine equity · ledger DB", amount: equity.value == null ? "—" : money(equity.currency).format(equity.value), note: `Shared-ledger engine reading · ${stamp(equity.as_of)}` };
+  }
+  return { label: "Engine equity · ledger DB", amount: "—", note: "No portfolio equity in the ledger DB" };
+}
 
 export type FundView = "overview" | "capital" | "risk" | "research" | "operations" | "reports";
 export const FUND_VIEWS: { key: FundView; label: string; detail: string }[] = [

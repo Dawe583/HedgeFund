@@ -78,6 +78,11 @@ lock requires a separately prepared Pi environment; it never compiles
 dependencies or Rust on Pi. Leave workers unchanged until the coordinated
 rollout and power/backup checks pass.
 
+Web-only promotion refuses units that do not pin all three paper workers to
+independent release directories. In particular, an active process's old
+working directory is not sufficient evidence: systemd can resolve `current`
+again after a crash. Check web process provenance as well as HTTP health.
+
 For a budget-bounded sandbox replay, run from `backend/`:
 `PYTHONPATH=. .venv/bin/python ../scripts/verify_cloud_replay.py --output-dir /tmp/hf-replay`.
 The command replays only a seeded public synthetic fixture and refuses a

@@ -251,6 +251,13 @@ otherwise return unavailable. Keep last known good artifacts.
 | SIMD | Compiler vectorization first; then guarded NEON/AVX2 intrinsics with scalar fallback and differential tests |
 | ASM | Only after profiling generated code and showing a repeatable additional end-to-end gain over intrinsics; isolate by CPU, require independent review and a portable fallback |
 
+The signed-flow prototype uses portable Rust, not handwritten assembly.
+The Linux AArch64 CPython 3.12 wheel was built and tested on ARM64 in CI
+and imported from an isolated environment on the Pi 4. The synthetic
+kernel speedup does not establish the end-to-end bottleneck; no ARM
+intrinsics, custom assembly, or production native cutover is justified
+by that result alone.
+
 ## 4. Alternative data
 
 **4A - Source registry.** Link `quant/ingest.py`, `trading/quant_data.py`

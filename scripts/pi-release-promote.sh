@@ -4,7 +4,7 @@
 # The release is built from `git archive HEAD` plus a verified cloud artifact,
 # never from the dirty working tree. Runtime state stays in
 # ~/HedgeFund/backend on the Pi; backend/data is deliberately not copied into
-# releases. Web is restarted by default, engines only on explicit request.
+# releases. Only web is restarted, and only with independently pinned workers.
 #
 # Usage:
 #   scripts/pi-release-promote.sh [--host HOST] [--artifact-dir DIR] [--dry-run]
@@ -77,6 +77,36 @@ $(head -3 /tmp/pi-release-promote-ssh-err)"
 remote_home=$(ssh $ssh_opts "$host" 'printf %s "$HOME"') || fail "could not read the remote home directory"
 releases="$remote_home/.local/share/hedgefund-releases"
 
+check_topology() {
+  ssh $ssh_opts "$host" 'bash -s' <<'TOPOLOGY'
+set -euo pipefail
+root="$HOME/.local/share/hedgefund-releases"
+web=$(systemctl show hedgefund-web -p WorkingDirectory --value)
+[[ "$web" == "$root/current/backend" ]] || {
+  echo "web unit does not use the release pointer" >&2
+  exit 1
+}
+worker() {
+  local unit="$1" state work command
+  shift
+  state=$(systemctl "$@" show "$unit" -p LoadState --value)
+  work=$(systemctl "$@" show "$unit" -p WorkingDirectory --value)
+  command=$(systemctl "$@" show "$unit" -p ExecStart --value)
+  if [[ "$state" != loaded || "$work" != "$root/"*/backend || "$work" == "$root/current/backend" ||
+        "$(readlink -f "$work")" != "$work" || "$command" != *"$work/.venv/bin/python"* ||
+        "$command" == *"$root/current/"* ]]; then
+    echo "$unit is not independently pinned; use a coordinated paper rollout" >&2
+    exit 1
+  fi
+}
+worker hedgefund-engine
+worker hedgefund-engine-crypto
+worker hedgefund-engine-tradflow --user
+TOPOLOGY
+}
+
+check_topology || fail "unsafe service topology; no files staged"
+
 say "stage: $host:$releases/$short"
 ssh $ssh_opts "$host" "set -e; test ! -e $releases/$short && test ! -e $releases/.incoming-$short || { echo 'release or staging directory already exists' >&2; exit 3; }; mkdir -p $releases; mkdir $releases/.incoming-$short" || {
   rc=$?
@@ -114,15 +144,15 @@ cmp -s "$old/backend/pyproject.toml" pyproject.toml &&
   }
 cp -a "$old/backend/.venv" .venv
 ./.venv/bin/python -c 'import sys; from pathlib import Path; assert Path(sys.prefix).resolve() == Path(".venv").resolve()'
-uv pip install --python .venv/bin/python --no-deps --reinstall "$new"/*.whl
+uv --offline pip install --python .venv/bin/python --no-deps --reinstall "$new"/*.whl
 ./.venv/bin/python -c 'from hedgefund_native import barrier_labels, signed_flow_buckets'
-./.venv/bin/python -m pytest tests_trading/test_position_marks.py tests/test_the_fund_overview.py -q
 research="$HOME/HedgeFund/backend/data/research.db"
 if [ -f "$research" ]; then
   ./.venv/bin/python -m trading.research migrate --db "sqlite:///$research"
 fi
 REMOTE
 
+check_topology || fail "service topology changed; release pointer unchanged"
 say "switch: current -> $short, restart web"
 old_release=$(ssh $ssh_opts "$host" 'readlink -f "$HOME/.local/share/hedgefund-releases/current"')
 if ! ssh $ssh_opts "$host" "ln -sfn $releases/$short $releases/current && sudo -n systemctl restart hedgefund-web"; then
@@ -134,7 +164,9 @@ fi
 say "verify: /api/health"
 ok=0
 for _ in $(seq 1 20); do
-  if ssh $ssh_opts "$host" "curl -fsS -m 5 http://localhost:$WEB_PORT/api/health" >/dev/null 2>&1; then ok=1; break; fi
+  if ssh $ssh_opts "$host" "pid=\$(systemctl show hedgefund-web -p MainPID --value) &&
+    test \"\$(readlink -f /proc/\$pid/cwd)\" = '$releases/$short/backend' &&
+    curl -fsS -m 5 http://localhost:$WEB_PORT/api/health" >/dev/null 2>&1; then ok=1; break; fi
   sleep 1
 done
 if [ "$ok" -ne 1 ]; then

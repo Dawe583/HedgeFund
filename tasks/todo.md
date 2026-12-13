@@ -19,6 +19,7 @@ IDs are dependencies in execution order within each stage unless noted.
 - [ ] 1C After physical power repair: verify stable power, backup service revision, restore and worker isolation.
 - [ ] 1D After 1B and 1C: rehearse and authorize coordinated paper rollout; check orders, heartbeats and rollback.
 - [x] 1D tooling: report individual protective-order acknowledgements and terminal events.
+- [x] 1D tooling: refuse a web-only switch when worker units still resolve the shared release pointer.
 - [x] 2A tooling: report four volume/count windows, signed coverage and individual gap reasons without asserting verified signs.
 - [ ] 2A Reconcile four consecutive 24h windows per market with official candles and event provenance.
 - [x] 2B tooling: expose last TradFlow signal evaluation bar and reason in runner status.

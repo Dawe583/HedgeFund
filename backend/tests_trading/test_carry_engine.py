@@ -185,10 +185,10 @@ def test_statistics_do_not_count_the_entry_anchor_as_an_extra_hour(monkeypatch):
     monkeypatch.setattr(carry, "walk_forward_analysis", walk_forward)
     carry.summarize_replay(result)
     assert seen == {
-        "bootstrap_initial": None,
-        "bootstrap_len": 31,
-        "walk_initial": None,
-        "walk_len": 31,
+        "bootstrap_initial": 1.0,
+        "bootstrap_len": 30,
+        "walk_initial": 1.0,
+        "walk_len": 30,
     }
 
 

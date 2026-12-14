@@ -51,7 +51,8 @@ START_MS = 480000 * HOUR
 
 
 def synthetic_payloads(events: int, hours: int, seed: int, size_scale: int,
-                       duplicate_rate: float = 0.02, unknown_rate: float = 0.10) -> tuple[list[str], dict]:
+                       duplicate_rate: float = 0.02, unknown_rate: float = 0.10,
+                       symbol: str = SYMBOL) -> tuple[list[str], dict]:
     """One deterministic clean tape: exact retries and unknown sides, no corrupt facts."""
     if not 0 <= duplicate_rate < 1 or not 0 <= unknown_rate < 1:
         raise ValueError("duplicate and unknown rates must be in [0, 1)")
@@ -68,7 +69,7 @@ def synthetic_payloads(events: int, hours: int, seed: int, size_scale: int,
     for tid, (ts, size_ticks, side, price) in enumerate(zip(times, ticks, sides, prices), 1):
         size = Decimal(int(size_ticks)) / Decimal(size_scale)
         unique.append(json.dumps({
-            "coin": SYMBOL, "time": int(ts), "tid": tid, "px": format(price, ".2f"),
+            "coin": symbol, "time": int(ts), "tid": tid, "px": format(price, ".2f"),
             "sz": format(size, "f"), "side": str(side),
         }, sort_keys=True, separators=(",", ":")))
     duplicate_count = int(events * duplicate_rate)
@@ -317,7 +318,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         if options.hours > 96:
             parser.error("synthetic replay is bounded to at most 96 whole hours")
-        payloads, shape = synthetic_payloads(options.events, options.hours, options.seed, options.size_scale)
+        payloads, shape = synthetic_payloads(
+            options.events, options.hours, options.seed, options.size_scale, symbol=options.symbol
+        )
         source = {"kind": "synthetic", "seed": options.seed}
     if not payloads:
         parser.error("input contains no trade payloads")

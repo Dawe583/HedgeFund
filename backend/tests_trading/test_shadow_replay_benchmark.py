@@ -27,6 +27,13 @@ def test_synthetic_payloads_are_deterministic_and_in_window():
     assert len({json.loads(payload)["tid"] for payload in first}) == 200
 
 
+def test_synthetic_payloads_follow_the_requested_market():
+    payloads, _shape = bench.synthetic_payloads(
+        events=20, hours=1, seed=3, size_scale=1_000, symbol="xyz:SILVER"
+    )
+    assert {json.loads(payload)["coin"] for payload in payloads} == {"xyz:SILVER"}
+
+
 def test_small_profile_has_exact_signed_parity():
     if not hasattr(bench, "native_replay_profile"):
         pytest.fail("benchmark harness missing native profile")

@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
 
 from trading.symbols import canonical_symbol
@@ -85,6 +85,7 @@ ENGINE_VERSION = "nautilus-1.231.0+delayed-close+funding-events-v1"
 
 DEFAULT_SEED = 42
 MIN_TRADES = 30
+HOLDOUT_MIN_WINDOW_BARS = 250
 PERMUTATION_P_MAX = 0.05
 
 # Timeframe milliseconds for the freshness precondition — duplicated small
@@ -354,22 +355,48 @@ def cmd_predict(args: argparse.Namespace) -> int:
 
 
 def cmd_ingest_funding(args: argparse.Namespace) -> int:
-    """Funding-rate history ingestion — the F2 family's data plane."""
+    """Funding-rate history ingestion — the F2 family's data plane.
+
+    Binance remains the deeper marked history where reachable. When it is not,
+    the fallback is the same Hyperliquid venue the candles fall back to; its
+    settlement marks use the documented 1h candle-open approximation rather
+    than silently mixing venues or failing the nightly evidence batch.
+    """
     import asyncio as _asyncio
 
     from trading.feeds.binance_futures import funding_history_full
+    from trading.feeds.hyperliquid import fetch_candles as fetch_hl_candles
     from trading.models import init_schema
+    from trading.quant_data import fetch_funding_history_rows, hyperliquid_funding_event_rows
     from trading.storage import upsert_funding_rates
 
-    rows = _asyncio.run(funding_history_full(args.symbol, args.days))
+    symbol = canonical_symbol(args.symbol)
+
+    async def _rows() -> tuple[list[dict], str]:
+        try:
+            return await funding_history_full(symbol, args.days), "binance"
+        except Exception as exc:  # noqa: BLE001 — geo-blocks/timeouts share one fallback decision
+            log.warning("binance funding unavailable for %s (%s); falling back to Hyperliquid", symbol, exc)
+        coin = symbol if ":" in symbol else (symbol.replace("USDT", "").replace("USD", "") or "BTC")
+        candles, funding_rows = await asyncio.gather(
+            fetch_hl_candles(coin=coin, interval="1h", days=args.days + 1),
+            fetch_funding_history_rows(coin, args.days + 1),
+        )
+        rows = hyperliquid_funding_event_rows(funding_rows, candles)
+        if not rows:
+            raise SystemExit(f"no certifiable Hyperliquid funding rows for {symbol}")
+        return rows, "hyperliquid"
+
+    rows, venue = _asyncio.run(_rows())
     engine = make_engine(args.db)
     init_schema(engine)
     sf = make_session_factory(engine)
     with sf() as session:
-        inserted = upsert_funding_rates(session, canonical_symbol(args.symbol), rows)
+        inserted = upsert_funding_rates(session, symbol, rows)
     engine.dispose()
-    print(json.dumps({"ingested": inserted, "venue": "binance", "kind": "funding",
-                      "symbol": canonical_symbol(args.symbol), "days": args.days, "db": args.db}))
+    print(json.dumps({"ingested": inserted, "venue": venue, "kind": "funding",
+                      "mark_source": "venue" if venue == "binance" else "hour_open_approximation",
+                      "symbol": symbol, "days": args.days, "db": args.db}))
     return 0
 
 
@@ -525,17 +552,24 @@ def clip_certifiable_window(df: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
 
 
 def load_exec_frame(
-    research_db: str, symbol: str, timeframe: str, venue: str | None,
+    research_db: str,
+    symbol: str,
+    timeframe: str,
+    venue: str | None,
+    window: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame | None, str | None]:
-    """Load the raw fine execution tape for one measurement — the candles
-    protective orders actually fill against, strictly finer than the signal
-    timeframe. Raw OHLCV only: no features (the strategy never sees them)
-    and no funding join (settlements live on the signal frame). Returns
-    (frame, exec_timeframe) or (None, None) when no finer tape exists —
-    the caller then measures coarse and says so, because hidden degradation
-    is the failure mode this wiring exists to end."""
-    if timeframe not in TIMEFRAME_NS or TIMEFRAME_NS[EXEC_TIMEFRAME] >= TIMEFRAME_NS[timeframe]:
+    """Load the most useful raw execution tape for one measurement — the
+    candles protective orders actually fill against, strictly finer than the
+    signal timeframe. Raw OHLCV only: no features (the strategy never sees
+    them) and no funding join (settlements live on the signal frame). The
+    finest covering tape wins; when every tape is partial, the one covering
+    the most signal bars wins so a tiny 1m fragment cannot displace a much
+    more useful 15m tape. Returns (frame, exec_timeframe) or (None, None)
+    when no finer tape exists — the caller then measures coarse and says so,
+    because hidden degradation is the failure mode this wiring exists to end."""
+    if timeframe not in TIMEFRAME_NS:
         return None, None
+    signal_ns = TIMEFRAME_NS[timeframe]
     engine = make_engine(research_db)
     try:
         with engine.connect() as conn:
@@ -543,15 +577,48 @@ def load_exec_frame(
                 return None, None
         sf = make_session_factory(engine)
         with sf() as session:
-            tape = load_candles_df(session, canonical_symbol(symbol), EXEC_TIMEFRAME, venue=venue)
+            params = {"symbol": canonical_symbol(symbol)}
+            sql = "SELECT DISTINCT timeframe FROM candles WHERE symbol = :symbol"
+            if venue:
+                sql += " AND venue = :venue"
+                params["venue"] = venue
+            stored = {
+                row[0]
+                for row in session.execute(text(sql), params)
+                if row[0] in TIMEFRAME_NS and TIMEFRAME_NS[row[0]] < signal_ns
+            }
+            best_usable = -1
+            best = None
+            signal_ns = TIMEFRAME_NS[timeframe]
+            for exec_tf in sorted(stored, key=lambda item: TIMEFRAME_NS[item]):
+                tape = load_candles_df(session, canonical_symbol(symbol), exec_tf, venue=venue)
+                if tape.empty:
+                    continue
+                if window is None or window.empty:
+                    return tape, exec_tf
+                if exec_covering(tape, window, timeframe, exec_tf):
+                    return tape, exec_tf
+                exec_ns = TIMEFRAME_NS[exec_tf]
+                tape_start_ns = tape.index[0].value
+                tape_end_ns = tape.index[-1].value + exec_ns
+                idx_ns = window.index.values.astype("datetime64[ns]").view("int64")
+                usable = int(((idx_ns >= tape_start_ns) & (idx_ns + signal_ns <= tape_end_ns)).sum())
+                if usable > best_usable:
+                    best_usable = usable
+                    best = (tape, exec_tf)
+            if best is not None:
+                return best
     finally:
         engine.dispose()
-    if tape.empty:
-        return None, None
-    return tape, EXEC_TIMEFRAME
+    return None, None
 
 
-def exec_covering(tape: pd.DataFrame | None, window: pd.DataFrame, timeframe: str) -> bool:
+def exec_covering(
+    tape: pd.DataFrame | None,
+    window: pd.DataFrame,
+    timeframe: str,
+    exec_timeframe: str | None = EXEC_TIMEFRAME,
+) -> bool:
     """The exact coverage predicate FineExecutionFrame raises on: the exec
     tape must span the signal window's first open through its last close.
     Checked before the kernel so an under-covered tape degrades the run to
@@ -559,12 +626,44 @@ def exec_covering(tape: pd.DataFrame | None, window: pd.DataFrame, timeframe: st
     properties, not wiring mistakes, when the store simply does not reach."""
     if tape is None or tape.empty or window.empty:
         return False
-    exec_ns = TIMEFRAME_NS[EXEC_TIMEFRAME]
+    if exec_timeframe not in TIMEFRAME_NS:
+        return False
+    exec_ns = TIMEFRAME_NS[exec_timeframe]
     sig_ns = TIMEFRAME_NS[timeframe]
     return (
         tape.index[0].value <= window.index[0].value
         and tape.index[-1].value + exec_ns >= window.index[-1].value + sig_ns
     )
+
+
+def clip_frame_to_exec_coverage(
+    window: pd.DataFrame,
+    tape: pd.DataFrame | None,
+    timeframe: str,
+    exec_timeframe: str | None,
+) -> tuple[pd.DataFrame, bool]:
+    """Restrict signal bars to the span the fine tape covers end to end.
+
+    Hyperliquid publishes only a bounded number of fine candles through REST,
+    while coarse signal tapes reach much farther back. Measuring the uncovered
+    prefix at coarse closes is not a finer measurement — it is a different,
+    less certifiable one — so validation uses the fixed intersection whenever
+    it is non-empty and records the clip in the payload. The rule is venue/data
+    driven, not outcome driven: it never inspects trades or returns.
+    """
+    if tape is None or tape.empty or window.empty or exec_timeframe not in TIMEFRAME_NS:
+        return window, False
+    signal_ns = TIMEFRAME_NS[timeframe]
+    exec_ns = TIMEFRAME_NS[exec_timeframe]
+    tape_start_ns = tape.index[0].value
+    tape_end_ns = tape.index[-1].value + exec_ns
+    idx_ns = window.index.values.astype("datetime64[ns]").view("int64")
+    mask = (idx_ns >= tape_start_ns) & (idx_ns + signal_ns <= tape_end_ns)
+    if not mask.any() or bool(mask.all()):
+        return window, False
+    out = window.loc[mask].copy()
+    out.attrs.update(window.attrs)
+    return out, True
 
 
 def exec_window_span(tape: pd.DataFrame, window: pd.DataFrame, timeframe: str) -> pd.DataFrame:
@@ -612,6 +711,17 @@ def load_certified_tick_tape(
     if events.empty:
         return None, {**certification, "certified": False, "reason": "certified window contains no trade events"}
     return events, certification
+
+
+def mandatory_input_coverage(strategy, df: pd.DataFrame) -> dict[str, float]:
+    """Measured-input coverage for inputs a strategy cannot infer from candles."""
+    out: dict[str, float] = {}
+    for column in getattr(strategy, "mandatory_input_columns", ()):
+        if df.empty or column not in df.columns:
+            out[column] = 0.0
+        else:
+            out[column] = round(float(df[column].notna().mean()), 6)
+    return out
 
 
 def validate_core(
@@ -713,6 +823,14 @@ def validate_core(
     exec_note: str | None = None
     exec_df = exec_tf = None
     exec_ticks = None
+    tape, tape_tf = load_exec_frame(research_db, symbol, timeframe, df.attrs.get("venue"), window=df)
+    execution_window_clipped = False
+    if tape is not None and not exec_covering(tape, df, timeframe, tape_tf):
+        covered_df, execution_window_clipped = clip_frame_to_exec_coverage(df, tape, timeframe, tape_tf)
+        if execution_window_clipped and len(covered_df) >= HOLDOUT_MIN_WINDOW_BARS and exec_covering(tape, covered_df, timeframe, tape_tf):
+            df = covered_df
+        else:
+            execution_window_clipped = False
     window_start_ns = int(df.index[0].value)
     window_end_ns = int(df.index[-1].value) + TIMEFRAME_NS[timeframe]
     exec_ticks, tick_certification = load_certified_tick_tape(
@@ -720,27 +838,27 @@ def validate_core(
     )
     if exec_ticks is not None:
         exec_note = None
+    elif exec_covering(tape, df, timeframe, tape_tf):
+        # the exec span must reach the last signal CLOSE, not just the last
+        # open: FineExecutionFrame validates end coverage on close instants,
+        # and the revealing close of the final coarse bar is the close after
+        # its final fine bar. Trailing rows beyond it are harmless — the
+        # kernel records post-window fills without booking them.
+        exec_df, exec_tf = exec_window_span(tape, df, timeframe), tape_tf
     else:
-        tape, tape_tf = load_exec_frame(research_db, symbol, timeframe, df.attrs.get("venue"))
-        if exec_covering(tape, df, timeframe):
-            # the exec span must reach the last signal CLOSE, not just the last
-            # open: FineExecutionFrame validates end coverage on close instants,
-            # and the revealing close of the final coarse bar is the close after
-            # its final fine bar. Trailing rows beyond it are harmless — the
-            # kernel records post-window fills without booking them.
-            exec_df, exec_tf = exec_window_span(tape, df, timeframe), tape_tf
+        if timeframe == "1m":
+            exec_note = (
+                "exec_floor: the signal timeframe is already 1m-fine — "
+                "the store holds no finer tape, so this run is at the execution floor"
+            )
         else:
-            if TIMEFRAME_NS[EXEC_TIMEFRAME] >= TIMEFRAME_NS[timeframe]:
-                exec_note = (
-                    f"exec_floor: the signal timeframe is already {EXEC_TIMEFRAME}-fine — "
-                    "the store holds no finer tape, so this run is at the execution floor"
-                )
-            else:
-                exec_note = (
-                    "exec_fallback: no covering fine tape — protective exits fill at "
-                    "coarse closes and the settlement ambiguity window stays coarse-wide"
-                )
-                log.warning("validate_core: %s %s %s", symbol, timeframe, exec_note)
+            exec_note = (
+                "exec_fallback: no covering fine tape — protective exits fill at "
+                "coarse closes and the settlement ambiguity window stays coarse-wide"
+            )
+            log.warning("validate_core: %s %s %s", symbol, timeframe, exec_note)
+
+    input_coverage = mandatory_input_coverage(strategy, df)
 
     bars_per_year = BarsPerYear.get(timeframe, 8_760)
     if cfg is not None and (risk_profile is not None or approved_leverage is not None):
@@ -776,6 +894,8 @@ def validate_core(
         "freshness": freshness,
         "venue": df.attrs.get("venue", ""),
         "certifiable_window_clipped": clipped,
+        "execution_window_clipped": execution_window_clipped,
+        "input_coverage": input_coverage,
         "risk_policy": risk_policy_info,
         "funding": {key: result.metrics[key] for key in (
             "funding_pnl", "funding_events", "funding_ambiguous_exits", "funding_issue",
@@ -802,6 +922,13 @@ def validate_core(
     n_trades = gate["n_trades"]
     reasons = gate["reasons"]
     verdict = gate["verdict"]
+    missing_inputs = [column for column, coverage in input_coverage.items() if coverage <= 0.0]
+    if missing_inputs:
+        verdict = "untestable"
+        reasons = [
+            f"mandatory measured input {column} has 0% coverage — it cannot be inferred from candles"
+            for column in missing_inputs
+        ] + reasons
     if issue := result.metrics["funding_issue"]:
         verdict = "untestable"
         reasons = [*reasons, f"funding: {issue}"]
@@ -814,7 +941,7 @@ def validate_core(
     # estimation window. Reported in the payload — a visibility tier like
     # the entries-null confirmation, never a veto. Its execution tape is
     # sliced to the tail: rows before the holdout cannot fill a holdout order.
-    if df is not None and len(df) >= 250:
+    if df is not None and len(df) >= HOLDOUT_MIN_WINDOW_BARS:
         try:
             split_at = int(len(df) * 0.8)
             tail = df.iloc[split_at:]
@@ -1151,7 +1278,7 @@ def validate_strategy(
             strategy=spec["name"],
             params_json=json.dumps(params),
             seed=seed,
-            data_source="binance",
+            data_source=df.attrs.get("venue") or "unknown",
             data_rows=len(df),
             data_start=data_start,
             data_end=data_end,

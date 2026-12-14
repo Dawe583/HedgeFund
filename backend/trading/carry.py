@@ -70,6 +70,12 @@ def load_funding_events(conn: sqlite3.Connection, symbol: str, start: str, *, ve
             conn,
             params=(symbol.upper(), venue, start),
         )
+    except pd.errors.DatabaseError as exc:
+        if "no such column: venue" in str(exc):
+            raise CarryTapeError(
+                "research store predates funding venue provenance; run `python -m trading.research migrate`"
+            ) from exc
+        raise
     if df.empty:
         raise CarryTapeError(f"no funding events for {symbol} on {venue} — run ingest first")
     return df

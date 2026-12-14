@@ -339,3 +339,17 @@ def test_legacy_funding_rows_gain_venue_and_unique_key(tmp_path):
     assert rows == {"BTCUSDT": "binance-usdm", "xyz:GOLD": "hyperliquid"}
     assert "ix_funding_sym_time" not in indexes
     assert "ix_funding_sym_venue_time" in indexes
+
+
+def test_unmigrated_funding_store_reports_required_migration(tmp_path):
+    import sqlite3
+
+    from trading.research import ResearchSchemaMigrationRequired
+
+    db = tmp_path / "legacy.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE funding_rates (symbol, funding_time, rate, mark_price)")
+    frame = _candles(2)
+    frame.attrs.update(instrument_type="perp", venue="binance-usdm")
+    with pytest.raises(ResearchSchemaMigrationRequired, match="trading.research migrate"):
+        join_funding(frame, f"sqlite:///{db}", "BTCUSDT", "1d")

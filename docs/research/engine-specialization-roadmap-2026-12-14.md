@@ -96,8 +96,10 @@ collection of websocket trade prints plus independent tape certification.
 - The grid now ingests 15m execution candles as well as 1h/4h signal candles.
 - `ingest-funding` falls back from geo-blocked Binance to Hyperliquid and
   records whether marks are venue truth or hour-open approximations. Funding
-  rows are venue-scoped in storage and joins, so Binance USD-M settlements can
-  never be booked into a Hyperliquid backtest or vice versa.
+  rows are venue-scoped in storage, joins and the carry/pairs sweep evaluators,
+  so Binance USD-M settlements can never be booked into a Hyperliquid backtest
+  or vice versa. Stores that predate funding provenance stop with an explicit
+  `trading.research migrate` instruction instead of silently losing coverage.
 - Validation selects the finest stored strictly-finer execution tape that
   covers the window; when every tape is partial it uses the tape with the
   largest covered intersection, clips only when that intersection is large

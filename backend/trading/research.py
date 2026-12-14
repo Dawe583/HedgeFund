@@ -501,6 +501,10 @@ def trades_to_records(trades: list[dict], symbol: str) -> list[TradeRecord]:
     return out
 
 
+class ResearchSchemaMigrationRequired(RuntimeError):
+    """The research store predates a provenance column required for truthful validation."""
+
+
 def join_funding(df: pd.DataFrame, research_db: str, symbol: str, timeframe: str) -> pd.DataFrame:
     """Attach settlement history only to perpetual venues whose tape it belongs to."""
     if FUNDING_COLUMN in df or df.empty:
@@ -518,10 +522,10 @@ def join_funding(df: pd.DataFrame, research_db: str, symbol: str, timeframe: str
                 return df
             funding_columns = {column["name"] for column in inspector.get_columns("funding_rates")}
             if "venue" not in funding_columns:
-                log.warning(
-                    "join_funding: funding_rates lacks venue provenance; refusing a possible mixed-venue settlement stream"
+                raise ResearchSchemaMigrationRequired(
+                    "research store predates funding venue provenance; "
+                    f"run `python -m trading.research migrate --db {research_db}` before validating"
                 )
-                return df
             tape = pd.read_sql(
                 "SELECT funding_time, rate, mark_price FROM funding_rates WHERE symbol = ? AND venue = ? ORDER BY funding_time",
                 conn, params=(canonical_symbol(symbol), venue),
@@ -1193,11 +1197,14 @@ def validate_strategy(
         raise SystemExit(f"unknown bot {bot_key!r}; choices: {sorted(STRATEGIES)}")
 
     strategy = strategy or spec["cls"]()
-    core = validate_core(
-        strategy, bot_key, symbol, timeframe, research_db,
-        seed=seed, min_trades=min_trades, cfg=cfg,
-        risk_profile=risk_profile, approved_leverage=approved_leverage,
-    )
+    try:
+        core = validate_core(
+            strategy, bot_key, symbol, timeframe, research_db,
+            seed=seed, min_trades=min_trades, cfg=cfg,
+            risk_profile=risk_profile, approved_leverage=approved_leverage,
+        )
+    except ResearchSchemaMigrationRequired as exc:
+        raise SystemExit(str(exc)) from exc
     result = core["result"]
     df = core["df"]
     mc = core["mc"]

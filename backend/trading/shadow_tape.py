@@ -13,8 +13,12 @@ def _amount(raw):
     return value.normalize()
 
 
-def replay(symbol, start, end, trades, *, reference=None):
-    """Reduce a half-open UTC window. Trade IDs are identities, not sequence numbers."""
+def index_prints(symbol, start, end, trades):
+    """Validate and deduplicate prints into hourly identity maps.
+
+    The returned ``(prints, issues)`` pairs are the replay's forensic state:
+    IDs and conflicts stay visible instead of being collapsed into volume.
+    """
     if symbol not in MARKETS or start % HOUR or end % HOUR or not start < end <= start + 96 * HOUR:
         raise ValueError("expected 1-96 whole HIP-3 hours")
     buckets = {hour: ({}, set()) for hour in range(start, end, HOUR)}
@@ -55,20 +59,26 @@ def replay(symbol, start, end, trades, *, reference=None):
             for ts, _ in keys:
                 buckets[ts - ts % HOUR][1].add("sequence_gap")
         previous = seq
+    return buckets
 
-    if reference is not None:
-        expected = {hour: {} for hour in buckets}
-        for row in reference:
-            ts = row["time"]
-            if row["coin"] != symbol or not start <= ts < end:
-                raise ValueError("reference outside partition")
-            expected[ts - ts % HOUR][ts, row["tid"]] = (
-                _amount(row["px"]), _amount(row["sz"]), row["side"]
-            )
-        for hour, (prints, issues) in buckets.items():
-            if prints != expected[hour]:
-                issues.add("reference_mismatch")
 
+def check_reference(buckets, symbol, start, end, reference):
+    """Compare indexed prints with an independently supplied reference tape."""
+    expected = {hour: {} for hour in buckets}
+    for row in reference:
+        ts = row["time"]
+        if row["coin"] != symbol or not start <= ts < end:
+            raise ValueError("reference outside partition")
+        expected[ts - ts % HOUR][ts, row["tid"]] = (
+            _amount(row["px"]), _amount(row["sz"]), row["side"]
+        )
+    for hour, (prints, issues) in buckets.items():
+        if prints != expected[hour]:
+            issues.add("reference_mismatch")
+
+
+def aggregate_indexed(buckets):
+    """Reduce validated print identities to the published hourly forensic bars."""
     bars = []
     for hour, (prints, issues) in buckets.items():
         if not prints and not issues:
@@ -87,3 +97,11 @@ def replay(symbol, start, end, trades, *, reference=None):
             "delta": None if issues else format(sides["B"] - sides["A"], "f"),
         })
     return bars
+
+
+def replay(symbol, start, end, trades, *, reference=None):
+    """Reduce a half-open UTC window. Trade IDs are identities, not sequence numbers."""
+    buckets = index_prints(symbol, start, end, trades)
+    if reference is not None:
+        check_reference(buckets, symbol, start, end, reference)
+    return aggregate_indexed(buckets)

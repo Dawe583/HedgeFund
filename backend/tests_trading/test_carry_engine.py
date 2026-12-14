@@ -162,3 +162,31 @@ def test_portfolio_overlay_aligns_only_exact_hourly_carry_and_four_hour_baseline
     assert aligned.loc[end, "baseline_trend"] == pytest.approx(1.01)
     assert aligned.loc[end, "carry"] == pytest.approx(1.0)
     assert aligned.loc[end, "blend"] == pytest.approx(0.75 * 1.01 + 0.25)
+
+
+def test_statistics_do_not_count_the_entry_anchor_as_an_extra_hour(monkeypatch):
+    import trading.hyperliquid_carry as carry
+
+    spot, perp, funding = tape(30, drift=0.0001, funding=0.00002)
+    result = replay_carry(spot, perp, funding, leverage=2, spot_fee_bps=14, perp_fee_bps=9.5)
+    seen = {}
+
+    def bootstrap(equity, **kwargs):
+        seen["bootstrap_initial"] = kwargs.get("initial_capital")
+        seen["bootstrap_len"] = len(equity)
+        return {"observed_sharpe": 0.0, "ci_lower": 0.0}
+
+    def walk_forward(equity, trades, **kwargs):
+        seen["walk_initial"] = kwargs.get("initial_capital")
+        seen["walk_len"] = len(equity)
+        return {"profitable_windows": 0, "n_windows": 5}
+
+    monkeypatch.setattr(carry, "bootstrap_sharpe_ci", bootstrap)
+    monkeypatch.setattr(carry, "walk_forward_analysis", walk_forward)
+    carry.summarize_replay(result)
+    assert seen == {
+        "bootstrap_initial": None,
+        "bootstrap_len": 31,
+        "walk_initial": None,
+        "walk_len": 31,
+    }

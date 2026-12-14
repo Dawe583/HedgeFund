@@ -343,8 +343,11 @@ def summarize_replay(result: CarryReplayResult, *, cash_apr: pd.Series | None = 
     normalized = equity / initial
     peaks = normalized.cummax()
     hourly = normalized.pct_change(fill_method=None).dropna()
-    stats = bootstrap_sharpe_ci(normalized, bars_per_year=HOURS_PER_YEAR, seed=seed, initial_capital=1.0)
-    wf = walk_forward_analysis(normalized, [], n_windows=5, bars_per_year=HOURS_PER_YEAR, initial_capital=1.0)
+    # `equity_with_entry` already contains the pre-first-bar capital anchor.
+    # Passing initial_capital here as well would count that anchor timestamp as
+    # an extra flat observed hour in bootstrap statistics and window division.
+    stats = bootstrap_sharpe_ci(normalized, bars_per_year=HOURS_PER_YEAR, seed=seed)
+    wf = walk_forward_analysis(normalized, [], n_windows=5, bars_per_year=HOURS_PER_YEAR)
     cash_return = 0.0
     if cash_apr is not None and not cash_apr.empty:
         cash_return = cash_reference_return(cash_apr, equity.index[0], equity.index[-1])

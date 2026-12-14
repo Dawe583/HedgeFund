@@ -1,0 +1,17 @@
+# hedgefund-carry-paper.service — one public-data carry-book tick.
+# The first invocation creates the Hyperliquid/BTC paper pair if its SQLite
+# book is absent; later invocations settle due funding and mark it. The unit
+# is deliberately a oneshot under a timer: a failed public read exits nonzero
+# and the next timer pass retries instead of hiding staleness inside a loop.
+[Unit]
+Description=HedgeFund Hyperliquid carry paper tick
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund/backend
+EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
+ExecStart=/bin/sh -c 'if [ ! -f /home/dawe/HedgeFund/backend/data/carry-paper/book.db ]; then /home/dawe/.local/bin/uv run python -m scripts.carry_paper_tick --path /home/dawe/HedgeFund/backend/data/carry-paper/book.db init --symbol BTCUSDT --quantity 0.01 --risk-profile crypto_high_risk --perp-leverage 2 --maintenance-margin-rate 0.05 --cash-hurdle-apr 0.04 --perp-venue hyperliquid; fi; /home/dawe/.local/bin/uv run python -m scripts.carry_paper_tick --path /home/dawe/HedgeFund/backend/data/carry-paper/book.db tick --enter --require-perp-venue hyperliquid'
+TimeoutStartSec=120

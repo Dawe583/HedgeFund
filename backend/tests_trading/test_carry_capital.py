@@ -274,3 +274,18 @@ def test_unknown_perp_venue_is_refused(tmp_path):
         carry_paper.PaperCarryBook.create(
             tmp_path / "x.db", symbol="BTCUSDT", quantity=D("1"), spot_fee_bps=D("0"), perp_fee_bps=D("0"),
             max_quote_age=timedelta(seconds=2), perp_venue="okx")
+
+
+def test_cli_tick_refuses_a_resumed_book_on_the_wrong_perp_venue(tmp_path):
+    from scripts import carry_paper_tick
+
+    path = tmp_path / "carry.db"
+    carry_paper_tick.main([
+        "--path", str(path), "init", "--quantity", "0.01",
+        "--risk-profile", "crypto_high_risk", "--perp-leverage", "2",
+    ])
+    assert carry_paper.PaperCarryBook.resume(path).perp_venue == "binance-usdm"
+    with pytest.raises(ValueError, match="refusing to mix evidence venues"):
+        carry_paper_tick.main([
+            "--path", str(path), "tick", "--enter", "--require-perp-venue", "hyperliquid",
+        ])

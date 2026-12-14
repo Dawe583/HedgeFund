@@ -282,6 +282,59 @@ def fit_leadlag(close: np.ndarray, *, ridge: float = 1.0) -> np.ndarray:
     return _reference_fit(close, float(ridge))
 
 
+def fit_leadlag_pair(
+    close: np.ndarray,
+    pair: tuple[str, str] = ("BTC", "SOL"),
+    *,
+    ridge: float = 1.0,
+) -> np.ndarray:
+    """Fit the two-traded-market lead-lag specialization in the 3x5 layout.
+
+    Only the two target rows are nonzero. Each target uses current and previous
+    returns of the other member of the pair; the excluded asset is neither a
+    target nor a predictor. Keeping the native 3x5 coefficient layout lets the
+    Rust shared-cash replay remain the hot loop while the tiny one-time ridge
+    solve stays in Python.
+    """
+    close = np.ascontiguousarray(close, dtype=float)
+    if close.ndim != 2 or close.shape[1] != 3 or close.shape[0] < 30:
+        raise LeadLagValidationError("lead-lag pair fit needs at least thirty bars and three assets")
+    if len(pair) != 2 or pair[0] == pair[1] or any(asset not in ASSETS for asset in pair):
+        raise LeadLagValidationError("lead-lag pair must name two distinct assets from BTC, ETH and SOL")
+    if not np.isfinite(close).all() or (close <= 0).any():
+        raise LeadLagValidationError("lead-lag closes must be positive and finite")
+    ret = np.zeros_like(close)
+    ret[1:] = close[1:] / close[:-1] - 1
+    out = np.zeros((3, 5))
+    samples = np.arange(2, len(close) - 1)
+    pair_positions = tuple(ASSETS.index(asset) for asset in pair)
+    for target in pair_positions:
+        other = pair_positions[1] if target == pair_positions[0] else pair_positions[0]
+        x_raw = np.column_stack([ret[samples, other], ret[samples - 1, other]])
+        mean = x_raw.mean(axis=0)
+        scale = x_raw.std(axis=0, ddof=0)
+        if (scale < 1e-10).any() or not np.isfinite(scale).all():
+            raise LeadLagValidationError("lead-lag pair training feature is degenerate")
+        z = (x_raw - mean) / scale
+        design = np.column_stack([np.ones(len(samples)), z])
+        y = ret[samples + 1, target]
+        normal = design.T @ design
+        normal[1:, 1:] += ridge * np.eye(2)
+        try:
+            beta = np.linalg.solve(normal, design.T @ y)
+        except np.linalg.LinAlgError as exc:
+            raise LeadLagValidationError("singular lead-lag pair normal equations") from exc
+        raw_beta = beta[1:] / scale
+        other_slots = _others(target)
+        slot = other_slots.index(other)
+        out[target, 0] = beta[0] - np.dot(raw_beta, mean)
+        out[target, 1 + slot * 2] = raw_beta[0]
+        out[target, 2 + slot * 2] = raw_beta[1]
+    if not np.isfinite(out).all():
+        raise LeadLagValidationError("non-finite lead-lag pair regression coefficients")
+    return out
+
+
 def _reference_replay(
     open_: np.ndarray,
     close: np.ndarray,

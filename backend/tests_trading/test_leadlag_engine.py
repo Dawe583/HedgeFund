@@ -11,6 +11,7 @@ from trading.leadlag_engine import (
     _reference_replay,
     aggregate_four_hour,
     fit_leadlag,
+    fit_leadlag_pair,
     replay_leadlag,
 )
 
@@ -40,6 +41,30 @@ def test_native_fit_matches_python_reference():
     got = native.leadlag_fit(tapes.close, 1.0)
     expected = _reference_fit(tapes.close, 1.0)
     np.testing.assert_allclose(np.asarray(got), expected, rtol=0, atol=1e-9)
+
+
+def test_pair_fit_uses_only_the_two_named_markets_and_rust_replay_keeps_eth_flat():
+    tapes = synthetic_tapes()
+    coefficients = fit_leadlag_pair(tapes.close, ("BTC", "SOL"), ridge=1.0)
+
+    assert np.isfinite(coefficients).all()
+    np.testing.assert_allclose(coefficients[1], np.zeros(5), atol=0.0)
+    # BTC's ETH slots and SOL's ETH slots stay zero; the cross-pair slots are fitted.
+    assert coefficients[0, 1] == pytest.approx(0.0)
+    assert coefficients[0, 2] == pytest.approx(0.0)
+    assert coefficients[2, 3] == pytest.approx(0.0)
+    assert coefficients[2, 4] == pytest.approx(0.0)
+    assert abs(coefficients[0, 3]) + abs(coefficients[0, 4]) > 0
+    assert abs(coefficients[2, 1]) + abs(coefficients[2, 2]) > 0
+
+    result = replay_leadlag(tapes, coefficients)
+    assert result.weights["ETH"].abs().max() == pytest.approx(0.0)
+
+
+def test_pair_fit_rejects_an_asset_outside_the_fixed_universe():
+    tapes = synthetic_tapes()
+    with pytest.raises(LeadLagValidationError):
+        fit_leadlag_pair(tapes.close, ("BTC", "XAU"), ridge=1.0)
 
 
 def test_native_replay_matches_python_reference():

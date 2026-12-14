@@ -62,5 +62,8 @@ def test_feed_watchdog_reads_runner_written_api_feed_state_and_user_bus():
     text = (ROOT / "scripts/pi-feed-watchdog.sh").read_text()
     assert "XDG_RUNTIME_DIR" in text
     assert ".get('bots', [])" in text
-    assert "feed_stale" in text
+    assert "bars_silent_s" in text
+    assert "never_delivered" in text
+    assert "ActiveEnterTimestamp" in text
+    assert "threshold_s = 2 * timeout_s" in text
     assert "systemctl --user show -p MainPID" in text

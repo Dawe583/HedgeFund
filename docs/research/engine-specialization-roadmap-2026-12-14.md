@@ -108,6 +108,9 @@ collection of websocket trade prints plus independent tape certification.
   watchdog can now observe stale or never-delivered feeds without confusing
   kv rows for runners.
 - Feed watchdog service/timer are wired into installation/bootstrap/ops.
+  The shell watchdog uses the same 2x-timeout silence budget as the in-process
+  watchdog and measures service uptime before treating a never-delivered feed
+  as dead, so a healthy hourly boot is not killed before its first close.
   Repeated restarts are WARN evidence because remediation worked only after a
   stall.
 - The traditional-asset collector now stores 15m execution candles alongside

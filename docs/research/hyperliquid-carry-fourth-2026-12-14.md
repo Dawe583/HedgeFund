@@ -190,15 +190,18 @@ validated candidate.
 
 ### Backtest-review verdict
 
-VERDICT: UNPROVEN  
+VERDICT: UNPROVEN
+
 Fatal issues: holdout net return does not beat cash, block-bootstrap Sharpe CI
 lower bound is negative, execution/legging/liquidity and venue oracle funding
 marks remain unpriced, and the margin model is an estimate rather than venue-
-certified liquidation logic.  
+certified liquidation logic.
+
 Statistics: holdout net +0.402%, excess versus cash -0.471%, observed Sharpe
 1.713, CI lower -2.161, maximum drawdown -0.328%, longest underwater run 496
 hours; hourly returns have skewness -11.98, excess kurtosis 295.5, and lag-1
-autocorrelation -0.258.  
+autocorrelation -0.258.
+
 Next test: collect a fresh untouched settlement-by-settlement paper tape with
 realized quote/fill timing and venue margin fields, then evaluate the same
 fixed configuration without changing parameters.

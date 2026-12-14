@@ -55,7 +55,7 @@ def shadow_hours(path: Path, symbol: str, start_ms: int, end_ms: int) -> dict[in
         if type(tid) is not int:
             continue
         hour = event_ms - event_ms % HOUR
-        bucket = hours.setdefault(hour, {"ids": {}, "count": 0, "buy": Decimal(0), "sell": Decimal(0)})
+        bucket = hours.setdefault(hour, {"ids": {}, "conflicts": set(), "count": 0, "buy": Decimal(0), "sell": Decimal(0)})
         # Identity is (timestamp, tid), as in shadow_tape: a tid alone is not
         # venue-certified unique across different millisecond prints.
         key = (event_ms, tid)
@@ -78,6 +78,7 @@ def research_hours(path: Path, symbol: str, start_ms: int, end_ms: int) -> dict[
         rows = conn.execute(
             "SELECT ts_event, size, side, event_key FROM orderflow_events"
             " WHERE symbol=? AND event_type='trade' AND ts_event>=? AND ts_event<?"
+            " AND source='hyperliquid_ws:trades'"
             " ORDER BY ts_event,id",
             (symbol, start_ms * 1_000_000, end_ms * 1_000_000),
         ).fetchall()

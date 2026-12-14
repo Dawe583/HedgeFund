@@ -39,9 +39,10 @@ def make_research(path, events):
     )
     for event in events:
         conn.execute(
-            "INSERT INTO orderflow_events(symbol,ts_event,event_type,size,side,event_key)"
-            " VALUES (?,?,?,?,?,?)",
-            (SYMBOL, event["ts_event"], "trade", event["size"], event["side"], event["event_key"]),
+            "INSERT INTO orderflow_events(symbol,ts_event,event_type,size,side,event_key,source)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (SYMBOL, event["ts_event"], "trade", event["size"], event["side"], event["event_key"],
+             event.get("source", "hyperliquid_ws:trades")),
         )
     conn.commit()
     conn.close()
@@ -169,3 +170,47 @@ def test_same_ids_with_flipped_side_is_a_fact_mismatch(tmp_path):
     )
     assert rows[0]["verdict"] == "fact_mismatch"
     assert rows[0]["conflicting"] == [(START + 1, 1)]
+
+
+def test_desk_source_rows_never_mask_a_collector_gap(tmp_path):
+    """Rows written by the live desk (hyperliquid_live:trades) are not the standalone collector."""
+    shadow = tmp_path / "shadow.sqlite"
+    research = tmp_path / "research.db"
+    make_shadow(shadow, [trade(1)])
+    desk_row = event(1)
+    desk_row["source"] = "hyperliquid_live:trades"
+    make_research(research, [desk_row])
+    rows = compare_mod.compare(
+        compare_mod.shadow_hours(shadow, SYMBOL, START, START + HOUR),
+        compare_mod.research_hours(research, SYMBOL, START, START + HOUR),
+        START, START + HOUR,
+    )
+    assert rows[0]["verdict"] == "one_stream_absent"
+
+
+def test_conflicting_shadow_duplicates_are_never_a_match(tmp_path):
+    shadow = tmp_path / "shadow.sqlite"
+    research = tmp_path / "research.db"
+    # Same (timestamp, tid) arrives twice with contradictory sides in the capture.
+    make_shadow(shadow, [trade(1), trade(1, side="A")])
+    make_research(research, [event(1)])
+    rows = compare_mod.compare(
+        compare_mod.shadow_hours(shadow, SYMBOL, START, START + HOUR),
+        compare_mod.research_hours(research, SYMBOL, START, START + HOUR),
+        START, START + HOUR,
+    )
+    assert rows[0]["verdict"] == "conflicting_duplicates"
+    assert rows[0]["conflicting"] == [(START + 1, 1)]
+
+
+def test_identical_shadow_duplicates_still_dedupe(tmp_path):
+    shadow = tmp_path / "shadow.sqlite"
+    research = tmp_path / "research.db"
+    make_shadow(shadow, [trade(1), trade(1)])
+    make_research(research, [event(1)])
+    rows = compare_mod.compare(
+        compare_mod.shadow_hours(shadow, SYMBOL, START, START + HOUR),
+        compare_mod.research_hours(research, SYMBOL, START, START + HOUR),
+        START, START + HOUR,
+    )
+    assert rows[0]["verdict"] == "match"

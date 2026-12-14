@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 
 from scripts.hyperliquid_leverage import fetch_tape
+from scripts.validate_hyperliquid_carry import read_tape_archive
 from trading.hyperliquid_carry import (
     CarryValidationError,
     cash_reference_return,
@@ -107,12 +108,17 @@ def aligned_series(baseline_report: dict, carry_result, start: pd.Timestamp, end
     return combined
 
 
-def compare(start: pd.Timestamp, end: pd.Timestamp, cache: Path) -> dict:
+def compare(start: pd.Timestamp, end: pd.Timestamp, cache: Path, tape_input: Path | None = None) -> dict:
     raw, cache_path = baseline_input(start, end, cache)
     baseline_report = build_report(raw, ms(start), ms(end), synthetic=False, record_nav=True)
-    spot = fetch_binance_spot_candles("BTCUSDT", start, end)
-    perp = fetch_hyperliquid_candles("BTC", start, end)
-    funding = fetch_hyperliquid_funding("BTC", start, end)
+    if tape_input:
+        spot, perp, funding = read_tape_archive(
+            tape_input, symbol="BTCUSDT", coin="BTC", start=start, end=end, allow_subset=True,
+        )
+    else:
+        spot = fetch_binance_spot_candles("BTCUSDT", start, end)
+        perp = fetch_hyperliquid_candles("BTC", start, end)
+        funding = fetch_hyperliquid_funding("BTC", start, end)
     carry_result = replay_carry(
         spot, perp, funding, leverage=PRIMARY_LEVERAGE,
         spot_fee_bps=STRESS_SPOT_BPS, perp_fee_bps=STRESS_PERP_BPS,
@@ -144,6 +150,7 @@ def compare(start: pd.Timestamp, end: pd.Timestamp, cache: Path) -> dict:
         "baseline_input_sha256": baseline_report["input_sha256"],
         "baseline_input_cache": cache_path,
         "carry_source_digest": source_digest(spot, perp, funding),
+        "carry_tape_archive_input": str(tape_input) if tape_input else None,
         "rows_aligned": len(combined),
     }
 
@@ -153,6 +160,7 @@ def main(argv=None):
     parser.add_argument("--start", type=pd.Timestamp, default=pd.Timestamp("2026-10-01T00:00:00Z"))
     parser.add_argument("--end", type=pd.Timestamp, default=pd.Timestamp("2026-12-07T00:00:00Z"))
     parser.add_argument("--cache", type=Path, default=Path("data/hyperliquid-carry-cache"))
+    parser.add_argument("--input", type=Path, default=None, help="pinned carry tape archive; a superset window is sliced exactly")
     parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args(argv)
     start, end = args.start, args.end
@@ -165,7 +173,7 @@ def main(argv=None):
         raise SystemExit(f"end must not cross the sealed portfolio holdout at {sealed}")
     if start >= end or start != start.floor("1D") or end != end.floor("1D"):
         raise SystemExit("expected ordered UTC midnight boundaries")
-    report = compare(start, end, args.cache)
+    report = compare(start, end, args.cache, tape_input=args.input)
     text = report_json(report)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -211,3 +211,24 @@ def test_validation_tape_archive_roundtrip_is_exact(tmp_path):
     path.write_text(payload)
     with pytest.raises(CarryValidationError, match="digest"):
         read_tape_archive(path, symbol="BTCUSDT", coin="BTC", start=start, end=end)
+
+
+def test_validation_tape_archive_can_slice_a_verified_superset(tmp_path):
+    from scripts.validate_hyperliquid_carry import read_tape_archive, write_tape_archive
+
+    spot, perp, funding = tape(8, drift=0.0001, funding=0.00002)
+    archive_start = spot.index[0]
+    archive_end = spot.index[-1] + pd.Timedelta(hours=1)
+    path = tmp_path / "tape.json"
+    write_tape_archive(path, symbol="BTCUSDT", coin="BTC", start=archive_start, end=archive_end,
+                       spot=spot, perp=perp, funding=funding)
+    start = archive_start + pd.Timedelta(hours=2)
+    end = archive_end - pd.Timedelta(hours=2)
+    got_spot, got_perp, got_funding = read_tape_archive(
+        path, symbol="BTCUSDT", coin="BTC", start=start, end=end, allow_subset=True,
+    )
+    pd.testing.assert_frame_equal(got_spot, spot.loc[start:end - pd.Timedelta(hours=1)])
+    pd.testing.assert_frame_equal(got_perp, perp.loc[start:end - pd.Timedelta(hours=1)])
+    pd.testing.assert_series_equal(got_funding, funding.loc[start:end - pd.Timedelta(hours=1)])
+    with pytest.raises(CarryValidationError, match="cover"):
+        read_tape_archive(path, symbol="BTCUSDT", coin="BTC", start=start, end=end)

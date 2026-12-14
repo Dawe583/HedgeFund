@@ -53,20 +53,22 @@ def write_tape_archive(path: Path, *, symbol: str, coin: str, start: pd.Timestam
     path.write_text(json.dumps(payload, allow_nan=False) + "\n")
 
 
-def read_tape_archive(path: Path, *, symbol: str, coin: str, start: pd.Timestamp, end: pd.Timestamp):
+def read_tape_archive(path: Path, *, symbol: str, coin: str, start: pd.Timestamp, end: pd.Timestamp,
+                      allow_subset: bool = False):
     """Read a pinned tape archive, failing closed on any identity or digest mismatch."""
     payload = json.loads(path.read_text())
     if payload.get("format") != TAPE_FORMAT:
         raise CarryValidationError("carry tape archive has an unsupported format")
-    expected_identity = {
-        "symbol": symbol,
-        "coin": coin,
-        "start_inclusive": start.isoformat(),
-        "end_exclusive": end.isoformat(),
-    }
+    expected_identity = {"symbol": symbol, "coin": coin}
     for key, value in expected_identity.items():
         if payload.get(key) != value:
             raise CarryValidationError(f"carry tape archive {key} does not match the requested validation")
+    archive_start = pd.Timestamp(payload["start_inclusive"])
+    archive_end = pd.Timestamp(payload["end_exclusive"])
+    exact = archive_start == start and archive_end == end
+    subset = allow_subset and archive_start <= start and end <= archive_end
+    if not exact and not subset:
+        raise CarryValidationError("carry tape archive does not cover exactly the requested validation")
 
     def frame(section: str) -> pd.DataFrame:
         raw = payload[section]
@@ -84,11 +86,19 @@ def read_tape_archive(path: Path, *, symbol: str, coin: str, start: pd.Timestamp
     if inferred:
         funding_index.freq = inferred
     funding = pd.Series(payload["funding"]["values"], index=funding_index, dtype=float)
+    archive_index = pd.date_range(archive_start, archive_end, freq="1h", inclusive="left")
+    if not spot.index.equals(archive_index) or not perp.index.equals(archive_index) or not funding.index.equals(archive_index):
+        raise CarryValidationError("carry tape archive is not exactly its declared hourly grid")
+    if payload.get("source_digest") != source_digest(spot, perp, funding):
+        raise CarryValidationError("carry tape archive digest does not match its contents")
+    if subset and not exact:
+        last = end - pd.Timedelta(hours=1)
+        spot = spot.loc[start:last]
+        perp = perp.loc[start:last]
+        funding = funding.loc[start:last]
     expected_index = pd.date_range(start, end, freq="1h", inclusive="left")
     if not spot.index.equals(expected_index) or not perp.index.equals(expected_index) or not funding.index.equals(expected_index):
         raise CarryValidationError("carry tape archive is not exactly the requested hourly grid")
-    if payload.get("source_digest") != source_digest(spot, perp, funding):
-        raise CarryValidationError("carry tape archive digest does not match its contents")
     return spot, perp, funding
 
 

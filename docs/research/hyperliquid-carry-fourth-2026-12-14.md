@@ -109,23 +109,26 @@ validated profit engine.
 ## Result read after the declared run
 
 **Verdict: rejected by the declared holdout gates.** The tape ran from
-2026-05-21 00:00 UTC through 2026-12-14 14:00 UTC (exclusive), 4,982 hourly
-rows, with 1,790 phase-B settlement events. Source digest
-`6ed56296a5513f23418dd19952e57096dc21c2f4234d756707eb20118f91617d`; DGS3MO CSV
+2026-05-21 00:00 UTC through 2026-12-14 16:00 UTC (exclusive), 4,984 hourly
+rows, with 1,792 phase-B settlement events. Source digest
+`e423fb4b280edc15b0dc1ba1d88d0fdda87d0be60b233b421642ee3fe886d95c`; DGS3MO CSV
 SHA-256 `61f911f9c5bfb1c3f644b1b09cddffb21fd37e4b418105699a24545dab01ce10`.
+The exact tape can be pinned with `--archive-input` and reproduced later with
+`--input`; archive identity, hourly grid, and content digest fail closed on any
+mismatch.
 
 The primary 2x stress-cost configuration was nominally positive but not good
 enough economically or statistically:
 
 | window | net after costs | cash reference | excess vs cash | annualized projection | max drawdown | Sharpe CI lower | walk-forward |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| full observed tape | 2.139% | 2.289% | -0.150% | 3.795% | -0.341% | 1.119 | 4/5 |
-| phase A | 0.996% | 1.416% | -0.420% | 2.760% | -0.365% | -0.815 | 4/5 |
-| phase B holdout | 0.402% | 0.873% | -0.471% | 1.982% | -0.328% | -2.161 | 3/5 |
+| full observed tape | 2.148% | 2.290% | -0.142% | 3.809% | -0.341% | 1.221 | 4/5 |
+| phase A | 0.996% | 1.416% | -0.420% | 2.760% | -0.365% | -0.836 | 4/5 |
+| phase B holdout | 0.410% | 0.874% | -0.464% | 2.020% | -0.328% | -2.138 | 3/5 |
 
 Decomposition in the holdout: funding contributed +0.915% of committed
-capital, cross-venue basis +0.0003%, and entry/exit stress costs consumed
--0.513%. No liquidation-estimate breach occurred; worst margin headroom was
+capital, cross-venue basis +0.0078%, and entry/exit stress costs consumed
+-0.514%. No liquidation-estimate breach occurred; worst margin headroom was
 8.76x. Positive carry existed, but the fixed round-trip cost consumed more
 than half of it and the remainder did not clear cash. The gate failed on cash
 excess and bootstrap confidence.
@@ -149,25 +152,25 @@ final close because the validation measures a closed round trip.
 | 2026-11-29 | +0.021% |
 | 2026-12-06 | +0.068% |
 | 2026-12-13 | +0.053% |
-| 2026-12-20 (partial) | -0.183% |
+| 2026-12-20 (partial) | -0.175% |
 
 | month ending | net return |
 |---|---:|
 | 2026-10-31 | +0.180% |
 | 2026-11-30 | +0.286% |
-| 2026-12-31 (partial through 2026-12-14) | -0.064% |
+| 2026-12-31 (partial through 2026-12-14) | -0.056% |
 
 There is no measured one-year return: the venue candle history is only 0.568
-years. The annualized projection for the primary full tape is +3.795%, and for
-the untouched holdout +1.982%; both are extrapolations, not observed annual
+years. The annualized projection for the primary full tape is +3.809%, and for
+the untouched holdout +2.020%; both are extrapolations, not observed annual
 performance.
 
 ### Distribution sanity
 
-Hourly returns are far from Gaussian. The full tape has skewness -7.48,
-excess kurtosis 223.4, lag-1 autocorrelation -0.337, and a longest underwater
-run of 1,003 hours. The holdout has skewness -11.98, excess kurtosis 295.5,
-lag-1 autocorrelation -0.258, and a longest underwater run of 496 hours. The
+Hourly returns are far from Gaussian. The full tape has skewness -7.51,
+excess kurtosis 223.8, lag-1 autocorrelation -0.337, and a longest underwater
+run of 1,003 hours. The holdout has skewness -12.00, excess kurtosis 295.2,
+lag-1 autocorrelation -0.259, and a longest underwater run of 496 hours. The
 large tail is dominated by terminal liquidation costs in the final partial
 period, but the autocorrelation is still a warning against treating the tiny
 hourly marks as independent Gaussian observations; the block bootstrap is the
@@ -177,12 +180,12 @@ relevant statistical check and it fails in the holdout.
 
 | configuration | full net | full excess vs cash | holdout net | holdout excess vs cash |
 |---|---:|---:|---:|---:|
-| 1x base | +1.816% | -0.473% | +0.505% | -0.369% |
-| 1x stress | +1.606% | -0.683% | +0.301% | -0.572% |
-| 2x base | +2.421% | +0.132% | +0.672% | -0.201% |
-| 2x stress | +2.139% | -0.150% | +0.402% | -0.471% |
-| 4x base | +2.904% | +0.615% | +0.807% | -0.066% |
-| 4x stress | +2.566% | +0.277% | +0.482% | -0.391% |
+| 1x base | +1.823% | -0.467% | +0.511% | -0.363% |
+| 1x stress | +1.612% | -0.678% | +0.308% | -0.567% |
+| 2x base | +2.430% | +0.140% | +0.681% | -0.193% |
+| 2x stress | +2.148% | -0.142% | +0.410% | -0.464% |
+| 4x base | +2.915% | +0.625% | +0.817% | -0.058% |
+| 4x stress | +2.576% | +0.286% | +0.491% | -0.383% |
 
 Leverage increases return on committed capital by reducing margin, not by
 creating edge. Even 4x did not beat cash in the holdout. No sensitivity is a
@@ -197,10 +200,10 @@ lower bound is negative, execution/legging/liquidity and venue oracle funding
 marks remain unpriced, and the margin model is an estimate rather than venue-
 certified liquidation logic.
 
-Statistics: holdout net +0.402%, excess versus cash -0.471%, observed Sharpe
-1.713, CI lower -2.161, maximum drawdown -0.328%, longest underwater run 496
-hours; hourly returns have skewness -11.98, excess kurtosis 295.5, and lag-1
-autocorrelation -0.258.
+Statistics: holdout net +0.410%, excess versus cash -0.464%, observed Sharpe
+1.743, CI lower -2.138, maximum drawdown -0.328%, longest underwater run 496
+hours; hourly returns have skewness -12.00, excess kurtosis 295.2, and lag-1
+autocorrelation -0.259.
 
 Next test: collect a fresh untouched settlement-by-settlement paper tape with
 realized quote/fill timing and venue margin fields, then evaluate the same

@@ -192,6 +192,7 @@ def main(argv=None):
         "margin_model": "isolated short-perp margin; adverse hourly high; 5% maintenance estimate; no tiered venue schedule",
         "evaluations": evaluations,
         "tape_archive_input": str(args.input) if args.input else None,
+        "tape_archive_written": str(args.archive_input) if args.archive_input else None,
         "cash_sha256": cash_digest,
         "source_digest": source_digest(spot, perp, funding),
         "rows": len(spot),

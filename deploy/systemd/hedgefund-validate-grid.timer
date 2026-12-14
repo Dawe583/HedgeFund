@@ -1,0 +1,9 @@
+[Unit]
+Description=HedgeFund nightly validation grid timer
+
+[Timer]
+OnCalendar=*-*-* 02:20:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

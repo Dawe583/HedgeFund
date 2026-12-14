@@ -1,0 +1,17 @@
+# hedgefund-validate-grid.service — one nightly research-validation batch.
+# This is evidence production, not trading: it refreshes public research tapes
+# and writes validation verdicts for the dashboard/portal. A failed batch exits
+# nonzero so the journal and ops check show the gap instead of hiding it.
+[Unit]
+Description=HedgeFund nightly validation grid
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=dawe
+WorkingDirectory=/home/dawe/HedgeFund
+ExecStart=/home/dawe/HedgeFund/scripts/pi-validate-grid.sh /home/dawe/HedgeFund/backend
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=idle

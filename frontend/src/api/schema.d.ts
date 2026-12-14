@@ -9738,6 +9738,8 @@ export interface components {
             available_venues?: ("default" | "hyperliquid")[];
             /** Book */
             book?: ("main" | "crypto" | "tradflow") | null;
+            /** Bots */
+            bots?: components["schemas"]["TradingStatusBot"][];
             /** Db Ok */
             db_ok: boolean;
             /**
@@ -9757,6 +9759,43 @@ export interface components {
              * @enum {string}
              */
             venue?: "default" | "hyperliquid";
+        };
+        /**
+         * TradingStatusBot
+         * @description One paper bot's last feed-health snapshot.
+         *
+         *     None means the runner has not written that fact yet — never a fabricated
+         *     healthy zero. The watchdog and dashboard must distinguish unknown from
+         *     fresh, because a dead feed that looks active is the failure mode this
+         *     surface exists to expose.
+         */
+        TradingStatusBot: {
+            /** Backfilled Bars */
+            backfilled_bars?: number | null;
+            /** Bars Silent S */
+            bars_silent_s?: number | null;
+            /** Bot */
+            bot: string;
+            /** Feed Stale */
+            feed_stale?: boolean | null;
+            /** Feed Written At */
+            feed_written_at?: string | null;
+            /** Last Evaluation */
+            last_evaluation?: {
+                [key: string]: unknown;
+            } | null;
+            /** Missed Bars */
+            missed_bars?: number | null;
+            /** Never Delivered */
+            never_delivered?: boolean | null;
+            /** Running */
+            running: boolean;
+            /** Symbol */
+            symbol?: string | null;
+            /** Timeframe */
+            timeframe?: string | null;
+            /** Timeout S */
+            timeout_s?: number | null;
         };
         /** TradingStrategy */
         TradingStrategy: {

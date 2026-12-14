@@ -1,0 +1,11 @@
+# hedgefund-feed-watchdog.service — one feed-health check. It never trades;
+# it only uses the API's runner-written feed snapshots to kill a persistently
+# stale paper engine so systemd's ordinary Restart=always can revive it.
+[Unit]
+Description=HedgeFund feed staleness watchdog check
+
+[Service]
+Type=oneshot
+User=dawe
+ExecStart=/home/dawe/HedgeFund/scripts/pi-feed-watchdog.sh
+TimeoutStartSec=90

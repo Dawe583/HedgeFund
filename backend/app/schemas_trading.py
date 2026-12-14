@@ -137,6 +137,29 @@ class TradingPortfolioReplay(BaseModel):
     report: TradingPortfolioArtifact | None = None
 
 
+class TradingStatusBot(BaseModel):
+    """One paper bot's last feed-health snapshot.
+
+    None means the runner has not written that fact yet — never a fabricated
+    healthy zero. The watchdog and dashboard must distinguish unknown from
+    fresh, because a dead feed that looks active is the failure mode this
+    surface exists to expose.
+    """
+
+    bot: str
+    running: bool
+    symbol: str | None = None
+    timeframe: str | None = None
+    feed_stale: bool | None = None
+    bars_silent_s: float | None = None
+    never_delivered: bool | None = None
+    timeout_s: float | None = None
+    missed_bars: int | None = None
+    backfilled_bars: int | None = None
+    last_evaluation: dict[str, Any] | None = None
+    feed_written_at: dt.datetime | None = None
+
+
 class TradingStatus(BaseModel):
     engine_state: Literal["offline", "running"]
     last_tick_at: dt.datetime | None
@@ -146,6 +169,7 @@ class TradingStatus(BaseModel):
     venue: TradingVenue = "default"
     book: Literal["main", "crypto", "tradflow"] | None = None
     available_venues: list[TradingVenue] = Field(default_factory=lambda: ["default"])
+    bots: list[TradingStatusBot] = Field(default_factory=list)
 
 
 class TradingRailExposure(BaseModel):

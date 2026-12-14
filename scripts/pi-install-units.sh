@@ -16,7 +16,7 @@ USER_NAME="$(id -un)"
 HOME_DIR="$HOME"
 tmpd=$(mktemp -d)
 trap 'rm -rf "$tmpd"' EXIT
-for f in hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-predictions.service hedgefund-predictions.timer hedgefund-alerts.service hedgefund-alerts.timer hedgefund-sync.service hedgefund-snapshots.service hedgefund-backup.service hedgefund-backup.timer hedgefund-paper-backup.service hedgefund-paper-backup.timer hedgefund-ops-check.service hedgefund-ops-check.timer hedgefund-carry-paper.service hedgefund-carry-paper.timer; do
+for f in hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-predictions.service hedgefund-predictions.timer hedgefund-alerts.service hedgefund-alerts.timer hedgefund-sync.service hedgefund-snapshots.service hedgefund-backup.service hedgefund-backup.timer hedgefund-paper-backup.service hedgefund-paper-backup.timer hedgefund-ops-check.service hedgefund-ops-check.timer hedgefund-carry-paper.service hedgefund-carry-paper.timer hedgefund-validate-grid.service hedgefund-validate-grid.timer hedgefund-feed-watchdog.service hedgefund-feed-watchdog.timer; do
   if [ "$USER_NAME" = dawe ] && [ "$HOME_DIR" = /home/dawe ]; then
     cp "$units_dir/$f" "$tmpd/$f"
   else

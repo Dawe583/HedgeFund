@@ -192,6 +192,49 @@ def test_rail_snapshot_keeps_exact_mixed_case_instrument_exposure(tmp_path):
         assert exposure["gross_notional"] == 200
 
 
+def test_operational_snapshot_writes_feed_health_for_the_status_surface(tmp_path):
+    from trading.desk.node import DeskSpec
+    from trading.desk.worker import FeedHealth
+    from trading.kernel import ExposureBook
+    from trading.models import get_state, init_schema, make_engine, make_session_factory
+
+    engine = make_engine(f"sqlite:///{tmp_path}/desk.db")
+    init_schema(engine)
+    session_factory = make_session_factory(engine)
+    now = [100.0]
+    health = FeedHealth(timeout_s=50.0, clock=lambda: now[0])
+    health.beat()
+    now[0] = 160.0
+    spec = DeskSpec(bot="control", symbol="xyz:GOLD", timeframe="1h", strategy_cls=Mock)
+    book = ExposureBook()
+    evaluation = {"bar": "2026-12-14 15:00:00", "reason": "unavailable:signed_volume"}
+    strategy = SimpleNamespace(last_evaluation=evaluation)
+    desk = SimpleNamespace(
+        session_factory=session_factory, specs=[spec],
+        _instrument_id_strs={spec.bot: hl.instrument_id(spec.symbol)},
+        states={spec.bot: SimpleNamespace(rails=Mock(snapshot=lambda _: {}), exposure_book=book, vetoes=[])},
+        frames={spec.bot: SimpleNamespace(missed_bars=2, backfilled_bars=1)},
+        feed_health={spec.bot: health},
+        _strategy_for=lambda bot: strategy,
+    )
+
+    runner.write_rail_snapshots(desk)
+
+    with session_factory() as session:
+        feed = get_state(session, f"feed/{spec.bot}")
+    assert feed["bot"] == "control"
+    assert feed["symbol"] == "xyz:GOLD"
+    assert feed["timeframe"] == "1h"
+    assert feed["feed_stale"] is True
+    assert feed["bars_silent_s"] == 60.0
+    assert feed["never_delivered"] is False
+    assert feed["timeout_s"] == 50.0
+    assert feed["missed_bars"] == 2
+    assert feed["backfilled_bars"] == 1
+    assert feed["last_evaluation"] == evaluation
+    assert feed["written_at"]
+
+
 def _info(payload):
     return httpx.Response(200, request=httpx.Request("POST", hl.INFO_URL), json=payload)
 

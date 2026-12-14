@@ -5,6 +5,10 @@
 # thin weekend tapes legitimately look stale for minutes. Systemd's
 # Restart=always performs the actual revival; the watchdog only kills.
 set -u
+export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+# The TradFlow book is a user service. System services do not always inherit
+# the user-manager bus path, even when they run as the same uid.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 STATE=/tmp/hf-feed-watchdog.state
 API=http://localhost:5830
 touch "$STATE"

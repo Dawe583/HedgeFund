@@ -133,6 +133,63 @@ unit hedgefund-quant-ingest.service "$PY -m quant.ingest --interval 300" "$CONFI
 unit hedgefund-quant-ingest-fast.service "$PY -m quant.ingest --fast --interval 60" "$CONFIG_DIR/release-quant.env"
 unit hedgefund-market-data.service "$PY -m trading.market_data_collector --interval 60" "$CONFIG_DIR/release-quant.env"
 
+# Nightly evidence production: refresh public tapes and write validation
+# verdicts into the central application database. This is research-only —
+# it never registers, promotes, or trades a strategy.
+cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-validate-grid.service
+[Unit]
+Description=HedgeFund nightly validation grid
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=$USER
+WorkingDirectory=$RELEASE_DIR
+ExecStart=$RELEASE_DIR/scripts/pi-validate-grid.sh "$RELEASE_DIR/backend"
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=idle
+UNIT
+cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-validate-grid.timer
+[Unit]
+Description=HedgeFund nightly validation grid timer
+
+[Timer]
+OnCalendar=*-*-* 02:20:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+# Feed evidence is runner-written into each book, exposed read-only by the
+# API, and acted on only after staleness persists across two checks. The
+# watchdog kills the paper engine process; systemd's ordinary restart policy
+# is still the single restarter.
+cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-feed-watchdog.service
+[Unit]
+Description=HedgeFund feed staleness watchdog check
+
+[Service]
+Type=oneshot
+User=$USER
+ExecStart=$RELEASE_DIR/scripts/pi-feed-watchdog.sh
+TimeoutStartSec=90
+UNIT
+cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-feed-watchdog.timer
+[Unit]
+Description=HedgeFund feed staleness watchdog timer
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 scaledown_unit() {
   local name="$1" module="$2" interval="$3"
   cat <<UNIT | sudo install -m 644 /dev/stdin "/etc/systemd/system/$name"
@@ -301,7 +358,8 @@ PYEOF
     hedgefund-quant-ingest hedgefund-quant-ingest-fast hedgefund-market-data \
     hedgefund-scaledown-research hedgefund-scaledown-news hedgefund-scaledown-alerts \
     hedgefund-scaledown-digest hedgefund-scaledown-events hedgefund-scaledown-filings \
-    hedgefund-scaledown-postmortem hedgefund-portal hedgefund-portal-build.timer hedgefund-paper-backup.timer
+    hedgefund-scaledown-postmortem hedgefund-portal hedgefund-portal-build.timer hedgefund-paper-backup.timer \
+    hedgefund-validate-grid.timer hedgefund-feed-watchdog.timer
   systemctl --user enable --now hedgefund-engine-tradflow 2>/dev/null || \
     XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user enable --now hedgefund-engine-tradflow
   sudo systemctl restart hedgefund-web hedgefund-engine hedgefund-engine-crypto \

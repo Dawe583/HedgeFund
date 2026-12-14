@@ -125,6 +125,11 @@ class OrderFlowEvent(Base):
     side: Mapped[str | None] = mapped_column(String(8), nullable=True)  # buyer | seller
     event_key: Mapped[str] = mapped_column(String(128))
     source: Mapped[str] = mapped_column(String(48), default="")
+    # Venue evidence that the print belongs to a forced liquidation flow.
+    # Hyperliquid candles exclude liquidation prints from high/low while
+    # counting them in trade count and volume, so containment certification
+    # needs this flag to tell a liquidation sweep from corrupted evidence.
+    is_liquidation: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     __table_args__ = (
@@ -825,6 +830,7 @@ _SQLITE_MIGRATIONS: list[tuple[str, str, str]] = [
     ("orderflow_bars", "book_micro_skew_bps", "FLOAT"),
     ("orderflow_bars", "book_bid_depth", "FLOAT"),
     ("orderflow_bars", "book_ask_depth", "FLOAT"),
+    ("orderflow_events", "is_liquidation", "BOOLEAN"),
 ]
 
 

@@ -1,0 +1,135 @@
+"""Validate the fourth engine's BTC carry tape from public data.
+
+    uv run --locked python -m scripts.validate_hyperliquid_carry --output data/hyperliquid-carry-validation.json
+
+The primary declared configuration is 2x isolated perp margin at stress costs.
+Leverage 1x/4x and base costs are sensitivity measurements, not candidates to
+select from. Phase A is screening/context; phase B is the untouched holdout.
+Paper only — this script never initializes, enters, exits, or routes anything.
+"""
+
+import argparse
+import json
+from datetime import UTC
+from pathlib import Path
+
+import pandas as pd
+
+from trading.hyperliquid_carry import (
+    CarryValidationError,
+    evaluate_carry_tapes,
+    fetch_binance_spot_candles,
+    fetch_hyperliquid_candles,
+    fetch_hyperliquid_funding,
+    load_cash_rates,
+    report_json,
+    source_digest,
+)
+
+BASE_SPOT_BPS = 14.0
+BASE_PERP_BPS = 9.5
+STRESS_SPOT_BPS = 25.0
+STRESS_PERP_BPS = 24.5
+MIN_HOLDOUT_SETTLEMENTS = 1000
+
+
+def verdict(phase_b: dict, settlements: int) -> dict:
+    reasons = []
+    if settlements < MIN_HOLDOUT_SETTLEMENTS:
+        reasons.append(f"holdout settlement events {settlements} < {MIN_HOLDOUT_SETTLEMENTS}")
+    if phase_b.get("liquidation_index", -1) >= 0:
+        reasons.append("isolated-margin liquidation estimate breached in holdout")
+    if (phase_b.get("total_net_return") or 0) <= 0:
+        reasons.append("stress net return after costs is not positive")
+    if (phase_b.get("excess_over_cash_reference") or 0) <= 0:
+        reasons.append("stress net return does not beat the cash reference")
+    ci = phase_b.get("sharpe_ci_lower")
+    if ci is None or ci <= 0:
+        reasons.append(f"bootstrap Sharpe CI lower {ci} <= 0")
+    pos, total = phase_b.get("walk_forward_profitable"), phase_b.get("walk_forward_total")
+    if not total or pos <= total / 2:
+        reasons.append(f"walk-forward consistency {pos}/{total} windows profitable (majority required)")
+    return {
+        "verdict": "validated" if not reasons else "rejected",
+        "reasons": reasons,
+        "holdout_settlements": settlements,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--symbol", default="BTCUSDT")
+    parser.add_argument("--coin", default="BTC")
+    parser.add_argument("--start", default="2026-05-21T00:00:00Z")
+    parser.add_argument("--end", default=None, help="exclusive UTC hour; default last closed hour")
+    parser.add_argument("--split", default="2026-10-01T00:00:00Z")
+    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--cache", type=Path, default=Path("data/hyperliquid-carry-cache"))
+    args = parser.parse_args(argv)
+
+    start = pd.Timestamp(args.start)
+    if start.tzinfo is None:
+        start = start.tz_localize(UTC)
+    end = pd.Timestamp(args.end) if args.end else pd.Timestamp.now(UTC).floor("h")
+    if end.tzinfo is None:
+        end = end.tz_localize(UTC)
+    split = pd.Timestamp(args.split)
+    if split.tzinfo is None:
+        split = split.tz_localize(UTC)
+    for stamp, name in ((start, "start"), (end, "end"), (split, "split")):
+        if stamp != stamp.floor("h"):
+            raise SystemExit(f"{name} must be a whole UTC hour")
+    if not start < split < end:
+        raise SystemExit("expected start < split < end")
+
+    spot = fetch_binance_spot_candles(args.symbol, start, end)
+    perp = fetch_hyperliquid_candles(args.coin, start, end)
+    funding = fetch_hyperliquid_funding(args.coin, start, end)
+    cash, cash_digest = load_cash_rates(start, end, cache=args.cache)
+
+    evaluations = {}
+    for leverage in (2, 1, 4):
+        for label, spot_bps, perp_bps in (
+            ("stress", STRESS_SPOT_BPS, STRESS_PERP_BPS),
+            ("base", BASE_SPOT_BPS, BASE_PERP_BPS),
+        ):
+            evaluations[f"{leverage}x-{label}"] = evaluate_carry_tapes(
+                spot, perp, funding, split=split, leverage=leverage,
+                spot_fee_bps=spot_bps, perp_fee_bps=perp_bps, cash_apr=cash,
+            )
+    primary = evaluations["2x-stress"]
+    split_index = (spot.index >= split).sum()
+    primary["gate"] = verdict(primary["phase_b"], int(split_index))
+
+    report = {
+        "engine": "hyperliquid-carry-fourth",
+        "paper_only": True,
+        "symbol": args.symbol,
+        "coin": args.coin,
+        "start_inclusive": str(start),
+        "end_exclusive": str(end),
+        "phase_split": str(split),
+        "primary": "2x-stress",
+        "cost_model_bps": {
+            "base": {"spot": BASE_SPOT_BPS, "perp": BASE_PERP_BPS},
+            "stress": {"spot": STRESS_SPOT_BPS, "perp": STRESS_PERP_BPS},
+        },
+        "margin_model": "isolated short-perp margin; adverse hourly high; 5% maintenance estimate; no tiered venue schedule",
+        "evaluations": evaluations,
+        "cash_sha256": cash_digest,
+        "source_digest": source_digest(spot, perp, funding),
+        "rows": len(spot),
+    }
+    text = report_json(report)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(text + "\n")
+    print(text)
+    return report
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except CarryValidationError as exc:
+        raise SystemExit(f"tape invalid: {exc}") from exc

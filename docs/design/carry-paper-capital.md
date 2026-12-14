@@ -15,7 +15,7 @@ A book is created with a `CarryCapitalConfig`:
 | Field | Meaning |
 | --- | --- |
 | `risk_profile` | A profile from `trading.risk_policy`; required for perp leverage above 1x. |
-| `perp_leverage` | Isolated margin on the short perp is `perp notional / perp_leverage`. Capped by the profile's `max_leverage` (2x under `crypto_high_risk`). |
+| `perp_leverage` | Isolated margin on the short perp is `perp notional / perp_leverage`. Capped by the profile's `max_leverage` (8x under `crypto_high_risk`); the deployed carry experiment itself declares 2x. |
 | `maintenance_margin_rate` | Used for headroom and the liquidation estimate; must be below `1 / perp_leverage`. |
 | `cash_hurdle_apr` | What the committed capital would earn in cash; the hurdle accrues from entry to the valuation time. |
 
@@ -53,9 +53,23 @@ not published yet, the tick stops there, records nothing, and reports
 Spot quotes fall back from `api.binance.com` to `data-api.binance.vision`; the
 USD-M endpoints have no public mirror, so a region that blocks
 `fapi.binance.com` fails loudly with every host's error rather than
-substituting data.
+substituting data. `--perp-venue hyperliquid` instead uses the public
+Hyperliquid book and sums its realized hourly funding inside each 8h book
+settlement.
+
+`deploy/systemd/hedgefund-carry-paper.service` plus its `.timer` prepare the
+same experiment for the Pi: one keyless public-data tick every 15 minutes,
+initializing the BTC Hyperliquid book only if the SQLite book is absent. The
+service declares the validation primary's 2x isolated margin and a deliberately
+conservative 5% maintenance estimate. The bootstrap installer installs the
+legacy-checkout units, while `scripts/pi-release-install.sh` renders the same
+timer against the immutable release and central state root. This is prospective
+evidence collection,
+not activation of a validated profit engine: the December 2026 holdout verdict
+in `docs/research/hyperliquid-carry-fourth-2026-12-14.md` is rejection.
 
 ## Not in scope
 
-No desk roster integration, order routing, legging or latency model, and no
-Raspberry Pi scheduling. Those stay on the runbook's blocked list.
+No desk roster integration, order routing, legging or latency model. Those stay
+on the runbook's blocked list. The systemd files are deployment preparation
+only; installing or enabling them on the Pi remains a separate operator action.

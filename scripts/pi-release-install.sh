@@ -184,6 +184,26 @@ TimeoutStartSec=300
 UNIT
 sudo install -m 644 "$RELEASE_DIR/deploy/systemd/hedgefund-paper-backup.timer" /etc/systemd/system/
 
+# Carry experiment: one keyless public-data paper tick per timer pass. The
+# book state lives in the central state root, never in the immutable release.
+cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-carry-paper.service
+[Unit]
+Description=HedgeFund Hyperliquid carry paper tick
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=$USER
+WorkingDirectory=$RELEASE_DIR/backend
+Environment=PYTHONUNBUFFERED=1
+Environment=TRADING_DATA_DIR=$STATE_BACKEND/data
+EnvironmentFile=-$STATE_BACKEND/.env
+ExecStart=/bin/sh -c 'if [ ! -f $STATE_BACKEND/data/carry-paper/book.db ]; then $PY -m scripts.carry_paper_tick init --symbol BTCUSDT --quantity 0.01 --risk-profile crypto_high_risk --perp-leverage 2 --maintenance-margin-rate 0.05 --cash-hurdle-apr 0.04 --perp-venue hyperliquid; fi; $PY -m scripts.carry_paper_tick tick --enter'
+TimeoutStartSec=120
+UNIT
+sudo install -m 644 "$RELEASE_DIR/deploy/systemd/hedgefund-carry-paper.timer" /etc/systemd/system/
+
 # Research portal: static build from central docs+ledger, served on 5831.
 cat <<UNIT | sudo install -m 644 /dev/stdin /etc/systemd/system/hedgefund-portal-build.service
 [Unit]
@@ -281,7 +301,7 @@ PYEOF
     hedgefund-quant-ingest hedgefund-quant-ingest-fast hedgefund-market-data \
     hedgefund-scaledown-research hedgefund-scaledown-news hedgefund-scaledown-alerts \
     hedgefund-scaledown-digest hedgefund-scaledown-events hedgefund-scaledown-filings \
-    hedgefund-scaledown-postmortem hedgefund-portal hedgefund-portal-build.timer hedgefund-paper-backup.timer
+    hedgefund-scaledown-postmortem hedgefund-portal hedgefund-portal-build.timer hedgefund-paper-backup.timer hedgefund-carry-paper.timer
   systemctl --user enable --now hedgefund-engine-tradflow 2>/dev/null || \
     XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user enable --now hedgefund-engine-tradflow
   sudo systemctl restart hedgefund-web hedgefund-engine hedgefund-engine-crypto \

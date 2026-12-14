@@ -2,12 +2,13 @@
 
 The immutable shadow capture (`trading.shadow_capture`) and the research-store
 collector (`scripts/collect_trad_asset_quant.py`) open separate websocket
-connections. If both count the same prints in a closed hour, collector loss in
-either one is unlikely; a mismatch is evidence that exactly one stream dropped
-prints — never proof of which one, and never venue completeness. Venue truth
-still comes from official candle counts/volumes (`certify-tradflow-tape`); this
-tool only catches collector-side loss that candle reconciliation cannot
-attribute. Both stores are opened read-only.
+connections. Hour by hour this compares the exact trade identities and taker
+sides each stream recorded. `match` means the same ids with the same sides and
+sizes — agreement of two independent observers, never venue completeness.
+Anything else means the streams disagree; it never proves which stream dropped
+or corrupted a print, and both can be wrong at once. Venue truth still comes
+from official candle counts/volumes (`certify-tradflow-tape`). Both stores are
+opened read-only.
 
 Usage:
 
@@ -48,17 +49,18 @@ def shadow_hours(path: Path, symbol: str, start_ms: int, end_ms: int) -> dict[in
     finally:
         conn.close()
     hours: dict[int, dict] = {}
-    seen: set[tuple[int, int]] = set()
     for event_ms, payload in rows:
         trade = json.loads(payload)
         tid = trade.get("tid")
-        if type(tid) is not int or (event_ms, tid) in seen:
+        if type(tid) is not int:
             continue
-        seen.add((event_ms, tid))
         hour = event_ms - event_ms % HOUR
-        bucket = hours.setdefault(hour, {"count": 0, "buy": Decimal(0), "sell": Decimal(0)})
-        bucket["count"] += 1
+        bucket = hours.setdefault(hour, {"ids": {}, "count": 0, "buy": Decimal(0), "sell": Decimal(0)})
+        if tid in bucket["ids"]:
+            continue
         size = Decimal(str(trade["sz"]))
+        bucket["ids"][tid] = (trade.get("side"), size)
+        bucket["count"] += 1
         if trade.get("side") == "B":
             bucket["buy"] += size
         elif trade.get("side") == "A":
@@ -79,16 +81,21 @@ def research_hours(path: Path, symbol: str, start_ms: int, end_ms: int) -> dict[
     finally:
         conn.close()
     hours: dict[int, dict] = {}
-    seen: set[str] = set()
     for ts_event, size, side, event_key in rows:
-        if event_key in seen:
-            continue
-        seen.add(event_key)
         event_ms = ts_event // 1_000_000
         hour = event_ms - event_ms % HOUR
-        bucket = hours.setdefault(hour, {"count": 0, "buy": Decimal(0), "sell": Decimal(0)})
-        bucket["count"] += 1
+        bucket = hours.setdefault(hour, {"ids": {}, "count": 0, "buy": Decimal(0), "sell": Decimal(0)})
+        # event_key is "<ts_ms in ns>:<tid>"; the tid suffix is the shadow stream's id.
+        try:
+            tid = int(str(event_key).rsplit(":", 1)[1])
+        except (IndexError, ValueError):
+            continue
+        if tid in bucket["ids"]:
+            continue
         amount = Decimal(str(size))
+        shadow_side = {"buyer": "B", "seller": "A"}.get(side)
+        bucket["ids"][tid] = (shadow_side, amount)
+        bucket["count"] += 1
         if side == "buyer":
             bucket["buy"] += amount
         elif side == "seller":
@@ -106,10 +113,16 @@ def compare(shadow: dict[int, dict], research: dict[int, dict], start_ms: int, e
             row["verdict"] = "both_absent"
         elif left is None or right is None:
             row["verdict"] = "one_stream_absent"
-        elif left["count"] != right["count"]:
-            row["verdict"] = "count_mismatch"
-        elif left["buy"] != right["buy"] or left["sell"] != right["sell"]:
-            row["verdict"] = "volume_mismatch"
+        elif left["ids"] != right["ids"]:
+            if set(left["ids"]) != set(right["ids"]):
+                row["verdict"] = "id_mismatch"
+                row["only_shadow"] = sorted(set(left["ids"]) - set(right["ids"]))[:5]
+                row["only_research"] = sorted(set(right["ids"]) - set(left["ids"]))[:5]
+            else:
+                row["verdict"] = "fact_mismatch"
+                row["conflicting"] = sorted(
+                    tid for tid in left["ids"] if left["ids"][tid] != right["ids"][tid]
+                )[:5]
         else:
             row["verdict"] = "match"
         rows.append(row)
@@ -139,9 +152,10 @@ def main(argv=None) -> int:
                 f" research={right['count']} prints buy {right['buy']} sell {right['sell']}"
             )
         print(f"{row['open_ms']}: {row['verdict']}{detail}")
-        if row["verdict"] in ("count_mismatch", "volume_mismatch", "one_stream_absent"):
+        if row["verdict"] in ("id_mismatch", "fact_mismatch", "one_stream_absent"):
             worst = 1
-    print("note: a match is collector-integrity evidence only, never venue completeness")
+    print("note: match means the two collectors recorded identical ids/sides/sizes;")
+    print("a mismatch only proves the streams disagree, never which one is wrong")
     return worst
 
 

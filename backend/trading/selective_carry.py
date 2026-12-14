@@ -171,12 +171,9 @@ def _load_tapes(research_db: str, symbol: str):
     conn = sqlite3.connect(f"file:{research_db.removeprefix('sqlite:///')}?mode=ro", uri=True)
     try:
         start = CERTIFIABLE_FUNDING_START.date().isoformat()
-        fr = pd.read_sql(
-            "select * from funding_rates where symbol=? and funding_time >= ? order by funding_time",
-            conn, params=(symbol.upper(), start),
-        )
-        if fr.empty:
-            raise CarryTapeError(f"no funding events for {symbol} — run ingest first")
+        from trading.carry import load_funding_events
+
+        fr = load_funding_events(conn, symbol, start, venue="binance-usdm")
 
         def candles(venue: str, cols: str) -> pd.DataFrame:
             df = pd.read_sql(

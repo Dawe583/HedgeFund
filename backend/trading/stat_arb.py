@@ -347,13 +347,9 @@ def _load_pair_tapes(research_db: str, pair: str):
         start = CERTIFIABLE_FUNDING_START.date().isoformat()
 
         def funding(symbol: str) -> pd.DataFrame:
-            df = pd.read_sql(
-                "select * from funding_rates where symbol=? and funding_time >= ? order by funding_time",
-                conn, params=(symbol, start),
-            )
-            if df.empty:
-                raise CarryTapeError(f"no funding events for {symbol} — run ingest first")
-            return df
+            from trading.carry import load_funding_events
+
+            return load_funding_events(conn, symbol, start, venue="binance-usdm")
 
         def candles(symbol: str) -> pd.DataFrame:
             df = pd.read_sql(

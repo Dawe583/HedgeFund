@@ -322,6 +322,9 @@ def main(argv: list[str] | None = None) -> int:
             options.events, options.hours, options.seed, options.size_scale, symbol=options.symbol
         )
         source = {"kind": "synthetic", "seed": options.seed}
+    if (options.sqlite is not None and options.json_out is not None
+            and options.sqlite.expanduser().resolve() == options.json_out.expanduser().resolve()):
+        parser.error("--json-out must not overwrite the --sqlite input tape")
     if not payloads:
         parser.error("input contains no trade payloads")
     start_ms = shape["start_ms"]
@@ -422,7 +425,9 @@ def main(argv: list[str] | None = None) -> int:
     print("justify a production port; a larger reduction still requires private-tape evidence.")
     if options.json_out is not None:
         options.json_out.parent.mkdir(parents=True, exist_ok=True)
-        options.json_out.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
+        temp = options.json_out.with_name(options.json_out.name + ".tmp")
+        temp.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
+        temp.replace(options.json_out)
     return 0
 
 

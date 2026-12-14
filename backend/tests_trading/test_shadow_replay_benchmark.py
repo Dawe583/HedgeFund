@@ -71,6 +71,21 @@ def test_cli_writes_machine_keyed_json(tmp_path):
     assert "validate_deduplicate" in result["python"]["warm"]
 
 
+def test_json_output_cannot_overwrite_the_input_tape(tmp_path):
+    path = tmp_path / "shadow.sqlite"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE events(id INTEGER PRIMARY KEY, symbol TEXT, channel TEXT, event_ms INTEGER, payload TEXT)")
+    conn.commit()
+    conn.close()
+    before = path.read_bytes()
+    with pytest.raises(SystemExit):
+        bench.main([
+            "--sqlite", str(path), "--start-ms", str(bench.START_MS), "--end-ms", str(bench.START_MS + bench.HOUR),
+            "--json-out", str(path),
+        ])
+    assert path.read_bytes() == before
+
+
 def test_sqlite_payload_reader_is_read_only_and_ordered(tmp_path):
     path = tmp_path / "shadow.sqlite"
     conn = sqlite3.connect(path)

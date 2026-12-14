@@ -40,8 +40,10 @@ jobs:
           uvx --from maturin==1.9.6 maturin build --release --locked --manifest-path native/Cargo.toml --interpreter .venv/bin/python
           uv pip install --python .venv/bin/python --no-deps native/target/wheels/*.whl
           .venv/bin/python -c 'from hedgefund_native import barrier_labels, carry_book_replay, leadlag_fit, leadlag_replay, signed_flow_buckets'
-          .venv/bin/python -m pytest -q tests_trading/test_features.py tests_trading/test_hardening.py tests_trading/test_rust_quant.py tests_trading/test_native_flow.py tests_trading/test_carry_engine.py tests_trading/test_leadlag_engine.py
+          .venv/bin/python -m pytest -q tests_trading/test_features.py tests_trading/test_hardening.py tests_trading/test_rust_quant.py tests_trading/test_native_flow.py tests_trading/test_carry_engine.py tests_trading/test_leadlag_engine.py tests_trading/test_shadow_replay_benchmark.py
           .venv/bin/python ../scripts/benchmark_native_flow.py --events 200000 --repeat 9
+          .venv/bin/python ../scripts/benchmark_shadow_replay.py --events 50000 --hours 24 --repeat 7 --json-out "$RUNNER_TEMP/shadow-replay-x86_64.json"
+          cat "$RUNNER_TEMP/shadow-replay-x86_64.json"
 
   l2-fill-tests:
     runs-on: ubuntu-latest
@@ -117,8 +119,11 @@ jobs:
           .venv/bin/python -c 'from hedgefund_native import carry_book_replay, leadlag_fit, leadlag_replay, signed_flow_buckets'
           .venv/bin/python -m pytest -q tests_trading/test_native_flow.py \
             tests_trading/test_carry_engine.py tests_trading/test_leadlag_engine.py tests_trading/test_rust_quant.py tests_trading/test_rearm_failures.py \
-            tests_trading/test_fund_budget.py tests/test_backup_command.py
+            tests_trading/test_fund_budget.py tests/test_backup_command.py tests_trading/test_shadow_replay_benchmark.py
           .venv/bin/python ../scripts/benchmark_native_flow.py --events 200000 --repeat 9
+          .venv/bin/python ../scripts/benchmark_shadow_replay.py --events 50000 --hours 24 --repeat 7 --json-out "$RUNNER_TEMP/shadow-replay-aarch64.json"
+          cat "$RUNNER_TEMP/shadow-replay-aarch64.json"
+          cp "$RUNNER_TEMP/shadow-replay-aarch64.json" "$out/"
           cd "$out"
           for wheel in *.whl; do sha256sum "$wheel" | cut -d ' ' -f 1 > "$wheel.sha256"; done
           printf '%s\n' "$GITHUB_SHA" > revision

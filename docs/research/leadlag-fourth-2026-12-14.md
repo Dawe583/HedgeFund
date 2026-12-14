@@ -220,4 +220,7 @@ negative. It remains unregistered, off by default, and paper-research-only.
 The correct durable outcome is the negative validation and reusable native
 lead-lag harness, not activation. The separate carry PR remains validation of
 the pre-existing carry experiment and must not be counted as this fourth
-engine.
+engine. The explicitly labeled 75/25 research-proxy overlay in
+`leadlag-portfolio-comparison-2026-12-14.md` also makes the baseline portfolio
+worse (-3.171% versus -1.237% over the pre-seal 67-day window), so it provides
+no portfolio-level rescue.

@@ -103,8 +103,10 @@ def _target_notional(equity, current, weights, fee_rate):
     return weights * low
 
 
-def replay(tape, signals, weights, bps, *, weekly_nav: list[float] | None = None) -> dict:
+def replay(tape, signals, weights, bps, *, weekly_nav: list[float] | None = None,
+           record_nav: bool = False) -> dict:
     cash = peak = INITIAL_CASH
+    nav = [] if record_nav else None
     units = np.zeros(len(ASSETS))
     fees = funding = turnover = drawdown = peak_gross = crypto_sum = 0.0
     fee_rate = np.array(bps) / 10_000
@@ -160,8 +162,11 @@ def replay(tape, signals, weights, bps, *, weekly_nav: list[float] | None = None
             equity = mark(closed)
         if weekly_nav is not None and (i + 1) % (WEEK // BAR) == 0:
             weekly_nav.append(float(equity))
+        if nav is not None:
+            nav.append(float(equity / INITIAL_CASH))
     return {
         "net_return": cash / INITIAL_CASH - 1, "max_drawdown": drawdown,
+        **({"nav": nav} if nav is not None else {}),
         "peak_gross": peak_gross, "avg_crypto_exposure": crypto_sum / len(tape),
         "turnover": turnover / INITIAL_CASH,
         "fees_slippage": fees, "funding": funding,

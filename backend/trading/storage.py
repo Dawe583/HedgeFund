@@ -3,6 +3,7 @@
 import datetime as dt
 import logging
 
+import numpy as np
 import pandas as pd
 from sqlalchemy import case, delete, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -467,8 +468,8 @@ def _event_key(row: dict) -> str:
 
 _SQLITE_ORDERFLOW_EVENT_INSERT = """
 INSERT INTO orderflow_events
-    (symbol, venue, instrument_type, ts_event, event_type, price, size, side, event_key, source, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (symbol, venue, instrument_type, ts_event, event_type, price, size, side, event_key, source, is_liquidation, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(symbol, venue, event_type, event_key) DO NOTHING
 """
 
@@ -478,7 +479,7 @@ def _upsert_orderflow_events_sqlite(session: Session, fresh: list[dict]) -> int:
     params = [
         (
             r["symbol"], r["venue"], r["instrument_type"], r["ts_event"], r["event_type"],
-            r["price"], r["size"], r["side"], r["event_key"], r["source"], created_at,
+            r["price"], r["size"], r["side"], r["event_key"], r["source"], r.get("is_liquidation"), created_at,
         )
         for r in fresh
     ]
@@ -522,6 +523,7 @@ def upsert_orderflow_events(
             "size": size,
             "side": row.get("side"),
             "source": row.get("source") or "",
+            "is_liquidation": row.get("is_liquidation"),
         }
         item["event_key"] = _event_key({**row, **item})
         fresh.append(item)
@@ -557,10 +559,16 @@ def load_orderflow_events_df(
 
     if not inspect(session.get_bind()).has_table(OrderFlowEvent.__tablename__):
         return pd.DataFrame()
+    # Older research stores predate the liquidation-evidence column; read it
+    # when present and expose NULL flags otherwise so certification can tell
+    # "no liquidation evidence" apart from a schema that never collected it.
+    insp = inspect(session.get_bind())
+    has_liq = "is_liquidation" in {c["name"] for c in insp.get_columns(OrderFlowEvent.__tablename__)}
+    liq_col = "is_liquidation" if has_liq else "CAST(NULL AS INTEGER) AS is_liquidation"
     out = pd.read_sql_query(
         text(
-            """
-            SELECT ts_event, price, size, side, event_key, source
+            f"""
+            SELECT ts_event, price, size, side, event_key, source, {liq_col}
             FROM orderflow_events
             WHERE symbol = :symbol
               AND venue = :venue
@@ -657,6 +665,11 @@ def certify_orderflow_event_tape(
     ts = events["ts_event"].to_numpy() if not events.empty else pd.array([], dtype="int64").to_numpy()
     sizes = events["size"].to_numpy(dtype=float) if not events.empty else pd.array([], dtype=float).to_numpy()
     prices = events["price"].to_numpy(dtype=float) if not events.empty else pd.array([], dtype=float).to_numpy()
+    liqs = (
+        events["is_liquidation"].fillna(False).astype(bool).to_numpy()
+        if not events.empty and "is_liquidation" in events
+        else np.zeros(len(ts), dtype=bool)
+    )
     from trading.kernel import TIMEFRAME_NS
 
     interval_ns = TIMEFRAME_NS.get(timeframe)
@@ -697,11 +710,24 @@ def certify_orderflow_event_tape(
             continue
         low, high, candle_volume = candle
         volume_tol = max(1e-7, candle_volume * 1e-6)
-        if hi > lo and (
-            prices[lo:hi].min() < low * (1 - 1e-9) or prices[lo:hi].max() > high * (1 + 1e-9)
-        ):
-            bad.append({"open_time": str(bar.open_time), "reason": "trade prices escape the official candle range"})
-            continue
+        if hi > lo:
+            window_prices = prices[lo:hi]
+            escapes = (window_prices < low * (1 - 1e-9)) | (window_prices > high * (1 + 1e-9))
+            if escapes.any():
+                # Hyperliquid candles exclude forced-liquidation prints from
+                # the high/low range while still counting them in the trade
+                # count and volume (verified empirically against the venue
+                # fill archive, 2026-12-14). A liquidation sweep therefore
+                # escapes the candle range of a complete tape, and exempting
+                # it is exact only when the print carries liquidation
+                # evidence. Prints without that evidence stay disqualifying.
+                window_liqs = liqs[lo:hi]
+                if bool(window_liqs[escapes].all()) and int(escapes.sum()) > 0:
+                    result["liquidation_exempt_bars"] = result.get("liquidation_exempt_bars", 0) + 1
+                    result["liquidation_exempt_prints"] = result.get("liquidation_exempt_prints", 0) + int(escapes.sum())
+                else:
+                    bad.append({"open_time": str(bar.open_time), "reason": "trade prices escape the official candle range"})
+                    continue
         if count != expected_count:
             bad.append({"open_time": str(bar.open_time), "reason": f"trade count {count} != candle count {expected_count}"})
             continue

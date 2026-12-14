@@ -2,7 +2,7 @@ import datetime as dt
 
 import pandas as pd
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from trading.bots.trad_asset_orderflow import TradAssetOrderFlow
 from trading.models import Candle, OrderFlowBar, init_schema, make_engine, make_session_factory
@@ -670,3 +670,103 @@ def test_macro_veto_is_equally_strict_for_metals_and_indices():
     adverse_metal = {**adverse_index, "macro_hy_oas_z96": -1.0, "vol_vix_z96": -1.0, "asset_class": "precious_metal"}
     assert bot._macro_alignment(adverse_index, "long") == -1.0
     assert bot._macro_alignment(adverse_metal, "long") == -1.0
+
+
+def test_certification_exempts_only_liquidation_evidenced_escapes(tmp_path):
+    """Hyperliquid candles exclude liquidation prints from high/low but count
+    them in count/volume, so a complete tape can escape the candle range only
+    through prints carrying liquidation evidence."""
+    session = session_for(tmp_path)
+    opened = dt.datetime(2026, 1, 1, 0)
+    start_ns = int(pd.Timestamp(opened, tz="UTC").value)
+    hour_ns = 3_600_000_000_000
+    upsert_candles(
+        session, "xyz:GOLD", "1h",
+        [{"open_time": opened, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 3.0}],
+        venue="hyperliquid", instrument_type="perp",
+    )
+    upsert_orderflow_bars(
+        session, "xyz:GOLD", "1h",
+        [{"open_time": opened, "volume": 3.0, "trade_count": 2, "source": "hyperliquid_candles"}],
+        venue="hyperliquid", instrument_type="perp",
+    )
+
+    def certify():
+        return certify_orderflow_event_tape(
+            session, "xyz:GOLD", "1h", venue="hyperliquid",
+            start_ns=start_ns, end_ns=start_ns + hour_ns,
+        )
+
+    # escaping print without liquidation evidence fails the bar
+    rows = [
+        {"ts_event": start_ns + 1, "price": 100.0, "size": 2.0, "side": "buyer", "event_key": "t-1"},
+        {"ts_event": start_ns + 2, "price": 98.0, "size": 1.0, "side": "seller", "event_key": "t-2"},
+    ]
+    assert upsert_orderflow_events(session, "xyz:GOLD", rows, venue="hyperliquid", instrument_type="perp") == 2
+    result = certify()
+    assert result["certified"] is False
+    assert "escape the official candle range" in result["reason"]
+    assert "liquidation_exempt_bars" not in result
+
+    # explicit non-liquidation evidence does not exempt either
+    session.execute(text("DELETE FROM orderflow_events"))
+    session.commit()
+    rows[1]["is_liquidation"] = False
+    upsert_orderflow_events(session, "xyz:GOLD", rows, venue="hyperliquid", instrument_type="perp")
+    assert certify()["certified"] is False
+
+    # liquidation-evidenced escape passes, exactly accounted
+    session.execute(text("DELETE FROM orderflow_events"))
+    session.commit()
+    rows[1]["is_liquidation"] = True
+    upsert_orderflow_events(session, "xyz:GOLD", rows, venue="hyperliquid", instrument_type="perp")
+    result = certify()
+    assert result["certified"] is True
+    assert result["liquidation_exempt_bars"] == 1
+    assert result["liquidation_exempt_prints"] == 1
+
+    # one unflagged escape among liquidation ones still fails
+    session.execute(text("DELETE FROM orderflow_events"))
+    session.commit()
+    rows.append({"ts_event": start_ns + 3, "price": 97.5, "size": 0.0, "side": "seller", "event_key": "t-3"})
+    rows[2]["size"] = 0.5
+    rows[0]["size"] = 1.5
+    session.execute(text("UPDATE candles SET volume=3.0 WHERE symbol='xyz:GOLD'"))
+    upsert_orderflow_events(session, "xyz:GOLD", rows, venue="hyperliquid", instrument_type="perp")
+    session.execute(
+        update(OrderFlowBar).where(OrderFlowBar.open_time == opened).values(trade_count=3, volume=3.0)
+    )
+    result = certify()
+    assert result["certified"] is False
+    assert "escape the official candle range" in result["reason"]
+    session.close()
+
+
+def test_archive_reconstruction_signs_taker_and_carries_liquidation():
+    from scripts.stage_xyz_fills_archive import reconstruct_events
+
+    frame = pd.DataFrame([
+        # trade 100: taker bought -> buyer-initiated; not a liquidation
+        {"coin": "xyz:GOLD", "price": 100.0, "size": 1.0, "side": "buy",
+         "timestamp": pd.Timestamp("2026-11-14 00:00:01", tz="UTC"), "trade_id": 100, "crossed": True, "is_liquidation": False},
+        {"coin": "xyz:GOLD", "price": 100.0, "size": 1.0, "side": "sell",
+         "timestamp": pd.Timestamp("2026-11-14 00:00:01", tz="UTC"), "trade_id": 100, "crossed": False, "is_liquidation": False},
+        # trade 101: taker sold; the maker fill was a forced liquidation -> evidence attaches
+        {"coin": "xyz:GOLD", "price": 99.0, "size": 2.0, "side": "buy",
+         "timestamp": pd.Timestamp("2026-11-14 00:00:02", tz="UTC"), "trade_id": 101, "crossed": False, "is_liquidation": True},
+        {"coin": "xyz:GOLD", "price": 99.0, "size": 2.0, "side": "sell",
+         "timestamp": pd.Timestamp("2026-11-14 00:00:02", tz="UTC"), "trade_id": 101, "crossed": True, "is_liquidation": False},
+        # another market must be ignored for this symbol
+        {"coin": "xyz:SILVER", "price": 50.0, "size": 9.0, "side": "buy",
+         "timestamp": pd.Timestamp("2026-11-14 00:00:03", tz="UTC"), "trade_id": 102, "crossed": True, "is_liquidation": False},
+    ])
+    events = reconstruct_events(frame, "xyz:GOLD")
+    assert len(events) == 2
+    assert events[0]["side"] == "buyer" and events[0]["is_liquidation"] is False
+    assert events[1]["side"] == "seller" and events[1]["is_liquidation"] is True
+    assert events[0]["event_key"].endswith(":100")
+    assert events[0]["price"] == 100.0 and events[1]["size"] == 2.0
+
+    broken = pd.concat([frame, frame[frame["trade_id"] == 100].head(1)])
+    with pytest.raises(ValueError, match="archive structure violated"):
+        reconstruct_events(broken, "xyz:GOLD")

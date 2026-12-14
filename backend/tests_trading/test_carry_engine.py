@@ -232,3 +232,11 @@ def test_validation_tape_archive_can_slice_a_verified_superset(tmp_path):
     pd.testing.assert_series_equal(got_funding, funding.loc[start:end - pd.Timedelta(hours=1)])
     with pytest.raises(CarryValidationError, match="cover"):
         read_tape_archive(path, symbol="BTCUSDT", coin="BTC", start=start, end=end)
+
+
+def test_live_validation_refuses_an_end_after_the_last_closed_hour():
+    from scripts.validate_hyperliquid_carry import main
+
+    future = pd.Timestamp.now("UTC").floor("h") + pd.Timedelta(hours=1)
+    with pytest.raises(SystemExit, match="last closed UTC hour"):
+        main(["--end", future.isoformat()])

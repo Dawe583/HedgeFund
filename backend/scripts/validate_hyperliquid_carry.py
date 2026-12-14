@@ -32,6 +32,66 @@ STRESS_SPOT_BPS = 25.0
 STRESS_PERP_BPS = 24.5
 MIN_HOLDOUT_SETTLEMENTS = 1000
 
+TAPE_FORMAT = "hyperliquid-carry-tape-v1"
+
+
+def write_tape_archive(path: Path, *, symbol: str, coin: str, start: pd.Timestamp, end: pd.Timestamp,
+                       spot: pd.DataFrame, perp: pd.DataFrame, funding: pd.Series) -> None:
+    """Write the exact validated public tape so the study remains reproducible."""
+    payload = {
+        "format": TAPE_FORMAT,
+        "symbol": symbol,
+        "coin": coin,
+        "start_inclusive": start.isoformat(),
+        "end_exclusive": end.isoformat(),
+        "spot": {"index": [x.isoformat() for x in spot.index], "rows": spot.to_dict(orient="records")},
+        "perp": {"index": [x.isoformat() for x in perp.index], "rows": perp.to_dict(orient="records")},
+        "funding": {"index": [x.isoformat() for x in funding.index], "values": funding.tolist()},
+        "source_digest": source_digest(spot, perp, funding),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, allow_nan=False) + "\n")
+
+
+def read_tape_archive(path: Path, *, symbol: str, coin: str, start: pd.Timestamp, end: pd.Timestamp):
+    """Read a pinned tape archive, failing closed on any identity or digest mismatch."""
+    payload = json.loads(path.read_text())
+    if payload.get("format") != TAPE_FORMAT:
+        raise CarryValidationError("carry tape archive has an unsupported format")
+    expected_identity = {
+        "symbol": symbol,
+        "coin": coin,
+        "start_inclusive": start.isoformat(),
+        "end_exclusive": end.isoformat(),
+    }
+    for key, value in expected_identity.items():
+        if payload.get(key) != value:
+            raise CarryValidationError(f"carry tape archive {key} does not match the requested validation")
+
+    def frame(section: str) -> pd.DataFrame:
+        raw = payload[section]
+        index = pd.DatetimeIndex(pd.to_datetime(raw["index"], utc=True))
+        inferred = pd.infer_freq(index)
+        if inferred:
+            index.freq = inferred
+        out = pd.DataFrame(raw["rows"], index=index)
+        return out.astype(float)
+
+    spot = frame("spot")
+    perp = frame("perp")
+    funding_index = pd.DatetimeIndex(pd.to_datetime(payload["funding"]["index"], utc=True))
+    inferred = pd.infer_freq(funding_index)
+    if inferred:
+        funding_index.freq = inferred
+    funding = pd.Series(payload["funding"]["values"], index=funding_index, dtype=float)
+    expected_index = pd.date_range(start, end, freq="1h", inclusive="left")
+    if not spot.index.equals(expected_index) or not perp.index.equals(expected_index) or not funding.index.equals(expected_index):
+        raise CarryValidationError("carry tape archive is not exactly the requested hourly grid")
+    if payload.get("source_digest") != source_digest(spot, perp, funding):
+        raise CarryValidationError("carry tape archive digest does not match its contents")
+    return spot, perp, funding
+
+
 
 def verdict(phase_b: dict, settlements: int) -> dict:
     reasons = []
@@ -65,6 +125,8 @@ def main(argv=None):
     parser.add_argument("--split", default="2026-10-01T00:00:00Z")
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--cache", type=Path, default=Path("data/hyperliquid-carry-cache"))
+    parser.add_argument("--input", type=Path, default=None, help="pinned tape archive from --archive-input")
+    parser.add_argument("--archive-input", type=Path, default=None, help="write the exact fetched tape for later reproduction")
     args = parser.parse_args(argv)
 
     start = pd.Timestamp(args.start)
@@ -82,9 +144,22 @@ def main(argv=None):
     if not start < split < end:
         raise SystemExit("expected start < split < end")
 
-    spot = fetch_binance_spot_candles(args.symbol, start, end)
-    perp = fetch_hyperliquid_candles(args.coin, start, end)
-    funding = fetch_hyperliquid_funding(args.coin, start, end)
+    if args.input and args.archive_input:
+        raise SystemExit("--input and --archive-input cannot be combined")
+    if args.input:
+        spot, perp, funding = read_tape_archive(args.input, symbol=args.symbol, coin=args.coin, start=start, end=end)
+    else:
+        last_closed = pd.Timestamp.now(UTC).floor("h")
+        if end > last_closed:
+            raise SystemExit(f"end must not exceed the last closed UTC hour ({last_closed.isoformat()})")
+        spot = fetch_binance_spot_candles(args.symbol, start, end)
+        perp = fetch_hyperliquid_candles(args.coin, start, end)
+        funding = fetch_hyperliquid_funding(args.coin, start, end)
+        if args.archive_input:
+            write_tape_archive(
+                args.archive_input, symbol=args.symbol, coin=args.coin, start=start, end=end,
+                spot=spot, perp=perp, funding=funding,
+            )
     cash, cash_digest = load_cash_rates(start, end, cache=args.cache)
 
     evaluations = {}
@@ -116,6 +191,7 @@ def main(argv=None):
         },
         "margin_model": "isolated short-perp margin; adverse hourly high; 5% maintenance estimate; no tiered venue schedule",
         "evaluations": evaluations,
+        "tape_archive_input": str(args.input) if args.input else None,
         "cash_sha256": cash_digest,
         "source_digest": source_digest(spot, perp, funding),
         "rows": len(spot),

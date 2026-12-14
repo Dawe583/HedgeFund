@@ -190,3 +190,24 @@ def test_statistics_do_not_count_the_entry_anchor_as_an_extra_hour(monkeypatch):
         "walk_initial": None,
         "walk_len": 31,
     }
+
+
+def test_validation_tape_archive_roundtrip_is_exact(tmp_path):
+    from scripts.validate_hyperliquid_carry import read_tape_archive, write_tape_archive
+
+    spot, perp, funding = tape(8, drift=0.0001, funding=0.00002)
+    start = spot.index[0]
+    end = spot.index[-1] + pd.Timedelta(hours=1)
+    path = tmp_path / "tape.json"
+    write_tape_archive(path, symbol="BTCUSDT", coin="BTC", start=start, end=end,
+                       spot=spot, perp=perp, funding=funding)
+    got_spot, got_perp, got_funding = read_tape_archive(
+        path, symbol="BTCUSDT", coin="BTC", start=start, end=end,
+    )
+    pd.testing.assert_frame_equal(got_spot, spot)
+    pd.testing.assert_frame_equal(got_perp, perp)
+    pd.testing.assert_series_equal(got_funding, funding)
+    payload = path.read_text().replace('"open": 100.0', '"open": 100.1', 1)
+    path.write_text(payload)
+    with pytest.raises(CarryValidationError, match="digest"):
+        read_tape_archive(path, symbol="BTCUSDT", coin="BTC", start=start, end=end)

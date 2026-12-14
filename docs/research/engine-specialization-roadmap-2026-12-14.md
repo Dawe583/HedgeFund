@@ -95,7 +95,9 @@ collection of websocket trade prints plus independent tape certification.
   only the trailing-window refresh.
 - The grid now ingests 15m execution candles as well as 1h/4h signal candles.
 - `ingest-funding` falls back from geo-blocked Binance to Hyperliquid and
-  records whether marks are venue truth or hour-open approximations.
+  records whether marks are venue truth or hour-open approximations. Funding
+  rows are venue-scoped in storage and joins, so Binance USD-M settlements can
+  never be booked into a Hyperliquid backtest or vice versa.
 - Validation selects the finest stored strictly-finer execution tape that
   covers the window; when every tape is partial it uses the tape with the
   largest covered intersection, clips only when that intersection is large
@@ -110,9 +112,10 @@ collection of websocket trade prints plus independent tape certification.
 - Feed watchdog service/timer are wired into installation/bootstrap/ops.
   The shell watchdog uses the same 2x-timeout silence budget as the in-process
   watchdog and measures service uptime before treating a never-delivered feed
-  as dead, so a healthy hourly boot is not killed before its first close.
-  Repeated restarts are WARN evidence because remediation worked only after a
-  stall.
+  as dead, so a healthy hourly boot is not killed before its first close. Its
+  counters and incident log live in a user-owned state directory rather than
+  predictable shared temporary files. Repeated restarts are WARN evidence
+  because remediation worked only after a stall.
 - The traditional-asset collector now stores 15m execution candles alongside
   1h signal candles, capped at 45 days because Hyperliquid exposes only about
   5k fine rows through REST.

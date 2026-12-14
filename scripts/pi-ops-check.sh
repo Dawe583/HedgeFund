@@ -76,7 +76,7 @@ done
 # The watchdog itself is deliberately tiny; its incident tape is one log line
 # per ordered kill. Count those lines here so remediation is visible beside
 # systemd's own NRestarts rather than silent in /tmp.
-watchdog_log=/tmp/hf-feed-watchdog.log
+watchdog_log="$HOME/.local/state/hedgefund/feed-watchdog.log"
 if [ -f "$watchdog_log" ]; then
   since=$(date -u -d '24 hours ago' '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '')
   if [ -n "$since" ]; then

@@ -10,7 +10,11 @@ export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 # The TradFlow book is a user service. System services do not always inherit
 # the user-manager bus path, even when they run as the same uid.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-STATE=/tmp/hf-feed-watchdog.state
+STATE_DIR="$HOME/.local/state/hedgefund"
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR" 2>/dev/null || true
+STATE="$STATE_DIR/feed-watchdog.state"
+LOG="$STATE_DIR/feed-watchdog.log"
 API=http://localhost:5830
 touch "$STATE"
 for book in main crypto tradflow; do
@@ -67,6 +71,7 @@ except Exception:
   key="stale_$book"
   count=$(grep "^$key=" "$STATE" 2>/dev/null | cut -d= -f2)
   count=${count:-0}
+  case "$count" in ''|*[!0-9]*) count=0 ;; esac
   if [ "$stale" = "1" ]; then
     count=$((count + 1))
     sed -i "/^$key=/d" "$STATE"; echo "$key=$count" >> "$STATE"
@@ -83,7 +88,7 @@ except Exception:
       fi
       [ "$pid" = "0" ] && pid=
       if [ -n "$pid" ]; then
-        echo "$(date -u +%FT%TZ) watchdog: $book feed stale across $count checks — killing pid $pid for systemd revival" >> /tmp/hf-feed-watchdog.log
+        echo "$(date -u +%FT%TZ) watchdog: $book feed stale across $count checks — killing pid $pid for systemd revival" >> "$LOG"
         kill "$pid"
         sed -i "/^$key=/d" "$STATE"; echo "$key=0" >> "$STATE"
       fi

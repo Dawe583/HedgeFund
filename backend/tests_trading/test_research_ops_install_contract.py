@@ -42,8 +42,10 @@ def test_legacy_installer_bootstrap_and_ops_check_include_research_timers():
         "hedgefund-feed-watchdog.timer",
     ):
         assert name in installer
+    deploy = (ROOT / "scripts/deploy-pi.sh").read_text()
     assert "hedgefund-validate-grid.timer hedgefund-feed-watchdog.timer" in bootstrap
     assert "hedgefund-validate-grid.timer hedgefund-feed-watchdog.timer" in ops
+    assert "systemctl enable --now hedgefund-validate-grid.timer hedgefund-feed-watchdog.timer" in deploy
     assert "feed watchdog ordered" in ops
 
 
@@ -66,4 +68,6 @@ def test_feed_watchdog_reads_runner_written_api_feed_state_and_user_bus():
     assert "never_delivered" in text
     assert "ActiveEnterTimestamp" in text
     assert "threshold_s = 2 * timeout_s" in text
+    assert "$HOME/.local/state/hedgefund" in text
+    assert "/tmp/hf-feed-watchdog" not in text
     assert "systemctl --user show -p MainPID" in text

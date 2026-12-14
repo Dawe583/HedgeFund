@@ -13,5 +13,5 @@ Type=oneshot
 User=dawe
 WorkingDirectory=/home/dawe/HedgeFund/backend
 EnvironmentFile=-/home/dawe/HedgeFund/backend/.env
-ExecStart=/bin/sh -c 'if [ ! -f data/carry-paper/book.db ]; then /home/dawe/.local/bin/uv run python -m scripts.carry_paper_tick init --symbol BTCUSDT --quantity 0.01 --risk-profile crypto_high_risk --perp-leverage 2 --maintenance-margin-rate 0.05 --cash-hurdle-apr 0.04 --perp-venue hyperliquid; fi; /home/dawe/.local/bin/uv run python -m scripts.carry_paper_tick tick --enter'
+ExecStart=/bin/sh -c 'if [ ! -f /home/dawe/HedgeFund/backend/data/carry-paper/book.db ]; then /home/dawe/.local/bin/uv run python -m scripts.carry_paper_tick --path /home/dawe/HedgeFund/backend/data/carry-paper/book.db init --symbol BTCUSDT --quantity 0.01 --risk-profile crypto_high_risk --perp-leverage 2 --maintenance-margin-rate 0.05 --cash-hurdle-apr 0.04 --perp-venue hyperliquid; fi; /home/dawe/.local/bin/uv run python -m scripts.carry_paper_tick --path /home/dawe/HedgeFund/backend/data/carry-paper/book.db tick --enter --require-perp-venue hyperliquid'
 TimeoutStartSec=120

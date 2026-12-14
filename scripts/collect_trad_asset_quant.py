@@ -254,7 +254,7 @@ async def run_once(args) -> None:
                 venue="hyperliquid",
                 instrument_type="perp",
             )
-            funding_inserted = upsert_funding_rates(session, symbol, hyperliquid_funding_event_rows(funding_rows, candles))
+            funding_inserted = upsert_funding_rates(session, symbol, hyperliquid_funding_event_rows(funding_rows, candles), venue="hyperliquid")
             log.info(
                 "%s candles fetched=%d inserted=%d orderflow staged=%d funding events=%d",
                 symbol, len(candles), upserted, staged, funding_inserted,

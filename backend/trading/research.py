@@ -374,7 +374,7 @@ def cmd_ingest_funding(args: argparse.Namespace) -> int:
 
     async def _rows() -> tuple[list[dict], str]:
         try:
-            return await funding_history_full(symbol, args.days), "binance"
+            return await funding_history_full(symbol, args.days), "binance-usdm"
         except Exception as exc:  # noqa: BLE001 — geo-blocks/timeouts share one fallback decision
             log.warning("binance funding unavailable for %s (%s); falling back to Hyperliquid", symbol, exc)
         coin = symbol if ":" in symbol else (symbol.replace("USDT", "").replace("USD", "") or "BTC")
@@ -392,10 +392,10 @@ def cmd_ingest_funding(args: argparse.Namespace) -> int:
     init_schema(engine)
     sf = make_session_factory(engine)
     with sf() as session:
-        inserted = upsert_funding_rates(session, symbol, rows)
+        inserted = upsert_funding_rates(session, symbol, rows, venue=venue)
     engine.dispose()
     print(json.dumps({"ingested": inserted, "venue": venue, "kind": "funding",
-                      "mark_source": "venue" if venue == "binance" else "hour_open_approximation",
+                      "mark_source": "venue" if venue == "binance-usdm" else "hour_open_approximation",
                       "symbol": symbol, "days": args.days, "db": args.db}))
     return 0
 
@@ -513,11 +513,18 @@ def join_funding(df: pd.DataFrame, research_db: str, symbol: str, timeframe: str
     engine = make_engine(research_db)
     try:
         with engine.connect() as conn:
-            if not inspect(conn).has_table("funding_rates"):
+            inspector = inspect(conn)
+            if not inspector.has_table("funding_rates"):
+                return df
+            funding_columns = {column["name"] for column in inspector.get_columns("funding_rates")}
+            if "venue" not in funding_columns:
+                log.warning(
+                    "join_funding: funding_rates lacks venue provenance; refusing a possible mixed-venue settlement stream"
+                )
                 return df
             tape = pd.read_sql(
-                "SELECT funding_time, rate, mark_price FROM funding_rates WHERE symbol = ? ORDER BY funding_time",
-                conn, params=(canonical_symbol(symbol),),
+                "SELECT funding_time, rate, mark_price FROM funding_rates WHERE symbol = ? AND venue = ? ORDER BY funding_time",
+                conn, params=(canonical_symbol(symbol), venue),
             )
     finally:
         engine.dispose()

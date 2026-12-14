@@ -570,6 +570,7 @@ def test_ingest_funding_falls_back_to_hyperliquid_marks(tmp_path, monkeypatch, c
     with make_session_factory(engine)() as session:
         row = session.execute(select(FundingRate)).scalar_one()
         assert row.symbol == "BTCUSDT"
+        assert row.venue == "hyperliquid"
         assert row.rate == 0.0001
         assert row.mark_price == 101.0
     engine.dispose()

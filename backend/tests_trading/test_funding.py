@@ -96,12 +96,12 @@ def test_funding_import_counts_only_new_rows_without_overwriting(tmp_path):
     def import_row(_):
         with factory() as db:
             start.wait(timeout=5)
-            return upsert_funding_rates(db, "BTCUSDT", [row, row])
+            return upsert_funding_rates(db, "BTCUSDT", [row, row], venue="binance-usdm")
 
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(import_row, range(2))) == [0, 1]
     with factory() as db:
-        assert upsert_funding_rates(db, "BTCUSDT", [dict(row, rate=0.001)]) == 0
+        assert upsert_funding_rates(db, "BTCUSDT", [dict(row, rate=0.001)], venue="binance-usdm") == 0
         assert db.scalar(select(FundingRate.rate)) == row["rate"]
 
 
@@ -130,7 +130,7 @@ def test_pre_certification_funding_cannot_break_the_marked_window(tmp_path, mark
         upsert_funding_rates(db, "BTCUSDT", [
             {"funding_time": t.to_pydatetime(), "rate": 0.001, "mark_price": 0.0 if t < cutoff else mark}
             for t in times
-        ])
+        ], venue="binance-usdm")
     engine.dispose()
     frame = _candles(3).set_axis(pd.date_range(cutoff - _DAY, periods=3, freq="1D"))
     frame.attrs.update(venue="binance-usdm", instrument_type="perp")
@@ -283,3 +283,59 @@ def test_funding_injection_happens_after_certifiable_window_clipping():
     expected = int((index >= CERTIFIABLE_FUNDING_START).sum())
     assert probe.injected_len == expected
     assert probe.injected_start == CERTIFIABLE_FUNDING_START
+
+
+def test_join_funding_never_mixes_venues_for_one_symbol(tmp_path):
+    from trading.models import init_schema, make_engine, make_session_factory
+    from trading.storage import upsert_funding_rates
+
+    db_url = f"sqlite:///{tmp_path}/research.db"
+    engine = make_engine(db_url)
+    init_schema(engine)
+    start = pd.Timestamp("2026-01-01", tz="UTC")
+    times = pd.date_range(start, periods=4, freq="8h")
+    rows = [
+        {"funding_time": t.to_pydatetime(), "rate": 0.0, "mark_price": 100.0}
+        for t in times
+    ]
+    with make_session_factory(engine)() as db:
+        upsert_funding_rates(db, "BTCUSDT", [dict(row, rate=0.001) for row in rows], venue="binance-usdm")
+        upsert_funding_rates(db, "BTCUSDT", [dict(row, rate=-0.002) for row in rows], venue="hyperliquid")
+    engine.dispose()
+
+    frame = _candles(2).set_axis(pd.date_range(start, periods=2, freq="1D"))
+    frame.attrs.update(instrument_type="perp")
+    for venue, expected in (("binance-usdm", 0.001), ("hyperliquid", -0.002)):
+        frame.attrs["venue"] = venue
+        joined = join_funding(frame, db_url, "BTCUSDT", "1d")
+        rates = {event[1] for event in funding_schedule(joined)}
+        assert rates == {expected}
+
+
+def test_legacy_funding_rows_gain_venue_and_unique_key(tmp_path):
+    from sqlalchemy import text
+
+    from trading.models import init_schema, make_engine
+
+    engine = make_engine(f"sqlite:///{tmp_path}/legacy.db")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE funding_rates (id INTEGER PRIMARY KEY, symbol VARCHAR(32), funding_time DATETIME, "
+            "rate FLOAT, mark_price FLOAT)"
+        ))
+        conn.execute(text(
+            "CREATE UNIQUE INDEX ix_funding_sym_time ON funding_rates (symbol, funding_time)"
+        ))
+        conn.execute(text(
+            "INSERT INTO funding_rates (symbol, funding_time, rate, mark_price) VALUES "
+            "('BTCUSDT', '2026-01-01 00:00:00', 0.001, 100.0), "
+            "('xyz:GOLD', '2026-01-01 00:00:00', 0.001, 100.0)"
+        ))
+    init_schema(engine)
+    with engine.connect() as conn:
+        rows = dict(conn.execute(text("SELECT symbol, venue FROM funding_rates")).all())
+        indexes = {row[1] for row in conn.execute(text("PRAGMA index_list(funding_rates)"))}
+    engine.dispose()
+    assert rows == {"BTCUSDT": "binance-usdm", "xyz:GOLD": "hyperliquid"}
+    assert "ix_funding_sym_time" not in indexes
+    assert "ix_funding_sym_venue_time" in indexes

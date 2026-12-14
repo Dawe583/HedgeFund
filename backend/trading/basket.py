@@ -127,8 +127,10 @@ def evaluate_basket(
         window, _clipped = clip_certifiable_window(window)
         if window.empty:
             raise ValueError(f"certifiable window leaves no phase-{phase} bars for basket leg {symbol}")
-        tape, tape_tf = load_exec_frame(research_db, symbol, candidate.timeframe, window.attrs.get("venue"))
-        if exec_covering(tape, window, candidate.timeframe):
+        tape, tape_tf = load_exec_frame(
+            research_db, symbol, candidate.timeframe, window.attrs.get("venue"), window=window
+        )
+        if exec_covering(tape, window, candidate.timeframe, tape_tf):
             end_ns = window.index[-1].value + TIMEFRAME_NS[candidate.timeframe]
             tape_ns = tape.index.values.astype("datetime64[ns]").view("int64")
             span = tape[(tape_ns >= window.index[0].value) & (tape_ns < end_ns)]

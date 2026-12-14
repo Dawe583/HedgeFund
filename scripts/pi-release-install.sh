@@ -199,7 +199,7 @@ WorkingDirectory=$RELEASE_DIR/backend
 Environment=PYTHONUNBUFFERED=1
 Environment=TRADING_DATA_DIR=$STATE_BACKEND/data
 EnvironmentFile=-$STATE_BACKEND/.env
-ExecStart=/bin/sh -c 'if [ ! -f $STATE_BACKEND/data/carry-paper/book.db ]; then $PY -m scripts.carry_paper_tick init --symbol BTCUSDT --quantity 0.01 --risk-profile crypto_high_risk --perp-leverage 2 --maintenance-margin-rate 0.05 --cash-hurdle-apr 0.04 --perp-venue hyperliquid; fi; $PY -m scripts.carry_paper_tick tick --enter'
+ExecStart=/bin/sh -c 'if [ ! -f $STATE_BACKEND/data/carry-paper/book.db ]; then $PY -m scripts.carry_paper_tick --path $STATE_BACKEND/data/carry-paper/book.db init --symbol BTCUSDT --quantity 0.01 --risk-profile crypto_high_risk --perp-leverage 2 --maintenance-margin-rate 0.05 --cash-hurdle-apr 0.04 --perp-venue hyperliquid; fi; $PY -m scripts.carry_paper_tick --path $STATE_BACKEND/data/carry-paper/book.db tick --enter --require-perp-venue hyperliquid'
 TimeoutStartSec=120
 UNIT
 sudo install -m 644 "$RELEASE_DIR/deploy/systemd/hedgefund-carry-paper.timer" /etc/systemd/system/
@@ -301,7 +301,7 @@ PYEOF
     hedgefund-quant-ingest hedgefund-quant-ingest-fast hedgefund-market-data \
     hedgefund-scaledown-research hedgefund-scaledown-news hedgefund-scaledown-alerts \
     hedgefund-scaledown-digest hedgefund-scaledown-events hedgefund-scaledown-filings \
-    hedgefund-scaledown-postmortem hedgefund-portal hedgefund-portal-build.timer hedgefund-paper-backup.timer hedgefund-carry-paper.timer
+    hedgefund-scaledown-postmortem hedgefund-portal hedgefund-portal-build.timer hedgefund-paper-backup.timer
   systemctl --user enable --now hedgefund-engine-tradflow 2>/dev/null || \
     XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user enable --now hedgefund-engine-tradflow
   sudo systemctl restart hedgefund-web hedgefund-engine hedgefund-engine-crypto \
@@ -314,3 +314,4 @@ echo "installed release $RELEASE_DIR"
 echo "verify: curl -fsS http://localhost:5830/api/health"
 echo "verify: curl -fsS http://localhost:5830/api/quant/status"
 echo "verify: curl -fsS -o /dev/null -w '%{http_code}' http://localhost:5831/"
+echo "carry paper timer installed but disabled; opt in explicitly with: sudo systemctl enable --now hedgefund-carry-paper.timer"

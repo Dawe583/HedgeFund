@@ -122,7 +122,11 @@ def main(argv=None):
         "traded_pair": list(pair),
         "excluded_asset": [asset for asset in ASSETS if asset not in pair],
         "pair_selection_evidence": {
-            "rule": "BTC/SOL fixed because they were the two highest phase-A target forecast correlations in the already declared three-asset model",
+            "rule": (
+                "BTC/SOL fixed because they were the two highest phase-A target forecast correlations in the already declared three-asset model"
+                if pair == PAIR else
+                "explicit --pair override; no evidence-selected pair is claimed"
+            ),
             "phase_a_predictive": predictive_metrics(train.close, three_coefficients, vol_window=VOL_WINDOW),
         },
         "bar_hours": BAR_HOURS,

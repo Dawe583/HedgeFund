@@ -46,3 +46,31 @@ seven calls per implementation, with one OpenBLAS thread:
 
 All feature columns matched exactly on the three measured frames. This
 measures feature computation, not network, order execution, or profitability.
+
+## Signed-flow replay benchmark
+
+`scripts/benchmark_native_flow.py` measures only the hourly aggregation kernel.
+`scripts/benchmark_shadow_replay.py` measures the pipeline around it: JSON
+parsing, venue-print validation/deduplication, Decimal aggregation, integer
+tick conversion and the native aggregation call across the Python boundary.
+The end-to-end harness uses the production `trading.shadow_tape` validation
+and aggregation stages, proves buyer/seller integer-tick parity, records machine
+and wheel metadata, and can read a captured SQLite tape read-only:
+
+```sh
+.venv/bin/python ../scripts/benchmark_shadow_replay.py --events 50000 --hours 24 --repeat 7
+.venv/bin/python ../scripts/benchmark_shadow_replay.py \
+  --sqlite /path/to/shadow.sqlite --symbol xyz:GOLD \
+  --start-ms START --end-ms END --json-out result.json
+```
+
+The native-assisted number is an upper-bound candidate, not a production
+replacement: forensic IDs, issues, persistence, frame construction, signals,
+risk and policy remain in Python. If even that upper-bound pipeline is less
+than 20% faster, the signed-flow native cutover fails the roadmap release gate.
+
+The first matched CI measurement is recorded in
+`../../docs/research/native-shadow-replay-profile-2026-12-14.md`: the candidate was
+5.7% slower on x86-64 and 8.3% slower on aarch64 because validation,
+parsing and tick conversion dominate the tiny aggregation kernel. The current
+signed-flow port is therefore rejected; Python remains the implementation.

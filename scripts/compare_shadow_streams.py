@@ -56,10 +56,13 @@ def shadow_hours(path: Path, symbol: str, start_ms: int, end_ms: int) -> dict[in
             continue
         hour = event_ms - event_ms % HOUR
         bucket = hours.setdefault(hour, {"ids": {}, "count": 0, "buy": Decimal(0), "sell": Decimal(0)})
-        if tid in bucket["ids"]:
+        # Identity is (timestamp, tid), as in shadow_tape: a tid alone is not
+        # venue-certified unique across different millisecond prints.
+        key = (event_ms, tid)
+        if key in bucket["ids"]:
             continue
         size = Decimal(str(trade["sz"]))
-        bucket["ids"][tid] = (trade.get("side"), size)
+        bucket["ids"][key] = (trade.get("side"), size)
         bucket["count"] += 1
         if trade.get("side") == "B":
             bucket["buy"] += size
@@ -85,16 +88,17 @@ def research_hours(path: Path, symbol: str, start_ms: int, end_ms: int) -> dict[
         event_ms = ts_event // 1_000_000
         hour = event_ms - event_ms % HOUR
         bucket = hours.setdefault(hour, {"ids": {}, "count": 0, "buy": Decimal(0), "sell": Decimal(0)})
-        # event_key is "<ts_ms in ns>:<tid>"; the tid suffix is the shadow stream's id.
+        # event_key is "<ts_ms in ns>:<tid>"; identity is (timestamp, tid).
         try:
-            tid = int(str(event_key).rsplit(":", 1)[1])
+            ns_part, tid_part = str(event_key).rsplit(":", 1)
+            key = (int(ns_part) // 1_000_000, int(tid_part))
         except (IndexError, ValueError):
             continue
-        if tid in bucket["ids"]:
+        if key in bucket["ids"]:
             continue
         amount = Decimal(str(size))
         shadow_side = {"buyer": "B", "seller": "A"}.get(side)
-        bucket["ids"][tid] = (shadow_side, amount)
+        bucket["ids"][key] = (shadow_side, amount)
         bucket["count"] += 1
         if side == "buyer":
             bucket["buy"] += amount

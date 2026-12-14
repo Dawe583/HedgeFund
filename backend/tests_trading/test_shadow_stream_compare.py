@@ -82,7 +82,7 @@ def test_dropped_print_is_a_count_mismatch_not_zero(tmp_path):
         START, START + HOUR,
     )
     assert rows[0]["verdict"] == "id_mismatch"
-    assert rows[0]["only_shadow"] == [2]
+    assert rows[0]["only_shadow"] == [(START + 2, 2)]
 
 
 def test_absent_stream_and_empty_window_are_distinguished(tmp_path):
@@ -168,4 +168,4 @@ def test_same_ids_with_flipped_side_is_a_fact_mismatch(tmp_path):
         START, START + HOUR,
     )
     assert rows[0]["verdict"] == "fact_mismatch"
-    assert rows[0]["conflicting"] == [1]
+    assert rows[0]["conflicting"] == [(START + 1, 1)]

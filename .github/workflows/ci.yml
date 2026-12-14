@@ -39,8 +39,8 @@ jobs:
           cargo fmt --manifest-path native/Cargo.toml --check
           uvx --from maturin==1.9.6 maturin build --release --locked --manifest-path native/Cargo.toml --interpreter .venv/bin/python
           uv pip install --python .venv/bin/python --no-deps native/target/wheels/*.whl
-          .venv/bin/python -c 'from hedgefund_native import barrier_labels, signed_flow_buckets'
-          .venv/bin/python -m pytest -q tests_trading/test_features.py tests_trading/test_hardening.py tests_trading/test_rust_quant.py tests_trading/test_native_flow.py
+          .venv/bin/python -c 'from hedgefund_native import barrier_labels, leadlag_fit, leadlag_replay, signed_flow_buckets'
+          .venv/bin/python -m pytest -q tests_trading/test_features.py tests_trading/test_hardening.py tests_trading/test_rust_quant.py tests_trading/test_native_flow.py tests_trading/test_leadlag_engine.py
           .venv/bin/python ../scripts/benchmark_native_flow.py --events 200000 --repeat 9
 
   l2-fill-tests:
@@ -114,9 +114,9 @@ jobs:
           mkdir -p "$out"
           cp native/dist/*.whl "$out/"
           uv pip install --python .venv/bin/python --no-deps "$out"/*.whl
-          .venv/bin/python -c 'from hedgefund_native import signed_flow_buckets'
+          .venv/bin/python -c 'from hedgefund_native import leadlag_fit, leadlag_replay, signed_flow_buckets'
           .venv/bin/python -m pytest -q tests_trading/test_native_flow.py \
-            tests_trading/test_rust_quant.py tests_trading/test_rearm_failures.py \
+            tests_trading/test_leadlag_engine.py tests_trading/test_rust_quant.py tests_trading/test_rearm_failures.py \
             tests_trading/test_fund_budget.py tests/test_backup_command.py
           .venv/bin/python ../scripts/benchmark_native_flow.py --events 200000 --repeat 9
           cd "$out"

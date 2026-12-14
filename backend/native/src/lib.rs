@@ -1,4 +1,4 @@
-use numpy::{PyArray1, PyReadonlyArray1};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 
@@ -276,9 +276,387 @@ fn signed_flow_buckets<'py>(
     ))
 }
 
+fn leadlag_others(target: usize) -> [usize; 2] {
+    match target {
+        0 => [1, 2],
+        1 => [0, 2],
+        _ => [0, 1],
+    }
+}
+
+fn solve5(mut a: [[f64; 5]; 5], mut b: [f64; 5]) -> Result<[f64; 5], String> {
+    for col in 0..5 {
+        let mut pivot = col;
+        for row in col + 1..5 {
+            if a[row][col].abs() > a[pivot][col].abs() {
+                pivot = row;
+            }
+        }
+        if !a[pivot][col].is_finite() || a[pivot][col].abs() < 1e-12 {
+            return Err(format!(
+                "singular lead-lag normal equations at column {col}"
+            ));
+        }
+        if pivot != col {
+            a.swap(pivot, col);
+            b.swap(pivot, col);
+        }
+        for row in col + 1..5 {
+            let factor = a[row][col] / a[col][col];
+            a[row][col] = 0.0;
+            for k in col + 1..5 {
+                a[row][k] -= factor * a[col][k];
+            }
+            b[row] -= factor * b[col];
+        }
+    }
+    let mut x = [0.0; 5];
+    for row in (0..5).rev() {
+        let mut acc = b[row];
+        for k in row + 1..5 {
+            acc -= a[row][k] * x[k];
+        }
+        x[row] = acc / a[row][row];
+    }
+    if x.iter().all(|v| v.is_finite()) {
+        Ok(x)
+    } else {
+        Err("non-finite lead-lag regression coefficients".to_string())
+    }
+}
+
+/// Fit the fixed cross-asset lead-lag ridge model on one training close matrix.
+///
+/// Rows are consecutive 4h bars and columns are exactly BTC, ETH, SOL. For a
+/// target asset, features are only the other two assets' current and previous
+/// close-close returns; the target's own returns are excluded so the model
+/// measures cross-asset information transmission rather than momentum or a
+/// cointegration reversion trade. Rows of the 3x5 output are
+/// `[intercept, other0_now, other0_prev, other1_now, other1_prev]` converted
+/// back to raw feature units after fitting standardized ridge regression with
+/// an unpenalized intercept.
+#[pyfunction]
+fn leadlag_fit<'py>(
+    py: Python<'py>,
+    close: PyReadonlyArray2<'py, f64>,
+    ridge: f64,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let close = close.as_array();
+    let shape = close.shape();
+    let n = shape[0];
+    if shape[1] != 3 {
+        return Err(PyValueError::new_err(
+            "lead-lag close matrix must have exactly three assets",
+        ));
+    }
+    if n < 30 {
+        return Err(PyValueError::new_err(
+            "lead-lag fit needs at least thirty 4h bars",
+        ));
+    }
+    if !(0.0..1e12).contains(&ridge) || !ridge.is_finite() {
+        return Err(PyValueError::new_err(
+            "ridge must be finite and nonnegative",
+        ));
+    }
+    for value in close.iter() {
+        if !value.is_finite() || *value <= 0.0 {
+            return Err(PyValueError::new_err(
+                "lead-lag closes must be positive and finite",
+            ));
+        }
+    }
+
+    let mut ret = vec![0.0; n * 3];
+    for t in 1..n {
+        for a in 0..3 {
+            ret[t * 3 + a] = close[(t, a)] / close[(t - 1, a)] - 1.0;
+        }
+    }
+
+    let mut coefficients = vec![vec![0.0; 5]; 3];
+    for target in 0..3 {
+        let others = leadlag_others(target);
+        let samples: Vec<usize> = (2..=n - 2).collect();
+        let m = samples.len() as f64;
+        let mut mean = [0.0; 4];
+        let mut var = [0.0; 4];
+        for &t in &samples {
+            let x = [
+                ret[t * 3 + others[0]],
+                ret[(t - 1) * 3 + others[0]],
+                ret[t * 3 + others[1]],
+                ret[(t - 1) * 3 + others[1]],
+            ];
+            for k in 0..4 {
+                mean[k] += x[k] / m;
+            }
+        }
+        for &t in &samples {
+            let x = [
+                ret[t * 3 + others[0]],
+                ret[(t - 1) * 3 + others[0]],
+                ret[t * 3 + others[1]],
+                ret[(t - 1) * 3 + others[1]],
+            ];
+            for k in 0..4 {
+                var[k] += (x[k] - mean[k]).powi(2) / m;
+            }
+        }
+        let mut scale = [0.0; 4];
+        for k in 0..4 {
+            scale[k] = var[k].sqrt();
+            if !scale[k].is_finite() || scale[k] < 1e-10 {
+                return Err(PyValueError::new_err(
+                    "lead-lag training feature is degenerate",
+                ));
+            }
+        }
+
+        let mut normal = [[0.0; 5]; 5];
+        let mut rhs = [0.0; 5];
+        for &t in &samples {
+            let raw = [
+                ret[t * 3 + others[0]],
+                ret[(t - 1) * 3 + others[0]],
+                ret[t * 3 + others[1]],
+                ret[(t - 1) * 3 + others[1]],
+            ];
+            let mut x = [1.0; 5];
+            for k in 0..4 {
+                x[k + 1] = (raw[k] - mean[k]) / scale[k];
+            }
+            let y = ret[(t + 1) * 3 + target];
+            for row in 0..5 {
+                rhs[row] += x[row] * y;
+                for col in 0..5 {
+                    normal[row][col] += x[row] * x[col];
+                }
+            }
+        }
+        for k in 1..5 {
+            normal[k][k] += ridge;
+        }
+        let beta = solve5(normal, rhs).map_err(PyValueError::new_err)?;
+        let mut raw_intercept = beta[0];
+        for k in 0..4 {
+            let raw_beta = beta[k + 1] / scale[k];
+            coefficients[target][k + 1] = raw_beta;
+            raw_intercept -= raw_beta * mean[k];
+        }
+        coefficients[target][0] = raw_intercept;
+    }
+
+    PyArray2::from_vec2(py, &coefficients).map_err(|exc| PyValueError::new_err(exc.to_string()))
+}
+
+/// Replay the fixed lead-lag model with shared cash and hourly funding.
+///
+/// All matrices use rows as UTC bars/hours and columns as BTC, ETH, SOL. The
+/// 4h open/close matrices have one row per bar; funding rate and mark matrices
+/// have exactly four hourly rows per bar. Funding at a bar open is charged to
+/// the position carried into that boundary before rebalancing; the following
+/// three hourly settlements use the post-rebalance position. Positive funding
+/// costs longs and pays shorts. Target weights come only from returns whose
+/// close is complete before the bar open, are volatility scaled, capped per
+/// asset, scaled to a gross ceiling, and include proportional stress costs.
+/// The final close liquidates all positions and charges exit cost.
+#[pyfunction]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn leadlag_replay<'py>(
+    py: Python<'py>,
+    open: PyReadonlyArray2<'py, f64>,
+    close: PyReadonlyArray2<'py, f64>,
+    hourly_open: PyReadonlyArray2<'py, f64>,
+    funding_rate: PyReadonlyArray2<'py, f64>,
+    coefficients: PyReadonlyArray2<'py, f64>,
+    vol_window: usize,
+    max_asset_weight: f64,
+    max_gross_weight: f64,
+    fee_bps: f64,
+) -> PyResult<(
+    Bound<'py, PyArray1<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray1<f64>>,
+    Bound<'py, PyArray1<f64>>,
+    f64,
+)> {
+    let open = open.as_array();
+    let close = close.as_array();
+    let hourly_open = hourly_open.as_array();
+    let funding_rate = funding_rate.as_array();
+    let coefficients = coefficients.as_array();
+    let n = open.shape()[0];
+    if open.shape()[1] != 3
+        || close.shape() != open.shape()
+        || coefficients.shape() != [3, 5]
+        || hourly_open.shape() != [n * 4, 3]
+        || funding_rate.shape() != [n * 4, 3]
+    {
+        return Err(PyValueError::new_err(
+            "invalid lead-lag replay matrix shapes",
+        ));
+    }
+    if n < 2 || vol_window < 2 || vol_window >= n {
+        return Err(PyValueError::new_err(
+            "lead-lag replay needs n > vol_window >= 2",
+        ));
+    }
+    if !(0.0..=1.0).contains(&max_asset_weight)
+        || !(0.0..=3.0).contains(&max_gross_weight)
+        || !(0.0..1_000.0).contains(&fee_bps)
+    {
+        return Err(PyValueError::new_err(
+            "invalid lead-lag weight or fee configuration",
+        ));
+    }
+    for value in open.iter().chain(close.iter()).chain(hourly_open.iter()) {
+        if !value.is_finite() || *value <= 0.0 {
+            return Err(PyValueError::new_err(
+                "lead-lag prices must be positive and finite",
+            ));
+        }
+    }
+    for value in funding_rate.iter().chain(coefficients.iter()) {
+        if !value.is_finite() {
+            return Err(PyValueError::new_err(
+                "lead-lag rates and coefficients must be finite",
+            ));
+        }
+    }
+
+    let mut ret = vec![0.0; n * 3];
+    for t in 1..n {
+        for a in 0..3 {
+            ret[t * 3 + a] = close[(t, a)] / close[(t - 1, a)] - 1.0;
+        }
+    }
+
+    let fee_rate = fee_bps / 10_000.0;
+    let mut cash = 1.0;
+    let mut units = [0.0; 3];
+    let mut equity = vec![0.0; n];
+    let mut weights = vec![vec![0.0; 3]; n];
+    let mut funding_curve = vec![0.0; n];
+    let mut cost_curve = vec![0.0; n];
+    let mut funding_cum = 0.0;
+    let mut cost_cum = 0.0;
+    let mut turnover = 0.0;
+
+    for i in 0..n {
+        let hour0 = i * 4;
+        for a in 0..3 {
+            let payment = units[a] * funding_rate[(hour0, a)] * hourly_open[(hour0, a)];
+            cash -= payment;
+            funding_cum -= payment;
+        }
+
+        let mut open_equity = cash;
+        for a in 0..3 {
+            open_equity += units[a] * open[(i, a)];
+        }
+        if !open_equity.is_finite() || open_equity <= 0.0 {
+            return Err(PyValueError::new_err(format!(
+                "lead-lag open equity became non-positive at bar {i}"
+            )));
+        }
+
+        let mut target = [0.0; 3];
+        let t = i.saturating_sub(1);
+        if i > 0 && t >= vol_window && t >= 2 {
+            let mut gross = 0.0;
+            for asset in 0..3 {
+                let others = leadlag_others(asset);
+                let c0 = coefficients[(asset, 0)];
+                let mut prediction = c0
+                    + coefficients[(asset, 1)] * ret[t * 3 + others[0]]
+                    + coefficients[(asset, 2)] * ret[(t - 1) * 3 + others[0]]
+                    + coefficients[(asset, 3)] * ret[t * 3 + others[1]]
+                    + coefficients[(asset, 4)] * ret[(t - 1) * 3 + others[1]];
+                let first = t + 1 - vol_window;
+                let count = vol_window as f64;
+                let mut mean = 0.0;
+                for u in first..=t {
+                    mean += ret[u * 3 + asset] / count;
+                }
+                let mut var = 0.0;
+                for u in first..=t {
+                    var += (ret[u * 3 + asset] - mean).powi(2) / count;
+                }
+                let vol = var.sqrt();
+                if prediction.is_finite() && vol.is_finite() && vol > 1e-10 {
+                    prediction /= 2.0 * vol;
+                    target[asset] = prediction.clamp(-max_asset_weight, max_asset_weight);
+                    gross += target[asset].abs();
+                }
+            }
+            if gross > max_gross_weight && gross > 0.0 {
+                let scale = max_gross_weight / gross;
+                for asset in 0..3 {
+                    target[asset] *= scale;
+                }
+            }
+        }
+
+        for a in 0..3 {
+            let desired_units = target[a] * open_equity / open[(i, a)];
+            let delta_units = desired_units - units[a];
+            let delta_notional = delta_units * open[(i, a)];
+            let cost = delta_notional.abs() * fee_rate;
+            cash -= delta_notional + cost;
+            cost_cum += cost;
+            turnover += delta_notional.abs();
+            units[a] = desired_units;
+            weights[i][a] = target[a];
+        }
+
+        for offset in 1..4 {
+            let hour = hour0 + offset;
+            for a in 0..3 {
+                let payment = units[a] * funding_rate[(hour, a)] * hourly_open[(hour, a)];
+                cash -= payment;
+                funding_cum -= payment;
+            }
+        }
+
+        let mut close_equity = cash;
+        for a in 0..3 {
+            close_equity += units[a] * close[(i, a)];
+        }
+        if i + 1 == n {
+            let mut liquidation_cost = 0.0;
+            for a in 0..3 {
+                let notional = (units[a] * close[(i, a)]).abs();
+                liquidation_cost += notional * fee_rate;
+                turnover += notional;
+            }
+            close_equity -= liquidation_cost;
+            cost_cum += liquidation_cost;
+        }
+        if !close_equity.is_finite() || close_equity <= 0.0 {
+            return Err(PyValueError::new_err(format!(
+                "lead-lag close equity became non-positive at bar {i}"
+            )));
+        }
+        equity[i] = close_equity;
+        funding_curve[i] = funding_cum;
+        cost_curve[i] = cost_cum;
+    }
+
+    Ok((
+        PyArray1::from_vec(py, equity),
+        PyArray2::from_vec2(py, &weights).map_err(|exc| PyValueError::new_err(exc.to_string()))?,
+        PyArray1::from_vec(py, funding_curve),
+        PyArray1::from_vec(py, cost_curve),
+        turnover,
+    ))
+}
+
 #[pymodule]
 fn hedgefund_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(barrier_labels, module)?)?;
     module.add_function(wrap_pyfunction!(quant_ensemble_signals, module)?)?;
-    module.add_function(wrap_pyfunction!(signed_flow_buckets, module)?)
+    module.add_function(wrap_pyfunction!(signed_flow_buckets, module)?)?;
+    module.add_function(wrap_pyfunction!(leadlag_fit, module)?)?;
+    module.add_function(wrap_pyfunction!(leadlag_replay, module)?)
 }

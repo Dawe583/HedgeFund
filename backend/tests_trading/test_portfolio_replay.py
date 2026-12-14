@@ -167,13 +167,14 @@ def test_prospective_archive_replays_offline_with_identical_output(tmp_path, cap
         engine.build_holdout_report(json.dumps(tape).encode())
 
 
-def test_record_nav_is_optional_close_marked_and_terminal():
-    tape = np.zeros((2, 2, 10))
-    tape[:, :, 0] = np.array([BAR, 2 * BAR])[:, None]
-    tape[:, :, 1:5] = 100
-    tape[:, :, 5] = 1000
-    result = replay(tape, np.ones((2, 2)), np.array([.6, .3]), [10, 10], record_nav=True)
-    plain = replay(tape, np.ones((2, 2)), np.array([.6, .3]), [10, 10])
-    assert "nav" not in plain
-    assert len(result["nav"]) == 2
-    assert result["nav"][-1] == pytest.approx(1 + result["net_return"])
+def test_recorded_nav_is_opt_in_and_bar_aligned():
+    one = np.array([[
+        [BAR, 100, 101, 99, 100, 10, 0, 0, 0, 0],
+        [BAR, 100, 101, 99, 100, 10, 0, 0, 0, 0],
+    ]])
+    tape = np.concatenate([one, one], axis=0)
+    on = np.ones((2, 2))
+    assert "nav" not in replay(tape, on, np.array([.6, .3]), [0, 0])
+    recorded = replay(tape, on, np.array([.6, .3]), [0, 0], record_nav=True)
+    assert len(recorded["nav"]) == 2
+    assert recorded["nav"][-1] == pytest.approx(10_000 * (1 + recorded["net_return"]))

@@ -103,13 +103,12 @@ def _target_notional(equity, current, weights, fee_rate):
     return weights * low
 
 
-def replay(tape, signals, weights, bps, *, weekly_nav: list[float] | None = None,
-           record_nav: bool = False) -> dict:
+def replay(tape, signals, weights, bps, *, weekly_nav: list[float] | None = None, record_nav: bool = False) -> dict:
     cash = peak = INITIAL_CASH
-    nav = [] if record_nav else None
     units = np.zeros(len(ASSETS))
     fees = funding = turnover = drawdown = peak_gross = crypto_sum = 0.0
     fee_rate = np.array(bps) / 10_000
+    nav = [] if record_nav else None
 
     def mark(prices):
         nonlocal peak, drawdown, peak_gross
@@ -160,20 +159,22 @@ def replay(tape, signals, weights, bps, *, weekly_nav: list[float] | None = None
             fees += cost
             units.fill(0)
             equity = mark(closed)
+        if nav is not None:
+            nav.append(float(equity))
         if weekly_nav is not None and (i + 1) % (WEEK // BAR) == 0:
             weekly_nav.append(float(equity))
-        if nav is not None:
-            nav.append(float(equity / INITIAL_CASH))
-    return {
+    result = {
         "net_return": cash / INITIAL_CASH - 1, "max_drawdown": drawdown,
-        **({"nav": nav} if nav is not None else {}),
         "peak_gross": peak_gross, "avg_crypto_exposure": crypto_sum / len(tape),
         "turnover": turnover / INITIAL_CASH,
         "fees_slippage": fees, "funding": funding,
     }
+    if nav is not None:
+        result["nav"] = nav
+    return result
 
 
-def _evaluate(raw: bytes, start: int, end: int, *, weekly: bool = False) -> tuple[dict, dict]:
+def _evaluate(raw: bytes, start: int, end: int, *, weekly: bool = False, record_nav: bool = False) -> tuple[dict, dict]:
     tape = read_tape(raw, start, end)
     trend = targets(tape)
     first = WARMUP // BAR
@@ -186,7 +187,7 @@ def _evaluate(raw: bytes, start: int, end: int, *, weekly: bool = False) -> tupl
             nav = [INITIAL_CASH] if weekly and profile == "crypto_tilted" else None
             cases.append({
                 "profile": profile, "rule": rule, "crypto_target": crypto * DEPLOYED,
-                **{cost: replay(tape, signals, weights, bps, weekly_nav=nav if cost == "stress" else None)
+                **{cost: replay(tape, signals, weights, bps, weekly_nav=nav if cost == "stress" else None, record_nav=record_nav)
                    for cost, bps in COSTS.items()},
             })
             if nav is not None:
@@ -202,8 +203,8 @@ def _evaluate(raw: bytes, start: int, end: int, *, weekly: bool = False) -> tupl
     }, returns
 
 
-def build_report(raw: bytes, start: int, end: int, *, synthetic: bool) -> dict:
-    report, _ = _evaluate(raw, start, end)
+def build_report(raw: bytes, start: int, end: int, *, synthetic: bool, record_nav: bool = False) -> dict:
+    report, _ = _evaluate(raw, start, end, record_nav=record_nav)
     return {
         **report, "protocol": PROTOCOL, "source": "synthetic" if synthetic else "cached",
         "evidence": "insufficient_data",

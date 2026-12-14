@@ -26,16 +26,12 @@ from trading.leadlag_engine import (
     source_digest,
 )
 from trading.portfolio_replay import (
-    BAR,
-    COSTS,
-    DEPLOYED,
     HOLDOUT_START,
     PROTOCOL,
     WARMUP,
+    INITIAL_CASH,
+    build_report,
     fingerprint,
-    read_tape,
-    replay,
-    targets,
 )
 
 RIDGE = 1.0
@@ -80,17 +76,12 @@ def portfolio_nav(client: httpx.Client, start: pd.Timestamp, end: pd.Timestamp) 
             for ts, bar, rates in zip(tape.time, tape.ohlcv, tape.funding, strict=True)
         ]
     raw = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
-    full = read_tape(raw, start_ms, end_ms)
-    trend = targets(full)
-    first = WARMUP // BAR
-    result = replay(
-        full[first:],
-        trend[first:],
-        DEPLOYED * np.array([0.5, 0.5]),
-        COSTS["stress"],
-        record_nav=True,
+    report = build_report(raw, start_ms, end_ms, synthetic=False, record_nav=True)
+    case = next(
+        row for row in report["cases"]
+        if row["profile"] == "crypto_tilted" and row["rule"] == "trend"
     )
-    return np.asarray(result["nav"], dtype=float), fingerprint(raw)
+    return np.asarray(case["stress"]["nav"], dtype=float) / INITIAL_CASH, fingerprint(raw)
 
 
 def evaluate(fit_start: pd.Timestamp, split: pd.Timestamp, end: pd.Timestamp) -> dict:

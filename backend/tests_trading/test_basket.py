@@ -83,7 +83,7 @@ def test_compose_uses_union_grid_not_intersection():
     assert composite.iloc[-1] == pytest.approx(110.0 + 130.0)
 
 
-def test_basket_ledger_covers_all_legs_and_keeps_walk_forward_windows(tmp_path):
+def test_basket_ledger_covers_all_legs_and_keeps_walk_forward_windows(tmp_path, monkeypatch):
     candidate = GRIDS["K"]()[0]
     frames = {}
     for i, symbol in enumerate(candidate.symbols):
@@ -93,6 +93,20 @@ def test_basket_ledger_covers_all_legs_and_keeps_walk_forward_windows(tmp_path):
         )
         raw.attrs["venue"] = "binance-usdm"
         frames[symbol] = build_features(raw)
+    import trading.basket as basket_module
+
+    exec_calls = []
+
+    def fake_load_exec_frame(research_db, symbol, timeframe, venue, window=None):
+        exec_calls.append({"symbol": symbol, "window": window, "exec_timeframe": None})
+        return None, "1h"
+
+    def fake_exec_covering(tape, window, timeframe, exec_timeframe=None):
+        exec_calls[-1]["exec_timeframe"] = exec_timeframe
+        return False
+
+    monkeypatch.setattr(basket_module, "load_exec_frame", fake_load_exec_frame)
+    monkeypatch.setattr(basket_module, "exec_covering", fake_exec_covering)
     with open_ledger(str(tmp_path / "research.db")) as conn:
         row = evaluate_basket(
             conn, candidate, symbols=candidate.symbols, phase="A",
@@ -108,3 +122,6 @@ def test_basket_ledger_covers_all_legs_and_keeps_walk_forward_windows(tmp_path):
     assert venue == "binance-usdm"
     assert len(windows) == 5
     assert (windows[0]["start"], windows[-1]["end"]) == ("2025-08-01", "2025-09-11")
+    assert len(exec_calls) == len(candidate.symbols)
+    assert all(call["window"] is not None for call in exec_calls)
+    assert {call["exec_timeframe"] for call in exec_calls} == {"1h"}

@@ -172,6 +172,13 @@ say "reinstall systemd units (no-op when unchanged)"
 ssh $ssh_opts "$host" 'bash ~/HedgeFund/scripts/pi-install-units.sh' \
   || fail "unit reinstall failed — services left on the previous units; read the error above"
 
+# New timers on an already-bootstrapped Pi are inactive until explicitly
+# enabled; bootstrap only covers the first-install path. Starting a timer
+# unit only schedules future oneshot jobs — it does not run the validation
+# grid or restart anything now.
+ssh $ssh_opts "$host" 'sudo -n systemctl enable --now hedgefund-validate-grid.timer hedgefund-feed-watchdog.timer' \
+  || fail "research timers failed to enable — services left running, scheduled evidence/watchdog inactive"
+
 say "restart: web first (stateless), engine second (restart-safe per M3)"
 ssh $ssh_opts "$host" 'sudo -n systemctl restart hedgefund-web' \
   || fail "could not restart hedgefund-web (sudo -n failed? the bootstrap checks this) — engine untouched"

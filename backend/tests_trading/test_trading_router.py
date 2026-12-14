@@ -21,6 +21,7 @@ from trading.models import (
     init_schema,
     make_engine,
     make_session_factory,
+    set_state,
 )
 
 
@@ -157,6 +158,45 @@ def test_status_requires_a_running_bot_with_a_recent_heartbeat(client, bots, exp
     assert body["engine_state"] == expected_state
     latest = now - dt.timedelta(seconds=min(age for _, age in bots))
     assert dt.datetime.fromisoformat(body["last_tick_at"]).replace(tzinfo=dt.UTC) == latest
+
+
+def test_status_exposes_runner_feed_health_without_confusing_kv_rows_for_bots(client):
+    c, sf = client
+    now = dt.datetime.now(dt.UTC)
+    with sf() as session:
+        session.add(BotStatus(name="tradflow-xyzgold", running=True, last_heartbeat=now))
+        set_state(session, "feed/tradflow-xyzgold", {
+            "bot": "tradflow-xyzgold",
+            "symbol": "xyz:GOLD",
+            "timeframe": "1h",
+            "feed_stale": True,
+            "bars_silent_s": 5400.0,
+            "never_delivered": False,
+            "timeout_s": 5400.0,
+            "missed_bars": 2,
+            "backfilled_bars": 1,
+            "last_evaluation": {"bar": "2026-12-14 15:00:00", "reason": "unavailable:signed_volume"},
+            "written_at": now.isoformat(),
+        })
+        session.commit()
+
+    body = c.get("/api/trading/status").json()
+
+    assert body["engine_state"] == "running"
+    assert len(body["bots"]) == 1
+    bot = body["bots"][0]
+    assert bot["bot"] == "tradflow-xyzgold"
+    assert bot["running"] is True
+    assert bot["symbol"] == "xyz:GOLD"
+    assert bot["timeframe"] == "1h"
+    assert bot["feed_stale"] is True
+    assert bot["bars_silent_s"] == 5400.0
+    assert bot["never_delivered"] is False
+    assert bot["timeout_s"] == 5400.0
+    assert bot["missed_bars"] == 2
+    assert bot["backfilled_bars"] == 1
+    assert bot["last_evaluation"] == {"bar": "2026-12-14 15:00:00", "reason": "unavailable:signed_volume"}
+    assert bot["feed_written_at"]
 
 
 def test_strategies_lists_ported_bots(client):

@@ -26,6 +26,25 @@ from pathlib import Path
 import pandas as pd
 
 
+def _summarize_eval_row(row: dict) -> dict:
+    """Compact one ledger row for sweep output without hiding why it could not run."""
+    summary = {k: row.get(k) for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
+    reasons_json = row.get("reasons_json")
+    if reasons_json:
+        try:
+            summary["reasons"] = json.loads(reasons_json)
+        except (TypeError, json.JSONDecodeError):
+            summary["reasons"] = [str(reasons_json)]
+    return summary
+
+
+def _sweep_success(results: list[dict]) -> bool:
+    """A sweep succeeds only when it measured at least one cell without a harness error."""
+    errors = sum(1 for r in results if r.get("verdict") == "error")
+    measured = sum(1 for r in results if r.get("verdict") not in (None, "error", "untestable"))
+    return errors == 0 and measured > 0
+
+
 def evaluate_cell(payload: dict) -> dict:
     """Worker: one candidate on one symbol in one phase. Owns its ledger
     connection because sqlite connections do not cross processes. The
@@ -152,7 +171,7 @@ def evaluate_cell(payload: dict) -> dict:
                     seed=payload["seed"],
                     symbol=payload["symbol"],
                 )
-                return {k: row.get(k) for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
+                return _summarize_eval_row(row)
             if payload["bot_key"] == "selectivecarry":
                 # M-family (amendment 2026-12-02): excess over cash on committed capital.
                 from trading.selective_carry import evaluate_selective_candidate
@@ -165,7 +184,7 @@ def evaluate_cell(payload: dict) -> dict:
                     seed=payload["seed"],
                     symbol=payload["symbol"],
                 )
-                return {k: row.get(k) for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
+                return _summarize_eval_row(row)
             if payload["bot_key"] == "statarb":
                 # N-family (amendment 2026-12-02, second): cointegration
                 # stat-arb on perp pairs, excess over cash on committed capital.
@@ -179,7 +198,7 @@ def evaluate_cell(payload: dict) -> dict:
                     seed=payload["seed"],
                     symbol=payload["symbol"],
                 )
-                return {k: row.get(k) for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
+                return _summarize_eval_row(row)
             if payload["bot_key"] == "basisbook":
                 # O-family (amendment 2026-12-02, third): dated-futures
                 # cash-and-carry basis, excess over cash on committed capital.
@@ -193,7 +212,7 @@ def evaluate_cell(payload: dict) -> dict:
                     seed=payload["seed"],
                     symbol=payload["symbol"],
                 )
-                return {k: row.get(k) for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
+                return _summarize_eval_row(row)
             if payload.get("basket"):
                 from trading.basket import evaluate_basket
 
@@ -206,7 +225,7 @@ def evaluate_cell(payload: dict) -> dict:
                     seed=payload["seed"],
                     cfg=cfg,
                 )
-                return {k: row.get(k) for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
+                return _summarize_eval_row(row)
             df = load_frame(payload["research_db"], payload["symbol"], payload["timeframe"], venue=payload.get("venue"))
             # warm-up rule: the full frame goes in, the phase slice happens
             # inside evaluate_candidate AFTER injection — injected causal
@@ -266,7 +285,7 @@ def evaluate_cell(payload: dict) -> dict:
             row_id = ledger_append(conn, err_row)
             return {"id": row_id, "candidate": candidate.name, "symbol": err_row["symbol"],
                     "verdict": "error", "error": str(exc)}
-        summary = {k: row[k] for k in ("id", "candidate", "symbol", "verdict", "trades_n", "permutation_p", "sharpe", "elapsed_s")}
+        summary = _summarize_eval_row(row)
         if payload.get("spa"):
             core = row["core"]
             summary["_spa"] = {
@@ -428,8 +447,11 @@ def main(argv=None) -> int:
 
     validated = sum(1 for r in results if r.get("verdict") == "validated")
     errors = sum(1 for r in results if r.get("verdict") == "error")
+    untestable = sum(1 for r in results if r.get("verdict") == "untestable")
+    measured = sum(1 for r in results if r.get("verdict") not in (None, "error", "untestable"))
     print(json.dumps({"event": "sweep_done", "cells": len(results), "validated": validated,
-                      "errors": errors, "phase": args.phase}), flush=True)
+                      "errors": errors, "untestable": untestable, "measured": measured,
+                      "phase": args.phase}), flush=True)
     # public evidence snapshot (research portal, 2026-11-27): every sweep
     # refreshes the committed ledger export so the portal never goes stale.
     # Append-only evidence, published in full — that is the program's brand.
@@ -454,7 +476,7 @@ def main(argv=None) -> int:
             print(json.dumps({"event": "spa_error", "error": str(exc)}), flush=True)
             return 1
         print(json.dumps({"event": "spa_report", "path": str(args.spa_out)}), flush=True)
-    return 0 if errors == 0 else 1
+    return 0 if _sweep_success(results) else 1
 
 
 if __name__ == "__main__":

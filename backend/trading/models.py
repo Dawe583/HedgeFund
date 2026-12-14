@@ -169,12 +169,13 @@ class FundingRate(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     symbol: Mapped[str] = mapped_column(String(32))
+    venue: Mapped[str] = mapped_column(String(32), default="")
     funding_time: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), index=True)
     rate: Mapped[float] = mapped_column(Float)  # signed decimal fraction, e.g. 0.0001 = 0.01%
     mark_price: Mapped[float] = mapped_column(Float)
 
     __table_args__ = (
-        Index("ix_funding_sym_time", "symbol", "funding_time", unique=True),
+        Index("ix_funding_sym_venue_time", "symbol", "venue", "funding_time", unique=True),
     )
 
 
@@ -815,6 +816,8 @@ _SQLITE_MIGRATIONS: list[tuple[str, str, str]] = [
     # analysis F-3: venue identity separates tapes that share a symbol key
     ("candles", "venue", "TEXT DEFAULT ''"),
     ("candles", "instrument_type", "TEXT DEFAULT ''"),
+    # funding venues are separate instruments even when their symbols match
+    ("funding_rates", "venue", "TEXT DEFAULT ''"),
     # traditional-asset quant plane: later microstructure columns on DBs
     # whose orderflow table was created by the first collector slice
     ("orderflow_bars", "signed_coverage", "FLOAT"),
@@ -853,6 +856,21 @@ def _migrate_sqlite(engine) -> None:
             conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_candles_symbol_open_time"
                 " ON candles (symbol, open_time)"
+            ))
+        if "funding_rates" in {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}:
+            # Rows written before venue provenance are venue-legacy. HIP-3's
+            # dex prefix is the only reliable venue marker already in the key;
+            # bare USDT rows predate the Hyperliquid fallback and are Binance
+            # USD-M research history.
+            conn.execute(text("UPDATE funding_rates SET venue = 'hyperliquid' WHERE venue = '' AND symbol LIKE '%:%'"))
+            conn.execute(text("UPDATE funding_rates SET venue = 'binance-usdm' WHERE venue = '' AND symbol NOT LIKE '%:%'"))
+            idx_names = {row[1] for row in conn.execute(text("PRAGMA index_list(funding_rates)"))}
+            if "ix_funding_sym_time" in idx_names:
+                log.warning("sqlite migrate: rebuilding funding uniqueness with venue in the key")
+                conn.execute(text("DROP INDEX ix_funding_sym_time"))
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_funding_sym_venue_time"
+                " ON funding_rates (symbol, venue, funding_time)"
             ))
 
 

@@ -39,11 +39,16 @@ def test_evaluator_requires_valid_marks_and_counts_both_venue_opens(tmp_path, ma
     db = tmp_path / "research.db"
     with closing(sqlite3.connect(db)) as tapes, tapes:
         tapes.execute("CREATE TABLE candles (symbol, timeframe, venue, open_time, open, close)")
-        tapes.execute("CREATE TABLE funding_rates (symbol, funding_time, rate, mark_price)")
+        tapes.execute("CREATE TABLE funding_rates (symbol, venue, funding_time, rate, mark_price)")
         tapes.executemany(
-            "INSERT INTO funding_rates VALUES (?, ?, ?, ?)",
-            [("BTCUSDT", str(t), r, mark if i == 1 else 100.0)
+            "INSERT INTO funding_rates VALUES (?, ?, ?, ?, ?)",
+            [("BTCUSDT", "binance-usdm", str(t), r, mark if i == 1 else 100.0)
              for i, (t, r) in enumerate(zip(funding["funding_time"], funding["rate"]))],
+        )
+        tapes.executemany(
+            "INSERT INTO funding_rates VALUES (?, ?, ?, ?, ?)",
+            [("BTCUSDT", "hyperliquid", str(t), 999.0, 50.0)
+             for t in funding["funding_time"]],
         )
         if mark == "legacy-schema":
             tapes.execute("ALTER TABLE funding_rates DROP COLUMN mark_price")

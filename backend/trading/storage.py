@@ -766,14 +766,16 @@ __all__ = [
 ]
 
 
-def upsert_funding_rates(session: Session, symbol: str, rows: list[dict]) -> int:
-    """Idempotent funding-event write, same conflict discipline as candles."""
+def upsert_funding_rates(session: Session, symbol: str, rows: list[dict], *, venue: str) -> int:
+    """Idempotent funding-event write, venue-scoped because funding is venue truth."""
     if not rows:
         return 0
+    if not venue:
+        raise ValueError("funding venue is required — settlement streams must never mix venues")
     from trading.models import FundingRate
 
     fresh = [
-        {"symbol": symbol, "funding_time": r["funding_time"], "rate": r["rate"], "mark_price": r["mark_price"]}
+        {"symbol": symbol, "venue": venue, "funding_time": r["funding_time"], "rate": r["rate"], "mark_price": r["mark_price"]}
         for r in rows
     ]
     inserted = 0
@@ -781,7 +783,7 @@ def upsert_funding_rates(session: Session, symbol: str, rows: list[dict]) -> int
         stmt = (
             _insert_stmt(session, FundingRate)
             .values(fresh[i:i + 200])
-            .on_conflict_do_nothing(index_elements=["symbol", "funding_time"])
+            .on_conflict_do_nothing(index_elements=["symbol", "venue", "funding_time"])
         )
         inserted += int(session.execute(stmt).rowcount or 0)
     session.commit()

@@ -36,7 +36,7 @@ check_unit() {
   fi
 }
 
-for unit in hedgefund-web hedgefund-engine hedgefund-engine-crypto hedgefund-market-data hedgefund-alerts.timer hedgefund-backup.timer hedgefund-paper-backup.timer; do
+for unit in hedgefund-web hedgefund-engine hedgefund-engine-crypto hedgefund-market-data hedgefund-alerts.timer hedgefund-backup.timer hedgefund-paper-backup.timer hedgefund-validate-grid.timer hedgefund-feed-watchdog.timer; do
   check_unit "$unit"
 done
 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" check_unit hedgefund-engine-tradflow --user
@@ -71,6 +71,27 @@ except Exception:
     critf "$book engine_state=$engine — heartbeat stale or engine down"
   fi
 done
+
+# --- feed-watchdog remediation count -----------------------------------------
+# The watchdog itself is deliberately tiny; its incident tape is one log line
+# per ordered kill. Count those lines here so remediation is visible beside
+# systemd's own NRestarts rather than silent in /tmp.
+watchdog_log="$HOME/.local/state/hedgefund/feed-watchdog.log"
+if [ -f "$watchdog_log" ]; then
+  since=$(date -u -d '24 hours ago' '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '')
+  if [ -n "$since" ]; then
+    watchdog_count=$(awk -v since="$since" '$1 >= since { n++ } END { print n + 0 }' "$watchdog_log" 2>/dev/null)
+    if [ "${watchdog_count:-0}" -gt 0 ]; then
+      warn "feed watchdog ordered $watchdog_count restarts in the last 24h — remediation worked, but the feed stalled"
+    else
+      log "ok: feed watchdog ordered no restarts in the last 24h"
+    fi
+  else
+    warn "feed watchdog log exists but this date cannot compute the 24h cutoff"
+  fi
+else
+  log "ok: feed watchdog has ordered no restarts"
+fi
 
 # --- backup freshness --------------------------------------------------------
 # stamp: the newest local copy, written by pi-backup.sh. It must be younger

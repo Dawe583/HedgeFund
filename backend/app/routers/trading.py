@@ -77,6 +77,7 @@ from trading.models import (
     StrategyState,
     StrategyVersion,
     Trade,
+    get_state,
     make_engine,
 )
 from trading.research import STRATEGIES
@@ -667,6 +668,7 @@ def trading_status(
     last_heartbeat: dt.datetime | None = None
     engine_state = "offline"
     validations_total = 0
+    bots: list[dict] = []
     if db_ok and present:
         try:
             rows = db.execute(
@@ -675,23 +677,41 @@ def trading_status(
                     # unescaped, this filter excludes every bot name longer than
                     # one character (measured 2026-11-26: the engine lamp stayed
                     # offline with heartbeats present)
-                    BotStatus.name.notlike("\\_\\_%", escape="\\"), BotStatus.last_heartbeat.isnot(None)
+                    BotStatus.name.notlike("\\_\\_%", escape="\\")
                 )
             ).scalars().all()
+            heartbeat_rows = [r for r in rows if r.last_heartbeat is not None]
             last_heartbeat = max(
-                (r.last_heartbeat for r in rows if r.last_heartbeat is not None),
+                (r.last_heartbeat for r in heartbeat_rows),
                 default=None,
             )
             now = dt.datetime.now(dt.UTC)
             if any(
                 r.running and r.last_heartbeat is not None
                 and (now - _aware(r.last_heartbeat)).total_seconds() <= HEARTBEAT_ALIVE_S
-                for r in rows
+                for r in heartbeat_rows
             ):
                 engine_state = "running"
+            for row in rows:
+                feed = get_state(db, f"feed/{row.name}", {}) or {}
+                bots.append({
+                    "bot": row.name,
+                    "running": bool(row.running),
+                    "symbol": feed.get("symbol"),
+                    "timeframe": feed.get("timeframe"),
+                    "feed_stale": feed.get("feed_stale"),
+                    "bars_silent_s": feed.get("bars_silent_s"),
+                    "never_delivered": feed.get("never_delivered"),
+                    "timeout_s": feed.get("timeout_s"),
+                    "missed_bars": feed.get("missed_bars"),
+                    "backfilled_bars": feed.get("backfilled_bars"),
+                    "last_evaluation": feed.get("last_evaluation"),
+                    "feed_written_at": feed.get("written_at"),
+                })
             validations_total = len(db.execute(select(BacktestValidation.id)).all())
         except OperationalError:
             present = False
+            bots = []
 
     return {
         "engine_state": engine_state,
@@ -702,6 +722,7 @@ def trading_status(
         "venue": venue,
         "book": book,
         "available_venues": available,
+        "bots": bots,
     }
 
 

@@ -85,12 +85,15 @@ class BaseStrategy:
     `optional_signal_columns` are kept when an injection provides them.
     Funding-dependent injectors set `inject_after_funding`: validation then
     invokes `inject_frame` again after attaching the settlement tape.
+    `mandatory_input_columns` names measured inputs whose complete absence
+    makes a run untestable rather than merely unattractive.
     """
 
     name: str = "base"
     timeframe: str = "1h"
     signal_columns: tuple[str, ...] | None = None
     optional_signal_columns: tuple[str, ...] = ()
+    mandatory_input_columns: tuple[str, ...] = ()
     inject_after_funding: bool = False
 
     def signal(self, i: int, df) -> Signal | None:

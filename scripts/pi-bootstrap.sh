@@ -111,10 +111,10 @@ sudo mkdir -p /var/log/journal
 sudo systemd-tmpfiles --create --prefix /var/log/journal 2>/dev/null || true
 sudo systemctl restart systemd-journald
 ok "journald capped at 100M, persistent"
-sudo systemctl enable hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-snapshots.service hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer hedgefund-ops-check.timer
+sudo systemctl enable hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-snapshots.service hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer hedgefund-ops-check.timer hedgefund-validate-grid.timer hedgefund-feed-watchdog.timer
 sudo systemctl restart hedgefund-web.service hedgefund-engine.service hedgefund-market-data.service hedgefund-snapshots.service
-sudo systemctl start hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer hedgefund-ops-check.timer
-ok "units enabled: web + engine + market data restart on boot, predictions and alerts every 15-60 min, backup every 15 min, ops check hourly"
+sudo systemctl start hedgefund-predictions.timer hedgefund-alerts.timer hedgefund-backup.timer hedgefund-ops-check.timer hedgefund-validate-grid.timer hedgefund-feed-watchdog.timer
+ok "units enabled: web + engine + market data restart on boot, predictions and alerts every 15-60 min, backup every 15 min, ops check hourly, validation grid nightly, feed watchdog every 5 min"
 echo "   (the ops-check timer is installed NOW — §5's ScalpFX lesson: 'deferred to a maintenance window' means never)"
 
 say "6/7 node (checked, not installed)"

@@ -362,12 +362,12 @@ def write_heartbeats(desk, running: bool) -> None:
 
 
 def write_rail_snapshots(desk) -> None:
-    """Per-bot rail state into the kv store — the /api/trading/rails endpoint
-    reads these rows. Written at the monitor cadence beside the heartbeats:
-    the rails themselves live in kernel memory (correctly — they measure the
-    tape, not the wall), and this snapshot is the honest rendering of what
-    they last computed, never a second source of truth. Same failure
-    discipline as the heartbeats: a failed write is a symptom to log."""
+    """Per-bot rail and feed state into the kv store — /api/trading/rails and
+    /api/trading/status read these rows. Written at the monitor cadence beside
+    the heartbeats: the rails and feed clocks live in kernel memory (correctly
+    — they measure the tape, not the wall), and these snapshots are the honest
+    rendering of what they last computed, never a second source of truth. Same
+    failure discipline as the heartbeats: a failed write is a symptom to log."""
     import time as _time
 
     from trading.models import set_state
@@ -376,6 +376,35 @@ def write_rail_snapshots(desk) -> None:
     try:
         now_s = _time.time()
         for spec in desk.specs:
+            import datetime as _dt
+
+            written_at = _dt.datetime.now(_dt.UTC).isoformat()
+            frame = desk.frames.get(spec.bot)
+            missed_bars = getattr(frame, "missed_bars", 0)
+            backfilled_bars = getattr(frame, "backfilled_bars", 0)
+            health = getattr(desk, "feed_health", {}).get(spec.bot)
+            if health is not None:
+                silent = health.stale_for()
+                never_delivered = silent == float("inf")
+                strategy_for = getattr(desk, "_strategy_for", None)
+                strategy = strategy_for(spec.bot) if strategy_for is not None else None
+                evaluation = getattr(
+                    getattr(strategy, "_strategy", strategy), "last_evaluation", None
+                )
+                set_state(session, f"feed/{spec.bot}", {
+                    "bot": spec.bot,
+                    "symbol": spec.symbol,
+                    "timeframe": spec.timeframe,
+                    "feed_stale": health.stale(),
+                    "bars_silent_s": None if never_delivered else round(silent, 1),
+                    "never_delivered": never_delivered,
+                    "timeout_s": health.timeout_s,
+                    "missed_bars": missed_bars,
+                    "backfilled_bars": backfilled_bars,
+                    "last_evaluation": evaluation,
+                    "written_at": written_at,
+                })
+
             state = desk.states[spec.bot]
             rails = state.rails
             if rails is None:
@@ -398,16 +427,14 @@ def write_rail_snapshots(desk) -> None:
                 "budget_dev_ticks": spec.budget.dev_ticks,
                 "budget_entry_lag_bars": spec.budget.entry_lag_bars,
                 "budget_missed_bars": spec.budget.missed_bars,
-                "missed_bars": desk.frames[spec.bot].missed_bars,
-                "backfilled_bars": desk.frames[spec.bot].backfilled_bars,
+                "missed_bars": missed_bars,
+                "backfilled_bars": backfilled_bars,
             }
-            import datetime as _dt
-
-            snap["written_at"] = _dt.datetime.now(_dt.UTC).isoformat()
+            snap["written_at"] = written_at
             set_state(session, f"rails/{spec.bot}", snap)
     except Exception:
         session.rollback()
-        log.exception("rail snapshot write failed — /api/trading/rails goes stale")
+        log.exception("operational snapshot write failed — /api/trading goes stale")
     finally:
         session.close()
 

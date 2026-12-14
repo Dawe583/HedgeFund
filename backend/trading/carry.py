@@ -61,6 +61,26 @@ class CarryTapeError(ValueError):
     """The tapes cannot certify this book at the declared cadence."""
 
 
+def load_funding_events(conn: sqlite3.Connection, symbol: str, start: str, *, venue: str) -> pd.DataFrame:
+    """Read one venue's settlement stream; funding is venue truth and never mixes."""
+    try:
+        df = pd.read_sql(
+            "select * from funding_rates where symbol=? and venue=?"
+            " and funding_time >= ? order by funding_time",
+            conn,
+            params=(symbol.upper(), venue, start),
+        )
+    except pd.errors.DatabaseError as exc:
+        if "no such column: venue" in str(exc):
+            raise CarryTapeError(
+                "research store predates funding venue provenance; run `python -m trading.research migrate`"
+            ) from exc
+        raise
+    if df.empty:
+        raise CarryTapeError(f"no funding events for {symbol} on {venue} — run ingest first")
+    return df
+
+
 @dataclass
 class CarryBookResult:
     """The full causal run over one symbol — phase slicing reads this."""
@@ -221,14 +241,9 @@ def _load_tapes(research_db: str, symbol: str):
     restricted to the certifiable window (marked settlements only)."""
     conn = sqlite3.connect(f"file:{research_db.removeprefix('sqlite:///')}?mode=ro", uri=True)
     try:
-        fr = pd.read_sql(
-            "select * from funding_rates where symbol=?"
-            " and funding_time >= ? order by funding_time",
-            conn,
-            params=(symbol.upper(), CERTIFIABLE_FUNDING_START.date().isoformat()),
+        fr = load_funding_events(
+            conn, symbol, CERTIFIABLE_FUNDING_START.date().isoformat(), venue="binance-usdm"
         )
-        if len(fr) == 0:
-            raise CarryTapeError(f"no funding events for {symbol} — run ingest first")
 
         def candles(venue: str) -> pd.DataFrame:
             df = pd.read_sql(

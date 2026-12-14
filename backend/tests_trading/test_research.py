@@ -252,6 +252,77 @@ def test_exec_window_span_cuts_tail_without_losing_provenance():
     assert span.attrs["venue"] == "binance-usdm"
 
 
+def test_load_exec_frame_uses_the_finest_stored_timeframe(tmp_path):
+    from trading.research import load_exec_frame
+
+    db = f"sqlite:///{tmp_path}/research.db"
+    engine = make_engine(db)
+    init_schema(engine)
+    sf = make_session_factory(engine)
+    hourly = _candle_rows(_synthetic_ohlcv(n=8, freq="1h"))
+    fifteen = _candle_rows(_synthetic_ohlcv(n=32, freq="15min"))
+    with sf() as session:
+        upsert_candles(session, "BTCUSDT", "1h", hourly, venue="hyperliquid", instrument_type="perp")
+        upsert_candles(session, "BTCUSDT", "15m", fifteen, venue="hyperliquid", instrument_type="perp")
+    engine.dispose()
+
+    tape, tape_tf = load_exec_frame(db, "BTCUSDT", "4h", "hyperliquid")
+
+    assert tape_tf == "15m"
+    assert tape is not None and len(tape) == len(fifteen)
+
+
+def test_load_exec_frame_does_not_let_a_tiny_finer_fragment_displace_useful_coverage(tmp_path):
+    from trading.research import load_exec_frame
+
+    db = f"sqlite:///{tmp_path}/research.db"
+    engine = make_engine(db)
+    init_schema(engine)
+    sf = make_session_factory(engine)
+    hourly = _synthetic_ohlcv(n=30 * 24, freq="1h")
+    fragment = _synthetic_ohlcv(n=96, seed=12, freq="15min")
+    fragment.index = fragment.index + pd.Timedelta(days=20)
+    with sf() as session:
+        upsert_candles(session, "BTCUSDT", "1h", _candle_rows(hourly), venue="hyperliquid", instrument_type="perp")
+        upsert_candles(session, "BTCUSDT", "15m", _candle_rows(fragment), venue="hyperliquid", instrument_type="perp")
+    engine.dispose()
+    window = pd.DataFrame({"close": 1.0}, index=pd.date_range("2025-01-01", periods=30 * 6, freq="4h", tz="UTC"))
+
+    tape, tape_tf = load_exec_frame(db, "BTCUSDT", "4h", "hyperliquid", window=window)
+
+    assert tape_tf == "1h"
+    assert tape is not None and len(tape) == len(hourly)
+
+
+def test_mandatory_input_coverage_marks_missing_measured_flow():
+    from trading.research import mandatory_input_coverage
+
+    class Strategy:
+        mandatory_input_columns = ("signed_volume",)
+
+    df = pd.DataFrame({"signed_volume": [None, None], "close": [1.0, 1.0]})
+    assert mandatory_input_coverage(Strategy(), df) == {"signed_volume": 0.0}
+    df.loc[1, "signed_volume"] = 2.0
+    assert mandatory_input_coverage(Strategy(), df) == {"signed_volume": 0.5}
+    assert mandatory_input_coverage(Strategy(), df.drop(columns=["signed_volume"])) == {"signed_volume": 0.0}
+
+
+def test_clip_frame_to_exec_coverage_uses_fixed_intersection_without_touching_provenance():
+    from trading.research import clip_frame_to_exec_coverage
+
+    window_idx = pd.date_range("2026-01-01", periods=4, freq="4h", tz="UTC")
+    tape_idx = pd.date_range("2026-01-01 04:00", periods=49, freq="15min", tz="UTC")
+    window = pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0}, index=window_idx)
+    tape = pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0}, index=tape_idx)
+    window.attrs["venue"] = "hyperliquid"
+
+    clipped, was_clipped = clip_frame_to_exec_coverage(window, tape, "4h", "15m")
+
+    assert was_clipped is True
+    assert list(clipped.index) == list(window_idx[1:])
+    assert clipped.attrs["venue"] == "hyperliquid"
+
+
 # ------------------------------------------------------------- CLI end-to-end
 
 
@@ -293,7 +364,7 @@ def test_validate_writes_verdict_row(tmp_path):
         assert row.verdict == payload["verdict"]
         assert row.seed == 42
         assert row.data_rows == len(df)
-        assert row.data_source == "binance"
+        assert row.data_source == "binance-usdm"
         assert row.trades_n == payload["trades"]
         # the verdict is consistent with the recorded reasons
         reasons = json.loads(row.reasons_json)
@@ -458,3 +529,48 @@ def test_validate_grid_continues_after_a_cell_error(monkeypatch, capsys, error):
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [line.get("error") is not None for line in lines] == [False, True, False]
     assert lines[1]["error"] == "boom"
+
+
+def test_ingest_funding_falls_back_to_hyperliquid_marks(tmp_path, monkeypatch, capsys):
+    import datetime as dt
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+    from trading import quant_data, research
+    from trading.feeds import binance_futures, hyperliquid as hl_feed
+    from trading.models import FundingRate
+
+    async def blocked(*args, **kwargs):
+        raise RuntimeError("HTTP 451")
+
+    hour = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+
+    async def candles(*args, **kwargs):
+        return [{"open_time": hour, "open": 101.0}]
+
+    async def funding(*args, **kwargs):
+        return [{
+            "series_key": "venue.hyperliquid.BTC.funding",
+            "ts": hour.replace(tzinfo=None),
+            "available_time": hour.replace(tzinfo=None),
+            "value": 0.0001,
+        }]
+
+    monkeypatch.setattr(binance_futures, "funding_history_full", blocked)
+    monkeypatch.setattr(hl_feed, "fetch_candles", candles)
+    monkeypatch.setattr(quant_data, "fetch_funding_history_rows", funding)
+    db = f"sqlite:///{tmp_path}/research.db"
+
+    assert research.cmd_ingest_funding(SimpleNamespace(symbol="BTCUSDT", days=1, db=db)) == 0
+
+    out = json.loads(capsys.readouterr().out)
+    assert out["venue"] == "hyperliquid"
+    assert out["mark_source"] == "hour_open_approximation"
+    engine = make_engine(db)
+    with make_session_factory(engine)() as session:
+        row = session.execute(select(FundingRate)).scalar_one()
+        assert row.symbol == "BTCUSDT"
+        assert row.venue == "hyperliquid"
+        assert row.rate == 0.0001
+        assert row.mark_price == 101.0
+    engine.dispose()

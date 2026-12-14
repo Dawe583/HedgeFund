@@ -142,7 +142,7 @@ def test_hyperliquid_perp_funding_is_attached_and_certified(tmp_path):
             "mark_price": 100.0,
         }
         for hour in range(4)
-    ])
+    ], venue="hyperliquid")
     frame = load_candles_df(session, "xyz:GOLD", "1h", venue="hyperliquid")
 
     from trading.funding import COLUMN, funding_coverage_issue, funding_schedule

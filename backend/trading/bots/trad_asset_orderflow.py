@@ -33,6 +33,7 @@ def finite(value) -> float:
 class TradAssetOrderFlow(BaseStrategy):
     name = "tradflow"
     timeframe = "1h"
+    mandatory_input_columns = ("signed_volume",)
 
     def __init__(
         self,

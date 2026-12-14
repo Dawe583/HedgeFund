@@ -356,6 +356,33 @@ async def fetch_funding_history_rows(symbol: str, days: int) -> list[dict]:
     return rows
 
 
+def hyperliquid_funding_event_rows(funding_rows: list[dict], candles: list[dict]) -> list[dict]:
+    """Convert venue funding history to kernel settlement events.
+
+    Hyperliquid does not expose the historical oracle mark in fundingHistory.
+    As in the live desk, the 1h trade-candle open at the settlement hour is
+    the documented mark approximation; coverage remains explicit downstream.
+    """
+    hour_ms = 3_600_000
+    marks = {}
+    for row in candles:
+        opened = row["open_time"]
+        if opened.tzinfo is None:
+            opened = opened.replace(tzinfo=dt.UTC)
+        marks[int(opened.timestamp() * 1000) // hour_ms] = float(row["open"])
+    out = []
+    for row in funding_rows:
+        if not row["series_key"].endswith(".funding"):
+            continue
+        stamp = row["ts"]
+        stamp = stamp.replace(tzinfo=dt.UTC) if stamp.tzinfo is None else stamp.astimezone(dt.UTC)
+        mark = marks.get(int(stamp.timestamp() * 1000) // hour_ms)
+        if mark is None or mark <= 0:
+            continue
+        out.append({"funding_time": row["ts"], "rate": float(row["value"]), "mark_price": mark})
+    return out
+
+
 def venue_context_rows(symbol: str, context: dict, observed_at: dt.datetime) -> list[dict]:
     """Normalize one metaAndAssetCtxs context into appendable points."""
     mapping = {

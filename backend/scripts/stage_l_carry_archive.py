@@ -45,7 +45,7 @@ def main():
                                          stem, "4h", start, END)
                 manifest.update(hashes)
                 settlements.append(pd.DataFrame({
-                    "symbol": symbol, "rate": funding.rate,
+                    "symbol": symbol, "venue": "binance-usdm", "rate": funding.rate,
                     "funding_time": funding.instant.dt.strftime("%Y-%m-%d %H:%M:%S.%f"),
                     "mark_price": mark.open.loc[funding.index],
                 }))

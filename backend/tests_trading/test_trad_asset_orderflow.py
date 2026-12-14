@@ -321,19 +321,80 @@ async def test_collector_keeps_trade_prints_that_share_a_transaction_hash(monkey
 
         async def recv(self):
             message = next(self.messages, None)
-            if message is None:
-                raise TimeoutError
-            return message
+            if message is not None:
+                return message
+            import asyncio
+            await asyncio.sleep(2)
+            raise AssertionError("collect_flow should stop at its deadline")
 
     stored = []
     monkeypatch.setattr(collector.websockets, "connect", lambda *a, **kw: Connection())
     monkeypatch.setattr(collector, "upsert_orderflow_events", lambda _, __, rows, **kw: stored.extend(rows))
-    buckets = await collector.collect_flow("xyz:GOLD", 1, session=object())
+    buckets = await collector.collect_flow("xyz:GOLD", 0.2, session=object())
     bucket = next(iter(buckets.values()))
     assert (bucket["trades"], bucket["buy_volume"], bucket["sell_volume"]) == (2, 2.0, 2.0)
     assert [event["event_key"] for event in stored] == [
         "1800000000000000000:9", "1800000000000000000:10",
     ]
+
+
+@pytest.mark.asyncio
+async def test_collector_reconnects_without_backfilling_the_gap(monkeypatch):
+    import asyncio
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "collect_trad_asset_quant.py"
+    spec = importlib.util.spec_from_file_location("trad_asset_collector_reconnect_test", script)
+    collector = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(collector)
+
+    def trade(tid):
+        return {"coin": "xyz:GOLD", "time": 1_800_000_000_000, "side": "B",
+                "px": "100", "sz": "1", "tid": tid}
+
+    class FirstConnection:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def send(self, _):
+            pass
+
+        async def recv(self):
+            raise OSError("network dropped")
+
+    class SecondConnection:
+        def __init__(self):
+            self.messages = iter([json.dumps({"channel": "trades", "data": [trade(11)]})])
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def send(self, _):
+            pass
+
+        async def recv(self):
+            message = next(self.messages, None)
+            if message is not None:
+                return message
+            await asyncio.sleep(1)
+            raise AssertionError("collect_flow should stop at its deadline")
+
+    connections = iter([FirstConnection(), SecondConnection()])
+    monkeypatch.setattr(collector.websockets, "connect", lambda *a, **kw: next(connections))
+    stored = []
+    monkeypatch.setattr(collector, "upsert_orderflow_events", lambda _, __, rows, **kw: stored.extend(rows))
+
+    buckets = await collector.collect_flow("xyz:GOLD", 0.2, session=object(), reconnect_delay=0.01)
+    assert next(iter(buckets.values()))["trades"] == 1
+    assert [event["event_key"] for event in stored] == ["1800000000000000000:11"]
 
 
 def test_live_frame_carries_signed_trade_and_quote_flow():

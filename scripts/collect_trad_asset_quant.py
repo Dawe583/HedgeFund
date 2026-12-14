@@ -41,13 +41,15 @@ def bucket_start(ms: int) -> dt.datetime:
     return dt.datetime.fromtimestamp((ms // TF_MS) * TF_MS / 1000, dt.UTC).replace(tzinfo=None)
 
 
-async def collect_flow(symbol: str, seconds: int, session=None) -> dict[dt.datetime, dict]:
+async def collect_flow(symbol: str, seconds: int, session=None, *, reconnect_delay: float = 3.0) -> dict[dt.datetime, dict]:
     """Collect signed trades and L2 snapshots into closed hourly buckets.
 
     Every raw trade is also appended to `orderflow_events` in batches. The
     aggregate remains the feature input; the raw tape is the execution-ordering
     evidence funding validation needs. Events lost to a crash or disconnect are
     not backfilled or estimated — they make the containing bar uncertifiable.
+    A dropped websocket reconnects inside the collection window; the gap itself
+    is never hidden, because the missing prints still fail candle reconciliation.
     """
     buckets: dict[dt.datetime, dict] = defaultdict(
         lambda: {
@@ -72,73 +74,82 @@ async def collect_flow(symbol: str, seconds: int, session=None) -> dict[dt.datet
             log.exception("%s execution tape write failed; affected bars stay uncertifiable", symbol)
 
     deadline = asyncio.get_running_loop().time() + seconds
-    try:
-        async with websockets.connect("wss://api.hyperliquid.xyz/ws", ping_interval=20) as ws:
-            for typ in ("trades", "l2Book"):
-                await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": typ, "coin": symbol}}))
-            while asyncio.get_running_loop().time() < deadline:
-                timeout = max(0.1, deadline - asyncio.get_running_loop().time())
-                try:
-                    raw = await asyncio.wait_for(ws.recv(), timeout=timeout)
-                except asyncio.TimeoutError:
-                    break
-                try:
-                    msg = json.loads(raw)
-                except json.JSONDecodeError:
-                    continue
-                if msg.get("channel") == "trades":
-                    for trade in msg.get("data") or []:
-                        if trade.get("coin") != symbol:
-                            continue
-                        size = float(trade.get("sz") or 0)
-                        price = float(trade.get("px") or 0)
-                        if not (0 < size < float("inf") and 0 < price < float("inf")):
-                            continue
-                        ts_ms = int(trade["time"])
-                        # One transaction hash can contain multiple trade prints.
-                        trade_id = trade.get("tid")
-                        if trade_id is None:
-                            continue
-                        bucket = buckets[bucket_start(ts_ms)]
-                        event_key = f"{ts_ms * 1_000_000}:{trade_id}"
-                        if event_key in bucket["trade_ids"]:
-                            continue
-                        bucket["trade_ids"].add(event_key)
-                        side = {"B": "buyer", "A": "seller"}.get(trade.get("side"))
-                        events.append({
-                            "ts_event": ts_ms * 1_000_000,
-                            "event_type": "trade",
-                            "price": price,
-                            "size": size,
-                            "side": side,
-                            "event_key": event_key,
-                            "source": "hyperliquid_ws:trades",
-                        })
-                        if len(events) >= 500:
-                            flush_events()
-                        # Hyperliquid marks the taker side: B = buyer-initiated,
-                        # A = seller-initiated. Unknown sides stay out of signed flow.
-                        if trade.get("side") == "B":
-                            bucket["buy_volume"] += size
-                        elif trade.get("side") == "A":
-                            bucket["sell_volume"] += size
-                        bucket["trades"] += 1
-                else:
-                    book = parse_l2(msg)
-                    if book is None or book.get("coin") != symbol or not book.get("ts"):
+    reconnects = 0
+    while asyncio.get_running_loop().time() < deadline:
+        try:
+            async with websockets.connect("wss://api.hyperliquid.xyz/ws", ping_interval=20) as ws:
+                for typ in ("trades", "l2Book"):
+                    await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": typ, "coin": symbol}}))
+                while asyncio.get_running_loop().time() < deadline:
+                    timeout = max(0.1, deadline - asyncio.get_running_loop().time())
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=timeout)
+                    except asyncio.TimeoutError:
+                        break
+                    try:
+                        msg = json.loads(raw)
+                    except json.JSONDecodeError:
                         continue
-                    feats = book_features(book)
-                    if not feats:
-                        continue
-                    bucket = buckets[bucket_start(int(book["ts"]))]
-                    bucket["imb_sum"] += float(feats["imbalance"])
-                    bucket["spread_sum"] += float(feats["spread_bps"])
-                    bucket["skew_sum"] += float(feats["micro_skew_bps"])
-                    bucket["bid_depth_sum"] += float(feats["bid_depth"])
-                    bucket["ask_depth_sum"] += float(feats["ask_depth"])
-                    bucket["book_samples"] += 1
-    except (OSError, websockets.WebSocketException) as exc:
-        log.warning("%s websocket collection stopped early: %s", symbol, exc)
+                    if msg.get("channel") == "trades":
+                        for trade in msg.get("data") or []:
+                            if trade.get("coin") != symbol:
+                                continue
+                            size = float(trade.get("sz") or 0)
+                            price = float(trade.get("px") or 0)
+                            if not (0 < size < float("inf") and 0 < price < float("inf")):
+                                continue
+                            ts_ms = int(trade["time"])
+                            # One transaction hash can contain multiple trade prints.
+                            trade_id = trade.get("tid")
+                            if trade_id is None:
+                                continue
+                            bucket = buckets[bucket_start(ts_ms)]
+                            event_key = f"{ts_ms * 1_000_000}:{trade_id}"
+                            if event_key in bucket["trade_ids"]:
+                                continue
+                            bucket["trade_ids"].add(event_key)
+                            side = {"B": "buyer", "A": "seller"}.get(trade.get("side"))
+                            events.append({
+                                "ts_event": ts_ms * 1_000_000,
+                                "event_type": "trade",
+                                "price": price,
+                                "size": size,
+                                "side": side,
+                                "event_key": event_key,
+                                "source": "hyperliquid_ws:trades",
+                            })
+                            if len(events) >= 500:
+                                flush_events()
+                            # Hyperliquid marks the taker side: B = buyer-initiated,
+                            # A = seller-initiated. Unknown sides stay out of signed flow.
+                            if trade.get("side") == "B":
+                                bucket["buy_volume"] += size
+                            elif trade.get("side") == "A":
+                                bucket["sell_volume"] += size
+                            bucket["trades"] += 1
+                    else:
+                        book = parse_l2(msg)
+                        if book is None or book.get("coin") != symbol or not book.get("ts"):
+                            continue
+                        feats = book_features(book)
+                        if not feats:
+                            continue
+                        bucket = buckets[bucket_start(int(book["ts"]))]
+                        bucket["imb_sum"] += float(feats["imbalance"])
+                        bucket["spread_sum"] += float(feats["spread_bps"])
+                        bucket["skew_sum"] += float(feats["micro_skew_bps"])
+                        bucket["bid_depth_sum"] += float(feats["bid_depth"])
+                        bucket["ask_depth_sum"] += float(feats["ask_depth"])
+                        bucket["book_samples"] += 1
+        except (OSError, websockets.WebSocketException) as exc:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                break
+            reconnects += 1
+            log.warning("%s websocket interrupted; reconnecting with unbackfilled gap: %s", symbol, exc)
+            await asyncio.sleep(min(reconnect_delay, remaining))
+    if reconnects:
+        log.warning("%s websocket reconnects=%d; affected bars stay uncertifiable", symbol, reconnects)
     flush_events()
     return dict(buckets)
 

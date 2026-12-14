@@ -68,3 +68,9 @@ The native-assisted number is an upper-bound candidate, not a production
 replacement: forensic IDs, issues, persistence, frame construction, signals,
 risk and policy remain in Python. If even that upper-bound pipeline is less
 than 20% faster, the signed-flow native cutover fails the roadmap release gate.
+
+The first matched CI measurement is recorded in
+`../../docs/research/native-shadow-replay-profile-2026-12-14.md`: the candidate was
+5.7% slower on x86-64 and 8.3% slower on aarch64 because validation,
+parsing and tick conversion dominate the tiny aggregation kernel. The current
+signed-flow port is therefore rejected; Python remains the implementation.

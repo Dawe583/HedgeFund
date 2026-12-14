@@ -48,26 +48,38 @@ def shadow_hours(path: Path, symbol: str, start_ms: int, end_ms: int) -> dict[in
         ).fetchall()
     finally:
         conn.close()
-    hours: dict[int, dict] = {}
+    raw: dict[int, dict] = {}
     for event_ms, payload in rows:
         trade = json.loads(payload)
         tid = trade.get("tid")
         if type(tid) is not int:
             continue
         hour = event_ms - event_ms % HOUR
-        bucket = hours.setdefault(hour, {"ids": {}, "conflicts": set(), "count": 0, "buy": Decimal(0), "sell": Decimal(0)})
+        facts = raw.setdefault(hour, {})
         # Identity is (timestamp, tid), as in shadow_tape: a tid alone is not
         # venue-certified unique across different millisecond prints.
         key = (event_ms, tid)
-        if key in bucket["ids"]:
-            continue
-        size = Decimal(str(trade["sz"]))
-        bucket["ids"][key] = (trade.get("side"), size)
-        bucket["count"] += 1
-        if trade.get("side") == "B":
-            bucket["buy"] += size
-        elif trade.get("side") == "A":
-            bucket["sell"] += size
+        fact = (trade.get("side"), Decimal(str(trade["sz"])))
+        if key in facts:
+            if facts[key] is not None and facts[key] != fact:
+                facts[key] = None  # same identity, contradictory facts
+        else:
+            facts[key] = fact
+    hours: dict[int, dict] = {}
+    for hour, facts in raw.items():
+        bucket = {"ids": {}, "conflicts": set(), "count": 0, "buy": Decimal(0), "sell": Decimal(0)}
+        for key, fact in facts.items():
+            if fact is None:
+                bucket["conflicts"].add(key)
+                continue
+            side, size = fact
+            bucket["ids"][key] = fact
+            bucket["count"] += 1
+            if side == "B":
+                bucket["buy"] += size
+            elif side == "A":
+                bucket["sell"] += size
+        hours[hour] = bucket
     return hours
 
 
@@ -118,6 +130,9 @@ def compare(shadow: dict[int, dict], research: dict[int, dict], start_ms: int, e
             row["verdict"] = "both_absent"
         elif left is None or right is None:
             row["verdict"] = "one_stream_absent"
+        elif left["conflicts"]:
+            row["verdict"] = "conflicting_duplicates"
+            row["conflicting"] = sorted(left["conflicts"])[:5]
         elif left["ids"] != right["ids"]:
             if set(left["ids"]) != set(right["ids"]):
                 row["verdict"] = "id_mismatch"
@@ -157,7 +172,7 @@ def main(argv=None) -> int:
                 f" research={right['count']} prints buy {right['buy']} sell {right['sell']}"
             )
         print(f"{row['open_ms']}: {row['verdict']}{detail}")
-        if row["verdict"] in ("id_mismatch", "fact_mismatch", "one_stream_absent"):
+        if row["verdict"] in ("id_mismatch", "fact_mismatch", "one_stream_absent", "conflicting_duplicates"):
             worst = 1
     print("note: match means the two collectors recorded identical ids/sides/sizes;")
     print("a mismatch only proves the streams disagree, never which one is wrong")

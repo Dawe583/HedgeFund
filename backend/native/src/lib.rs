@@ -276,9 +276,140 @@ fn signed_flow_buckets<'py>(
     ))
 }
 
+/// Fixed-quantity long-spot / short-perp carry book economics.
+///
+/// Inputs are aligned hourly bars. `funding_rate[i]` and `funding_mark[i]`
+/// belong to the settlement at bar i's open; because the pair enters at the
+/// first bar open, index 0 never accrues to it. Quantity is normalized to one
+/// base unit. Committed capital is the fully paid spot leg, isolated perp
+/// margin, and entry fees. The returned series are raw quote-currency amounts
+/// for that one-unit book; Python divides by committed capital and owns data
+/// alignment, cash benchmarks, and reporting.
+///
+/// Margin headroom uses the adverse intra-bar high for the short leg after
+/// crediting the settlement at that bar's open. It is an isolated-margin
+/// estimate, not venue-certified liquidation logic. A ratio at or below one
+/// is reported as a liquidation; the economics still continue so the caller
+/// can measure the counterfactual, but validation must reject liquidation.
+#[pyfunction]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn carry_book_replay<'py>(
+    py: Python<'py>,
+    spot_open: PyReadonlyArray1<'py, f64>,
+    spot_close: PyReadonlyArray1<'py, f64>,
+    perp_open: PyReadonlyArray1<'py, f64>,
+    perp_high: PyReadonlyArray1<'py, f64>,
+    perp_close: PyReadonlyArray1<'py, f64>,
+    funding_rate: PyReadonlyArray1<'py, f64>,
+    funding_mark: PyReadonlyArray1<'py, f64>,
+    leverage: f64,
+    spot_fee_bps: f64,
+    perp_fee_bps: f64,
+    maintenance_margin_rate: f64,
+) -> PyResult<(
+    Bound<'py, PyArray1<f64>>,
+    Bound<'py, PyArray1<f64>>,
+    Bound<'py, PyArray1<f64>>,
+    f64,
+    i64,
+)> {
+    let so = spot_open.as_array();
+    let sc = spot_close.as_array();
+    let po = perp_open.as_array();
+    let ph = perp_high.as_array();
+    let pc = perp_close.as_array();
+    let fr = funding_rate.as_array();
+    let fm = funding_mark.as_array();
+    let n = sc.len();
+    if so.len() != n
+        || po.len() != n
+        || ph.len() != n
+        || pc.len() != n
+        || fr.len() != n
+        || fm.len() != n
+    {
+        return Err(PyValueError::new_err(
+            "carry replay inputs must have the same length",
+        ));
+    }
+    if n < 2 {
+        return Err(PyValueError::new_err(
+            "carry replay needs at least two bars",
+        ));
+    }
+    if !(1.0..=8.0).contains(&leverage) {
+        return Err(PyValueError::new_err("leverage must lie in [1, 8]"));
+    }
+    if !(0.0..1.0).contains(&maintenance_margin_rate) || maintenance_margin_rate >= 1.0 / leverage {
+        return Err(PyValueError::new_err(
+            "maintenance margin must be in [0, 1/leverage)",
+        ));
+    }
+    for i in 0..n {
+        let values = [so[i], sc[i], po[i], ph[i], pc[i], fr[i], fm[i]];
+        if values.iter().any(|x| !x.is_finite())
+            || so[i] <= 0.0
+            || sc[i] <= 0.0
+            || po[i] <= 0.0
+            || ph[i] <= 0.0
+            || pc[i] <= 0.0
+            || fm[i] <= 0.0
+            || ph[i] < pc[i].max(po[i])
+        {
+            return Err(PyValueError::new_err(format!(
+                "invalid carry input at index {i}"
+            )));
+        }
+    }
+
+    let entry_fee = so[0] * spot_fee_bps / 10_000.0 + po[0] * perp_fee_bps / 10_000.0;
+    let exit_fee = sc[n - 1] * spot_fee_bps / 10_000.0 + pc[n - 1] * perp_fee_bps / 10_000.0;
+    let initial_margin = po[0] / leverage;
+    let committed = so[0] + initial_margin + entry_fee;
+
+    let mut equity = vec![0.0; n];
+    let mut funding_curve = vec![0.0; n];
+    let mut basis_curve = vec![0.0; n];
+    let mut funding = 0.0;
+    let mut worst_headroom = f64::INFINITY;
+    let mut liquidation = -1i64;
+
+    for i in 0..n {
+        if i > 0 {
+            // Positive funding is paid by longs to shorts; the book is short.
+            funding += fr[i] * fm[i];
+        }
+        let adverse_margin = initial_margin + funding + (po[0] - ph[i]);
+        if maintenance_margin_rate > 0.0 {
+            let headroom = adverse_margin / (maintenance_margin_rate * ph[i]);
+            worst_headroom = worst_headroom.min(headroom);
+            if liquidation < 0 && headroom <= 1.0 {
+                liquidation = i as i64;
+            }
+        }
+        let basis = (sc[i] - so[0]) + (po[0] - pc[i]);
+        let exit_cost = if i == n - 1 { exit_fee } else { 0.0 };
+        equity[i] = committed + basis + funding - entry_fee - exit_cost;
+        funding_curve[i] = funding;
+        basis_curve[i] = basis;
+    }
+
+    if !worst_headroom.is_finite() {
+        worst_headroom = f64::INFINITY;
+    }
+    Ok((
+        PyArray1::from_vec(py, equity),
+        PyArray1::from_vec(py, funding_curve),
+        PyArray1::from_vec(py, basis_curve),
+        worst_headroom,
+        liquidation,
+    ))
+}
+
 #[pymodule]
 fn hedgefund_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(barrier_labels, module)?)?;
     module.add_function(wrap_pyfunction!(quant_ensemble_signals, module)?)?;
-    module.add_function(wrap_pyfunction!(signed_flow_buckets, module)?)
+    module.add_function(wrap_pyfunction!(signed_flow_buckets, module)?)?;
+    module.add_function(wrap_pyfunction!(carry_book_replay, module)?)
 }

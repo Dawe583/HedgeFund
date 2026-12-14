@@ -165,3 +165,16 @@ def test_prospective_archive_replays_offline_with_identical_output(tmp_path, cap
     tape["BTC"].pop()
     with pytest.raises(ValueError, match="incomplete candle or funding grid"):
         engine.build_holdout_report(json.dumps(tape).encode())
+
+
+def test_recorded_nav_is_opt_in_and_bar_aligned():
+    one = np.array([[
+        [BAR, 100, 101, 99, 100, 10, 0, 0, 0, 0],
+        [BAR, 100, 101, 99, 100, 10, 0, 0, 0, 0],
+    ]])
+    tape = np.concatenate([one, one], axis=0)
+    on = np.ones((2, 2))
+    assert "nav" not in replay(tape, on, np.array([.6, .3]), [0, 0])
+    recorded = replay(tape, on, np.array([.6, .3]), [0, 0], record_nav=True)
+    assert len(recorded["nav"]) == 2
+    assert recorded["nav"][-1] == pytest.approx(10_000 * (1 + recorded["net_return"]))

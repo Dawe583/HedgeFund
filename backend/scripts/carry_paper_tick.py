@@ -39,7 +39,10 @@ def main(argv: list[str] | None = None) -> dict:
     init.add_argument("--perp-venue", choices=tuple(carry_runner.VENUES), default="binance-usdm")
     tick = sub.add_parser("tick")
     tick.add_argument("--enter", action="store_true", help="open the pair if the book is flat")
-    sub.add_parser("close")
+    close = sub.add_parser("close")
+    for command in (tick, close):
+        command.add_argument("--require-perp-venue", choices=tuple(carry_runner.VENUES), default=None,
+                             help="fail closed unless the resumed book uses this perp venue")
     args = parser.parse_args(argv)
 
     path = args.path or carry_paper_db_path()
@@ -55,6 +58,11 @@ def main(argv: list[str] | None = None) -> dict:
         result = {"action": "created"}
     else:
         book = PaperCarryBook.resume(path)
+        if args.require_perp_venue and book.perp_venue != args.require_perp_venue:
+            raise ValueError(
+                f"carry book uses {book.perp_venue}, not required perp venue {args.require_perp_venue}; "
+                "refusing to mix evidence venues"
+            )
         venue = carry_runner.VENUES[book.perp_venue]()
         result = (carry_runner.tick(book, venue, enter=args.enter) if args.command == "tick"
                   else carry_runner.close(book, venue))

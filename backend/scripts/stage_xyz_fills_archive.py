@@ -115,7 +115,10 @@ async def stage(args: argparse.Namespace) -> dict:
         days.append(day)
         day += dt.timedelta(days=1)
 
-    frames: dict[str, pd.DataFrame] = {}
+    # Days stream through one at a time: on liquid markets a single filtered
+    # day is already hundreds of MB in memory, so the frames must not
+    # accumulate across the window.
+    stamps: list[str] = []
     missing = []
     for day in days:
         stamp, rows = filter_day(day, work_dir, keep_raw=args.keep_raw, dex=args.dex, coins=tuple(args.symbols))
@@ -123,7 +126,7 @@ async def stage(args: argparse.Namespace) -> dict:
             log.warning("%s: archive file unavailable — day skipped (certification will fail its grid)", stamp)
             missing.append(stamp)
             continue
-        frames[stamp] = pd.read_parquet(work_dir / f"filt_{args.dex}_{stamp}.parquet")
+        stamps.append(stamp)
         log.info("%s: %d filtered fill rows", stamp, rows)
 
     engine = make_engine(args.db)
@@ -135,22 +138,34 @@ async def stage(args: argparse.Namespace) -> dict:
         candle_start = dt.datetime.combine(start, dt.time(0), tzinfo=dt.UTC)
         candle_end = dt.datetime.combine(end + dt.timedelta(days=1), dt.time(0), tzinfo=dt.UTC)
         for symbol in args.symbols:
-            rows = await fetch_candles(symbol, "1h", start=candle_start, end=candle_end)
-            candles_by[symbol] = rows
-            upserted = upsert_candles(session, symbol, "1h", rows, venue="hyperliquid", instrument_type="perp")
-            summary.setdefault(symbol, {})["candles"] = len(rows)
-            log.info("%s: %d official candles (%d new)", symbol, len(rows), upserted)
+            for tf in args.timeframes:
+                rows = await fetch_candles(symbol, tf, start=candle_start, end=candle_end)
+                if tf == "1h":
+                    candles_by[symbol] = rows
+                upserted = upsert_candles(session, symbol, tf, rows, venue="hyperliquid", instrument_type="perp")
+                summary.setdefault(symbol, {})["candles"] = summary.get(symbol, {}).get("candles", 0) + len(rows)
+                log.info("%s %s: %d official candles (%d new)", symbol, tf, len(rows), upserted)
 
         written = 0
-        events_by: dict[str, list[dict]] = {symbol: [] for symbol in args.symbols}
-        for stamp, frame in sorted(frames.items()):
+        # Hourly signed totals accumulate per day so the event dicts — millions
+        # of rows on liquid markets — are freed after each day's upsert instead
+        # of accumulating for the whole window.
+        hourly_totals: dict[str, dict] = {symbol: {} for symbol in args.symbols}
+        for stamp in sorted(stamps):
+            frame = pd.read_parquet(work_dir / f"filt_{args.dex}_{stamp}.parquet")
             for symbol in args.symbols:
                 events = reconstruct_events(frame, symbol)
                 written += upsert_orderflow_events(
                     session, symbol, events, venue="hyperliquid", instrument_type="perp",
                 )
-                events_by[symbol].extend(events)
+                slots = hourly_totals[symbol]
+                for event in events:
+                    hour = dt.datetime.fromtimestamp(event["ts_event"] / 1e9, dt.UTC).replace(minute=0, second=0, microsecond=0, tzinfo=None)
+                    slot = slots.setdefault(hour, {"buy_volume": 0.0, "sell_volume": 0.0})
+                    key = "buy_volume" if event["side"] == "buyer" else "sell_volume"
+                    slot[key] += float(event["size"])
                 summary[symbol]["events"] = summary[symbol].get("events", 0) + len(events)
+            del frame
         log.info("staged %d reconstructed prints", written)
 
         for symbol in args.symbols:
@@ -158,12 +173,7 @@ async def stage(args: argparse.Namespace) -> dict:
             # reconciles, so signed coverage is measured rather than assumed:
             # buyer/seller volume per hour, coverage against the official
             # candle volume. Coverage below one marks missing prints.
-            hourly: dict[dt.datetime, dict] = {}
-            for event in events_by[symbol]:
-                hour = dt.datetime.fromtimestamp(event["ts_event"] / 1e9, dt.UTC).replace(minute=0, second=0, microsecond=0, tzinfo=None)
-                slot = hourly.setdefault(hour, {"buy_volume": 0.0, "sell_volume": 0.0})
-                key = "buy_volume" if event["side"] == "buyer" else "sell_volume"
-                slot[key] += float(event["size"])
+            hourly = hourly_totals[symbol]
             rows = []
             for candle in candles_by[symbol]:
                 hour = candle["open_time"].replace(tzinfo=None)
@@ -196,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work-dir", default="/tmp/hydromancer-fills", help="download/filter cache directory")
     parser.add_argument("--symbols", nargs="+", default=list(TRADFLOW_SYMBOLS))
     parser.add_argument("--dex", default="xyz", help="archive dex directory (xyz for HIP-3 markets, hyperliquid for main-dex perps)")
+    parser.add_argument("--timeframes", nargs="+", default=["1h"], help="signal timeframes whose official candles are staged alongside the tape")
     parser.add_argument("--keep-raw", action="store_true", help="keep the unfiltered daily parquets")
     args = parser.parse_args(argv)
     if not args.db.startswith("sqlite"):

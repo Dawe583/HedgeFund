@@ -18,16 +18,25 @@ prints, not candle closes. Venue funding was ingested for the full window
 
 ## Validation verdicts (fixed rules, never fitted to this data)
 
-| market | trades | verdict | net total return | max DD | Sharpe | Sharpe CI low | walk-forward |
-|---|---:|---|---:|---:|---:|---:|---|
-| xyz:GOLD | 6 | rejected | — | — | — | — | — |
-| xyz:SILVER | 3 | rejected | +4.259% | -2.268% | 1.719 | -2.733 | 2/5 |
-| xyz:XYZ100 | 3 | rejected | — | — | — | — | — |
+| market | trades | verdict | observed Sharpe | bootstrap CI low | prob. positive | holdout trades |
+|---|---:|---|---:|---:|---:|---:|
+| xyz:GOLD | 6 | rejected | 0.372 | -3.413 | 0.594 | 0 |
+| xyz:SILVER | 3 | rejected | 1.719 | -2.733 | 0.811 | 1 |
+| xyz:XYZ100 | 3 | rejected | -3.408 | -4.886 | 0.047 | 1 |
 
 All three fail first on the 30-trade statistical floor — the engine fired
-only 3-6 times in 2,160 hourly bars. SILVER's positive few-trade numbers
-are noise at this sample size (CI lower bound deeply negative), not
-evidence of edge.
+only 3-6 times in 2,160 hourly bars, and the untouched holdout tail
+(2026-10-31..11-17) contains 0-1 trades per market. Minimum detectable
+Sharpe at these sample sizes is 4.1-4.7 — far above any realistic
+microstructure edge — so even the sign of the few-trade results is noise,
+not evidence.
+
+The full-window tape certification underneath these runs passed on every
+market: 2,160/2,160 bars certified, 1,909,415 (GOLD) / 3,579,261 (SILVER) /
+4,471,253 (XYZ100) signed events reconciled exactly, liquidation exemptions
+exactly accounted (20/44/11 bars respectively). The validation therefore
+measured the engine on complete real signed flow with exact tick execution —
+its failure is the engine's, not the data's.
 
 ## Why the engine barely fires
 
@@ -92,5 +101,5 @@ python backend/scripts/stage_xyz_fills_archive.py --db <db> \
 python -m trading.research ingest-funding --symbol xyz:GOLD --days 125 --db <db>
 python -m trading.research validate --bot tradflow --symbol xyz:GOLD \
     --timeframe 1h --db <db> --app-db <scratch.db>
-python backend/scripts/flow_edge_probe.py  # needs DB path edit or reuse
+python backend/scripts/flow_edge_probe.py <db-path-or-url>
 ```

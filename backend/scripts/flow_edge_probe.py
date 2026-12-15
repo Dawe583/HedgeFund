@@ -15,7 +15,9 @@ from trading.models import make_engine, make_session_factory
 from trading.storage import load_candles_df, attach_orderflow
 from trading.research import build_features
 
-DB = 'sqlite:////home/ubuntu/hf-historical/research-archive-90d.db'
+DB = sys.argv[1] if len(sys.argv) > 1 else 'sqlite:////home/ubuntu/hf-historical/research-archive-90d.db'
+if not DB.startswith('sqlite'):
+    DB = f'sqlite:///{DB}'
 HORIZONS = [1, 4, 24]
 
 for sym in ['xyz:GOLD', 'xyz:SILVER', 'xyz:XYZ100']:

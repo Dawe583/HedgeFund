@@ -61,25 +61,32 @@ the age of these markets.
 bursts across 72 market/threshold/direction/horizon combinations — a
 hypothesis-generating measurement, not a validation. Findings:
 
-- **Continuation is dead at 1h.** Buy bursts show no positive forward
+- **Continuation finds no support at 1h.** Buy bursts show no positive forward
   drift at 1h (0 to +3 bps, t < 2, sometimes negative: XYZ100 buy bursts
   -2.1 bps t=-2.1) and negative at 4h/24h — even against the unconditional
   means of a bearish window (GOLD 24h unconditional -16.5 bps, buy-burst
   conditional -25.8 bps: bursts did *worse* than baseline).
-- **Absorption is dead at 1h.** Flat-body bursts show no systematic
+- **Absorption finds no support at 1h.** Flat-body bursts show no systematic
   reversal; the few larger numbers (e.g. GOLD buy-absorbed 24h -24.4 bps)
   are single cells in a 72-comparison grid, consistent with multiple-testing
   noise against the bearish unconditional mean.
 - Effect sizes that do appear are a few bps — below the ~10 bps roundtrip
   cost barrier — and unstable across markets and thresholds.
 
-Verdict of the measurement: **on 1h bars over 2026-08-20..11-17,
-aggressor-signed flow bursts carry no harvestable forward information in
-any of the three TradFlow markets, in either direction, under either the
-continuation or absorption reading.** This is a negative result about the
-hypothesis family at hourly scale, stronger than "untestable": even if the
-engine fired often enough to validate, the conditional means say there is
-no edge for it to capture at this horizon.
+Verdict of the measurement, scoped precisely: **in this 90-day sample
+there is no convincing evidence of harvestable hourly edge** — no
+combination of market, threshold, direction and horizon shows conditional
+forward returns that exceed the cost barrier with stability. That is
+evidence of absence within this sample, not proof of absence: the window
+is one bearish regime, the probe is exploratory across 72 comparisons, and
+a small real effect would hide inside the noise band either way. What the
+measurement does rule out is a *large* hourly edge — if signed bursts
+carried anything like the tens of bps the design would need, it would be
+visible here. Note also the distinction between signals and trades: the
+probe measures conditional forward returns after flow *signals*; the
+validated engine fired only 3-6 *executed trades* per market — neither
+informs the other's sample, and both are too thin to carry statistical
+weight on their own.
 
 ## What remains open
 

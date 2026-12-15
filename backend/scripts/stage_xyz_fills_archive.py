@@ -19,8 +19,8 @@ Usage:
         --db /path/research.db --start 2026-11-14 --end 2026-11-17 \
         --work-dir /path/work
 
-Files are cached under `--work-dir` (`filt_<date>.parquet` keeps only the
-three TradFlow markets); raw downloads are deleted after filtering unless
+Files are cached under `--work-dir` (`filt_<dex>_<date>.parquet` keeps only the
+target markets); raw downloads are deleted after filtering unless
 `--keep-raw` is passed. The Hugging Face mirror typically lags the present
 by weeks; days without a published file are skipped with a warning, because
 a silently missing day would later fail certification as an incomplete grid.
@@ -49,26 +49,26 @@ log = logging.getLogger("stage_xyz_fills_archive")
 
 TRADFLOW_SYMBOLS = ("xyz:GOLD", "xyz:SILVER", "xyz:XYZ100")
 FILL_COLUMNS = ["coin", "price", "size", "side", "timestamp", "trade_id", "crossed", "is_liquidation"]
-HF_BASE = "https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir/resolve/main/fills_perp/xyz"
+HF_RESOLVE = "https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir/resolve/main/fills_perp"
 
 
-def filter_day(day: dt.date, work_dir: Path, *, keep_raw: bool) -> tuple[str, int | None]:
-    """Download one day and reduce it to the TradFlow markets. Rows kept or None."""
+def filter_day(day: dt.date, work_dir: Path, *, keep_raw: bool, dex: str, coins: tuple[str, ...]) -> tuple[str, int | None]:
+    """Download one day and reduce it to the target markets. Rows kept or None."""
     import pyarrow.parquet as pq
 
     stamp = day.isoformat()
-    filtered = work_dir / f"filt_{stamp}.parquet"
+    filtered = work_dir / f"filt_{dex}_{stamp}.parquet"
     if filtered.exists():
         return stamp, len(pd.read_parquet(filtered))
-    raw = work_dir / f"fills_xyz_{stamp}.parquet"
-    url = f"{HF_BASE}/fills_perp_xyz_{stamp}.parquet"
+    raw = work_dir / f"fills_{dex}_{stamp}.parquet"
+    url = f"{HF_RESOLVE}/{dex}/fills_perp_{dex}_{stamp}.parquet"
     result = subprocess.run(
         ["curl", "-sfL", "-m", "600", "-o", str(raw), url], capture_output=True,
     )
     if result.returncode != 0:
         raw.unlink(missing_ok=True)
         return stamp, None
-    table = pq.read_table(raw, columns=FILL_COLUMNS, filters=[("coin", "in", list(TRADFLOW_SYMBOLS))])
+    table = pq.read_table(raw, columns=FILL_COLUMNS, filters=[("coin", "in", list(coins))])
     frame = table.to_pandas()
     frame.to_parquet(filtered)
     if not keep_raw:
@@ -118,12 +118,12 @@ async def stage(args: argparse.Namespace) -> dict:
     frames: dict[str, pd.DataFrame] = {}
     missing = []
     for day in days:
-        stamp, rows = filter_day(day, work_dir, keep_raw=args.keep_raw)
+        stamp, rows = filter_day(day, work_dir, keep_raw=args.keep_raw, dex=args.dex, coins=tuple(args.symbols))
         if rows is None:
             log.warning("%s: archive file unavailable — day skipped (certification will fail its grid)", stamp)
             missing.append(stamp)
             continue
-        frames[stamp] = pd.read_parquet(work_dir / f"filt_{stamp}.parquet")
+        frames[stamp] = pd.read_parquet(work_dir / f"filt_{args.dex}_{stamp}.parquet")
         log.info("%s: %d filtered fill rows", stamp, rows)
 
     engine = make_engine(args.db)
@@ -195,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--end", required=True, help="last archive day, ISO date (inclusive)")
     parser.add_argument("--work-dir", default="/tmp/hydromancer-fills", help="download/filter cache directory")
     parser.add_argument("--symbols", nargs="+", default=list(TRADFLOW_SYMBOLS))
+    parser.add_argument("--dex", default="xyz", help="archive dex directory (xyz for HIP-3 markets, hyperliquid for main-dex perps)")
     parser.add_argument("--keep-raw", action="store_true", help="keep the unfiltered daily parquets")
     args = parser.parse_args(argv)
     if not args.db.startswith("sqlite"):

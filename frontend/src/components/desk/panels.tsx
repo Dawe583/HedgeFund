@@ -1,5 +1,5 @@
 /* Portions ported from OpenTerminal (https://github.com/ErTasselli/OpenTerminal), MIT — see THIRD_PARTY/README.md. */
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Treemap, ResponsiveContainer } from "recharts";
 import {
   getAllocation, getCrypto, getCryptoGlobal, getEarningsCalendar, getEarningsHistory, getEconCalendar,
@@ -8,6 +8,7 @@ import {
   type CalendarEvent, type EconEvent, type InsiderTx, type NewsItem, type Quote, type ScreenerRow,
 } from "../../api/market";
 import { ago, compact, day, pct, pctFmt, priceFmt, tdCls, thCls, tone, useFetch } from "./common";
+import { heatmapLabelLayout } from "./heatmapLabel";
 import { Body, Panel } from "./Panel";
 
 /* The desk's read-only screens. Each is a small table or list inside the
@@ -225,10 +226,10 @@ export function ScreenerPanel({ onPick, onOpenFundamentals }: {
 export function HeatmapPanel() {
   const { data, failed, err } = useFetch(getHeatmap, [], 300_000);
   const tree = useMemo(() => {
-    const bySector = new Map<string, { sector: string; children: { name: string; size: number; change: number | null }[] }>();
+    const bySector = new Map<string, { sector: string; children: { name: string; size: number; change: number | null; sector: string }[] }>();
     for (const c of data ?? []) {
       if (!bySector.has(c.sector)) bySector.set(c.sector, { sector: c.sector, children: [] });
-      bySector.get(c.sector)!.children.push({ name: c.symbol, size: c.marketCap, change: c.changePercent });
+      bySector.get(c.sector)!.children.push({ name: c.symbol, size: c.marketCap, change: c.changePercent, sector: c.sector });
     }
     return [...bySector.values()];
   }, [data]);
@@ -240,7 +241,7 @@ export function HeatmapPanel() {
             <Treemap
               data={tree}
               dataKey="size"
-              nameKey="sector"
+              nameKey="name"
               content={<HeatCell />}
               isAnimationActive={false}
             />
@@ -253,19 +254,37 @@ export function HeatmapPanel() {
 
 function HeatCell(props: {
   x?: number; y?: number; width?: number; height?: number; name?: string; change?: number | null;
+  sector?: string; children?: unknown[];
 }) {
-  const { x = 0, y = 0, width = 0, height = 0, name, change } = props;
+  const { x = 0, y = 0, width = 0, height = 0, name, change, sector, children } = props;
+  const clipId = `heat-cell-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   if (width < 4 || height < 4) return <g />;
+  if (children?.length) return <g />;
   const v = change ?? 0;
   const a = Math.min(0.85, Math.abs(v) / 4);
   const fill = v >= 0 ? `rgba(47,107,47,${a})` : `rgba(163,59,59,${a})`;
+  const label = heatmapLabelLayout(width, height, change);
+  const accessible = [name, sector, label.accessibleValue].filter(Boolean).join(" · ");
   return (
     <g>
+      <title>{accessible}</title>
       <rect x={x} y={y} width={width} height={height} fill={fill} stroke="var(--color-surface)" strokeWidth={1} />
-      {width > 44 && height > 24 && (
-        <text x={x + 4} y={y + 14} fontSize={10} fill="var(--color-ink)" className="tabular-nums">
-          {name} {v != null ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : ""}
-        </text>
+      {label.mode !== "none" && (
+        <>
+          <clipPath id={clipId} clipPathUnits="userSpaceOnUse">
+            <rect x={x} y={y} width={width} height={height} />
+          </clipPath>
+          <g clipPath={`url(#${clipId})`}>
+            {label.mode === "full" && (
+              <text x={x + 4} y={y + 13} fontSize={10} fill="var(--color-ink)" className="tabular-nums">
+                {name}
+              </text>
+            )}
+            <text x={x + 4} y={label.mode === "full" ? y + 25 : y + Math.min(14, height - 3)} fontSize={10} fill="var(--color-ink)" className="tabular-nums">
+              {label.value}
+            </text>
+          </g>
+        </>
       )}
     </g>
   );

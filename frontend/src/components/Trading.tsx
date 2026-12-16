@@ -660,7 +660,7 @@ export function PositionsBlotter({
             <th className="px-3 py-1.5 text-right font-medium">Qty</th>
             <th className="px-3 py-1.5 text-right font-medium">Entry</th>
             <th className="px-3 py-1.5 text-right font-medium">Mark</th>
-            <th className="px-3 py-1.5 text-right font-medium">uPNL</th>
+            <th className="px-3 py-1.5 text-right font-medium">Unrealized P&amp;L</th>
             <th className="px-3 py-1.5 text-right font-medium">Stop</th>
             <th className="px-3 py-1.5 text-right font-medium">Target</th>
             {hasFunding && <th className="px-3 py-1.5 text-right font-medium">Funding</th>}
@@ -823,7 +823,7 @@ function RecentTradesStrip({ trades, budgets }: { trades: TradingClosedTrade[]; 
   if (trades.length === 0) return null;
   return (
     <div className="mt-3">
-      <h4 className={statLabelClass}>Recently settled</h4>
+      <h4 className={statLabelClass}>Recently settled — realized P&amp;L net of fees</h4>
       <div className={cardClass + " mt-1 overflow-x-auto"}>
         <table className="w-full border-collapse text-xs">
           <tbody>
@@ -1435,6 +1435,10 @@ function PositionsSection({
   }
   return (
     <>
+      <p className="mb-2 text-xs text-ink-soft">
+        Paper evidence: entry and exit prices are simulated fills; marks are market prices from the
+        research tape. They are not live orders or venue executions.
+      </p>
       <PositionsBlotter positions={positions} fetchedAt={fetchedAt} budgets={budgets} />
       {trades && trades.length > 0 && <RecentTradesStrip trades={trades} budgets={budgets} />}
     </>

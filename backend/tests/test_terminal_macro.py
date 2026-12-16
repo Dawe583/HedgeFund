@@ -1,0 +1,118 @@
+"""T1.5-T1.6 macro history and owner-supplied macro replay tests."""
+
+from __future__ import annotations
+
+import json
+
+from terminal_owner_replay import write_owner_replays
+
+
+def test_synthetic_macro_history_is_chartable_and_preserves_knowledge_semantics(client):
+    response = client.get(
+        "/api/terminal/macro/history",
+        params={
+            "series": "SYNTHPOLICY",
+            "start_time": "2026-10-01T00:00:00Z",
+            "end_time": "2026-12-01T00:00:00Z",
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload) == 1
+    item = payload[0]
+    assert item["series"]["provider_series_id"] == "SYNTHPOLICY"
+    assert item["requested_start_time"] == "2026-10-01T00:00:00Z"
+    assert item["requested_end_time"] == "2026-12-01T00:00:00Z"
+    observations = item["observations"]
+    assert [point["observation_time"] for point in observations] == [
+        "2026-10-31T00:00:00Z",
+        "2026-11-30T00:00:00Z",
+    ]
+    assert all(point["provenance"]["observation_time"] == point["observation_time"] for point in observations)
+    assert all(point["provenance"]["ingestion_time"] for point in observations)
+    assert item["provenance"]["source"] == "terminal-macro-history"
+
+
+def test_macro_history_rejects_unknown_series_and_bad_range(client):
+    unknown = client.get("/api/terminal/macro/history", params={"series": "NOPE"})
+    assert unknown.status_code == 422
+    assert "Unresolved macro series" in unknown.json()["detail"]
+
+    bad_range = client.get(
+        "/api/terminal/macro/history",
+        params={
+            "series": "SYNTHPOLICY",
+            "start_time": "2026-12-14T00:00:00Z",
+            "end_time": "2026-12-01T00:00:00Z",
+        },
+    )
+    assert bad_range.status_code == 422
+
+
+def test_owner_macro_replay_is_optional_and_loads_local_data(client, tmp_path, monkeypatch):
+    monkeypatch.delenv("TERMINAL_MACRO_REPLAY_PATH", raising=False)
+    missing = client.get("/api/terminal/replay/macro/fred")
+    assert missing.status_code == 503
+    assert "owner-supplied local data" in missing.json()["detail"]
+
+    _market_path, macro_path = write_owner_replays(tmp_path)
+    monkeypatch.setenv("TERMINAL_MACRO_REPLAY_PATH", str(macro_path))
+    payload = json.loads(macro_path.read_text(encoding="utf-8"))
+    response = client.get("/api/terminal/replay/macro/fred")
+    assert response.status_code == 200
+    assert response.json() == payload
+
+    history = client.get(
+        "/api/terminal/macro/history",
+        params={
+            "series": "OWNERPOLICY",
+            "start_time": "2026-12-01T00:00:00Z",
+            "end_time": "2026-12-03T00:00:00Z",
+        },
+    )
+    assert history.status_code == 200
+    observations = history.json()[0]["observations"]
+    assert len(observations) == 3
+    assert history.json()[0]["provenance"]["query"]["parameters"]["macro_replay"] == "owner-macro-test"
+
+
+def test_owner_comparison_overlays_macro_without_causality(client, tmp_path, monkeypatch):
+    market_path, macro_path = write_owner_replays(tmp_path)
+    monkeypatch.setenv("TERMINAL_MARKET_REPLAY_PATH", str(market_path))
+    monkeypatch.setenv("TERMINAL_MACRO_REPLAY_PATH", str(macro_path))
+    response = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "OWNER:INDUSTRIAL,OWNER:INDEX", "base": "OWNER:INDEX", "macro": "OWNERPOLICY"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload["series"]) == 2
+    assert len(payload["macro_histories"]) == 1
+
+    instrument_times = [point["time"] for point in payload["series"][0]["points"]]
+    history = payload["macro_histories"][0]
+    assert history["requested_start_time"] == instrument_times[0]
+    assert history["requested_end_time"] == instrument_times[-1]
+    assert len(history["observations"]) == 3
+    assert all(
+        instrument_times[0] <= point["observation_time"] <= instrument_times[-1]
+        for point in history["observations"]
+    )
+    assert payload["provenance"]["query"]["parameters"]["market_replay"] == "owner-market-test"
+    assert payload["provenance"]["query"]["parameters"]["macro_replay"] == "owner-macro-test"
+
+
+def test_comparison_rejects_unknown_or_extra_macro_series(client):
+    unknown = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "macro": "NOPE"},
+    )
+    assert unknown.status_code == 422
+    assert "Unresolved macro series" in unknown.json()["detail"]
+
+    too_many = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "macro": "SYNTHPOLICY,OWNERPOLICY,THIRD"},
+    )
+    assert too_many.status_code == 422
+    assert "at most two" in too_many.json()["detail"]

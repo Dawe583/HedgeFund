@@ -2985,7 +2985,7 @@ export interface paths {
         };
         /**
          * Read Terminal Comparison
-         * @description Align two to five synthetic or replayed real instruments on the union of observed bars.
+         * @description Align instruments and optional macro history without claiming causality.
          */
         get: operations["read_terminal_comparison_api_terminal_comparison_get"];
         put?: never;
@@ -3124,6 +3124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/terminal/macro/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Macro History
+         * @description Read one or two chartable macro histories without filling missing observations.
+         */
+        get: operations["read_macro_history_api_terminal_macro_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/terminal/replay/hyperliquid": {
         parameters: {
             query?: never;
@@ -3136,6 +3156,26 @@ export interface paths {
          * @description The owner-supplied frozen Hyperliquid replay slice used by comparison reads.
          */
         get: operations["read_real_replay_api_terminal_replay_hyperliquid_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/replay/macro/fred": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Macro Replay
+         * @description The owner-supplied frozen FRED replay slice used by macro history reads.
+         */
+        get: operations["read_macro_replay_api_terminal_replay_macro_fred_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7174,6 +7214,25 @@ export interface components {
              */
             yields?: components["schemas"]["YieldPoint"][];
         };
+        /**
+         * MacroHistory
+         * @description One chartable macro series over an explicitly requested time range.
+         */
+        MacroHistory: {
+            /** Observations */
+            observations: components["schemas"]["MacroObservation"][];
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Requested End Time */
+            requested_end_time: string | null;
+            /** Requested Start Time */
+            requested_start_time: string | null;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            series: components["schemas"]["MacroSeries"];
+        };
         /** MacroIndex */
         MacroIndex: {
             /** Changepercent */
@@ -9377,6 +9436,8 @@ export interface components {
             comparison_set: components["schemas"]["ComparisonSet"];
             /** Instruments */
             instruments: components["schemas"]["Instrument"][];
+            /** Macro Histories */
+            macro_histories: components["schemas"]["MacroHistory"][];
             provenance: components["schemas"]["TerminalProvenance"];
             /** Resolutions */
             resolutions: components["schemas"]["InstrumentResolution"][];
@@ -9445,6 +9506,34 @@ export interface components {
              * @constant
              */
             schema_version: "terminal-v1";
+        };
+        /**
+         * TerminalMacroReplayPack
+         * @description A frozen slice of real, keyless macro history for offline replay.
+         */
+        TerminalMacroReplayPack: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Macro Observations */
+            macro_observations: components["schemas"]["MacroObservation"][];
+            /** Macro Series */
+            macro_series: components["schemas"]["MacroSeries"][];
+            /** Replay Pack */
+            replay_pack: string;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            source_dataset: components["schemas"]["TerminalReplaySource"];
+            /**
+             * Synthetic
+             * @constant
+             */
+            synthetic: false;
         };
         /**
          * TerminalMarketReplayPack
@@ -16800,6 +16889,8 @@ export interface operations {
         parameters: {
             query: {
                 base?: string | null;
+                /** @description Comma-separated macro series IDs or provider spellings */
+                macro?: string | null;
                 /** @description Comma-separated canonical or provider spellings */
                 symbols: string;
             };
@@ -17033,6 +17124,40 @@ export interface operations {
             };
         };
     };
+    read_macro_history_api_terminal_macro_history_get: {
+        parameters: {
+            query: {
+                end_time?: string | null;
+                /** @description Comma-separated macro series IDs or provider spellings */
+                series: string;
+                start_time?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MacroHistory"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_real_replay_api_terminal_replay_hyperliquid_get: {
         parameters: {
             query?: never;
@@ -17049,6 +17174,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TerminalMarketReplayPack"];
+                };
+            };
+        };
+    };
+    read_macro_replay_api_terminal_replay_macro_fred_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalMacroReplayPack"];
                 };
             };
         };

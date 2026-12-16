@@ -194,15 +194,6 @@ class AlignedComparisonSeries(TerminalContractModel):
     unknown_times: list[AwareDatetime] = Field(default_factory=list)
 
 
-class TerminalComparison(TerminalContractModel):
-    schema_version: TerminalSchemaVersion
-    comparison_set: ComparisonSet
-    resolutions: list[InstrumentResolution] = Field(min_length=2, max_length=5)
-    instruments: list[Instrument] = Field(min_length=2, max_length=5)
-    series: list[AlignedComparisonSeries] = Field(min_length=2, max_length=5)
-    provenance: TerminalProvenance
-
-
 class TerminalReplaySource(TerminalContractModel):
     """The frozen upstream read whose extracted bars are replayed locally."""
 
@@ -309,6 +300,67 @@ class MacroObservation(TerminalContractModel):
         ):
             raise ValueError("provenance observation_time must match the macro observation_time")
         return self
+
+
+class MacroHistory(TerminalContractModel):
+    """One chartable macro series over an explicitly requested time range."""
+
+    schema_version: TerminalSchemaVersion
+    series: MacroSeries
+    observations: list[MacroObservation] = Field(default_factory=list)
+    requested_start_time: AwareDatetime | None = None
+    requested_end_time: AwareDatetime | None = None
+    provenance: TerminalProvenance
+
+    @model_validator(mode="after")
+    def verify_history(self):
+        if (
+            self.requested_start_time is not None
+            and self.requested_end_time is not None
+            and self.requested_end_time < self.requested_start_time
+        ):
+            raise ValueError("requested_end_time cannot precede requested_start_time")
+        times = [point.observation_time for point in self.observations]
+        if len(times) != len(set(times)):
+            raise ValueError("macro history observation times must be unique")
+        if times != sorted(times):
+            raise ValueError("macro history observations must be sorted by observation time")
+        for point in self.observations:
+            if point.series_id != self.series.series_id:
+                raise ValueError("macro history observations must belong to their series")
+        return self
+
+
+class TerminalMacroReplayPack(TerminalContractModel):
+    """A frozen slice of real, keyless macro history for offline replay."""
+
+    schema_version: TerminalSchemaVersion
+    replay_pack: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9:_-]*$")
+    generated_at: AwareDatetime
+    synthetic: Literal[False]
+    source_dataset: TerminalReplaySource
+    macro_series: list[MacroSeries] = Field(min_length=1)
+    macro_observations: list[MacroObservation] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def verify_references(self):
+        series_ids = {series.series_id for series in self.macro_series}
+        if len(series_ids) != len(self.macro_series):
+            raise ValueError("macro replay series ids must be unique")
+        for point in self.macro_observations:
+            if point.series_id not in series_ids:
+                raise ValueError(f"macro observation references unknown series {point.series_id}")
+        return self
+
+
+class TerminalComparison(TerminalContractModel):
+    schema_version: TerminalSchemaVersion
+    comparison_set: ComparisonSet
+    resolutions: list[InstrumentResolution] = Field(min_length=2, max_length=5)
+    instruments: list[Instrument] = Field(min_length=2, max_length=5)
+    series: list[AlignedComparisonSeries] = Field(min_length=2, max_length=5)
+    provenance: TerminalProvenance
+    macro_histories: list[MacroHistory] = Field(default_factory=list, max_length=2)
 
 
 class PlaceIdentifier(TerminalContractModel):

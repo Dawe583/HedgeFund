@@ -21,6 +21,7 @@ import {
   defaultComparisonSelection,
   normalizeComparisonSelection,
   uniqueComparisonSymbols,
+  uniqueMacroSeries,
   type ComparisonSelection,
 } from "./terminalComparisonState";
 
@@ -51,10 +52,12 @@ function initialSelection(): ComparisonSelection {
 export default function TerminalComparisonPanel() {
   const [selection, setSelection] = useState<ComparisonSelection>(initialSelection);
   const [draft, setDraft] = useState("");
+  const [macroDraft, setMacroDraft] = useState("");
   const symbolsKey = selection.symbols.join(",");
+  const macrosKey = selection.macros.join(",");
   const { data, failed, err } = useFetch(
-    () => getTerminalComparison(selection.symbols, selection.base ?? undefined),
-    [symbolsKey, selection.base],
+    () => getTerminalComparison(selection.symbols, selection.base ?? undefined, selection.macros),
+    [symbolsKey, selection.base, macrosKey],
   );
 
   useEffect(() => {
@@ -69,10 +72,12 @@ export default function TerminalComparisonPanel() {
 
   const rows = useMemo(() => (data ? comparisonChartRows(data) : []), [data]);
   const chartDomain = useMemo<[number, number]>(() => {
+    const keys = [
+      ...(data?.series ?? []).map((series) => series.instrument_id),
+      ...(data?.macro_histories ?? []).map((history) => history.series.series_id),
+    ];
     const values = rows.flatMap((row) =>
-      (data?.series ?? [])
-        .map((series) => row[series.instrument_id])
-        .filter((value): value is number => typeof value === "number"),
+      keys.map((key) => row[key]).filter((value): value is number => typeof value === "number"),
     );
     if (!values.length) return [0, 1];
     const low = Math.min(...values);
@@ -84,6 +89,14 @@ export default function TerminalComparisonPanel() {
     () => new Map((data?.instruments ?? []).map((instrument) => [instrument.instrument_id, instrument])),
     [data],
   );
+  const macroSeries = useMemo(
+    () => new Map((data?.macro_histories ?? []).map((history) => [history.series.series_id, history.series])),
+    [data],
+  );
+  const labelFor = (key: unknown) => {
+    const id = String(key);
+    return instruments.get(id)?.canonical_symbol ?? macroSeries.get(id)?.provider_series_id ?? id;
+  };
   const unknownCount = data?.series.reduce((count, series) => count + series.unknown_times.length, 0) ?? 0;
   const baseInstrumentId = data?.comparison_set.base_instrument_id ?? null;
 
@@ -102,13 +115,22 @@ export default function TerminalComparisonPanel() {
     setSelection({
       symbols,
       base: selection.base && symbols.includes(selection.base) ? selection.base : null,
+      macros: selection.macros,
     });
+  };
+  const addMacro = () => {
+    const next = uniqueMacroSeries([...selection.macros, macroDraft]);
+    if (next.length !== selection.macros.length) setSelection({ ...selection, macros: next });
+    setMacroDraft("");
+  };
+  const removeMacro = (series: string) => {
+    setSelection({ ...selection, macros: selection.macros.filter((item) => item !== series) });
   };
 
   return (
     <Panel
       title="Compare"
-      note={data ? `${data.series.length} instruments · ${unknownCount} unknown point${unknownCount === 1 ? "" : "s"}` : "loading"}
+      note={data ? `${data.series.length} instruments · ${data.macro_histories.length} macro · ${unknownCount} unknown point${unknownCount === 1 ? "" : "s"}` : "loading"}
     >
       <div className="space-y-3 px-3 py-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -139,6 +161,33 @@ export default function TerminalComparisonPanel() {
               ))}
             </select>
           </label>
+          <input
+            className={inputClass + " w-36 py-1 text-xs"}
+            value={macroDraft}
+            onChange={(event) => setMacroDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") addMacro();
+            }}
+            placeholder="Add macro"
+            aria-label="Add macro series"
+          />
+          <button className={btnClass + " px-2 py-1 text-xs"} onClick={addMacro} disabled={selection.macros.length >= 2}>
+            Macro
+          </button>
+          <div className="flex flex-wrap gap-1.5">
+            {selection.macros.map((series) => (
+              <span key={series} className="inline-flex items-center gap-1 rounded-sm border border-rule bg-surface px-2 py-1 text-xs text-ink-soft">
+                {series}
+                <button
+                  className="text-ink-faint hover:text-down"
+                  aria-label={`Remove ${series} from macro comparison`}
+                  onClick={() => removeMacro(series)}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {selection.symbols.map((symbol) => (
               <span key={symbol} className="inline-flex items-center gap-1 rounded-sm border border-rule bg-tint px-2 py-1 text-xs">
@@ -169,11 +218,11 @@ export default function TerminalComparisonPanel() {
                       <Tooltip
                         formatter={(value, name) => [
                           value == null ? "unknown" : `${Number(value).toFixed(3)}×`,
-                          instruments.get(String(name))?.canonical_symbol ?? name,
+                          labelFor(name),
                         ]}
                         labelFormatter={(label) => day(String(label))}
                       />
-                      <Legend formatter={(value) => instruments.get(String(value))?.canonical_symbol ?? value} />
+                      <Legend formatter={(value) => labelFor(value)} />
                       {data.series.map((series, index) => (
                         <Line
                           key={series.instrument_id}
@@ -181,6 +230,19 @@ export default function TerminalComparisonPanel() {
                           dataKey={series.instrument_id}
                           stroke={COLORS[index % COLORS.length]}
                           strokeWidth={series.instrument_id === baseInstrumentId ? 2.5 : 1.7}
+                          dot={false}
+                          connectNulls={false}
+                          isAnimationActive={false}
+                        />
+                      ))}
+                      {data.macro_histories.map((history, index) => (
+                        <Line
+                          key={history.series.series_id}
+                          type="monotone"
+                          dataKey={history.series.series_id}
+                          stroke={COLORS[(data.series.length + index) % COLORS.length]}
+                          strokeWidth={1.5}
+                          strokeDasharray="5 3"
                           dot={false}
                           connectNulls={false}
                           isAnimationActive={false}
@@ -233,6 +295,42 @@ export default function TerminalComparisonPanel() {
                 </div>
               </div>
 
+              {data.macro_histories.length > 0 && (
+                <div className="overflow-x-auto border-t border-hair pt-2" data-testid="macro-history-table">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="border-b border-hair">
+                        <th className={thCls}>Macro series</th>
+                        <th className={thCls}>Units</th>
+                        <th className={thCls + " text-right"}>Points</th>
+                        <th className={thCls}>Observation</th>
+                        <th className={thCls}>Release</th>
+                        <th className={thCls}>Ingested</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.macro_histories.map((history) => {
+                        const first = history.observations[0];
+                        const last = history.observations[history.observations.length - 1];
+                        return (
+                          <tr key={history.series.series_id} className="border-b border-hair last:border-0">
+                            <td className={tdCls}>
+                              <div className="font-medium">{history.series.provider_series_id}</div>
+                              <div className="max-w-52 truncate text-[0.65rem] text-ink-faint" title={history.series.title}>{history.series.title}</div>
+                            </td>
+                            <td className={tdCls}>{history.series.units}</td>
+                            <td className={tdCls + " text-right"}>{history.observations.length}</td>
+                            <td className={tdCls}>{first && last ? `${day(first.observation_time)}–${day(last.observation_time)}` : "—"}</td>
+                            <td className={tdCls}>{last?.provenance.publication_time ? day(last.provenance.publication_time) : "unknown"}</td>
+                            <td className={tdCls}>{day(last?.provenance.ingestion_time)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
               <div className="grid gap-2 border-t border-hair pt-2 text-[0.68rem] text-ink-faint sm:grid-cols-2">
                 <p>
                   Source {data.provenance.source} · provider {data.provenance.provider} · license {data.provenance.license}
@@ -241,7 +339,7 @@ export default function TerminalComparisonPanel() {
                   ingested {day(data.provenance.ingestion_time)} · first known {day(data.provenance.first_known_time)}
                 </p>
                 <p className="sm:col-span-2">
-                  Missing bars stay null on the union calendar; they are not interpolated or forward-filled. Alignment {data.comparison_set.alignment.timeframe}, {data.comparison_set.alignment.price_basis}, {data.comparison_set.alignment.normalization}.
+                  Missing bars stay null on the union calendar; they are not interpolated or forward-filled. Macro lines are normalized to their first in-range observation and juxtaposed with price history only; this comparison does not claim causality. Alignment {data.comparison_set.alignment.timeframe}, {data.comparison_set.alignment.price_basis}, {data.comparison_set.alignment.normalization}.
                 </p>
               </div>
             </>

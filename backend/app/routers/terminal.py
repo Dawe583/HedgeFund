@@ -38,12 +38,16 @@ from app.schemas_terminal import (
     FundamentalFact,
     Instrument,
     InstrumentResolution,
+    MacroHistory,
+    MacroObservation,
+    MacroSeries,
     ProviderSymbol,
     TERMINAL_CONTRACT_VERSION,
     TerminalBarSeries,
     TerminalComparison,
     TerminalFixturePack,
     TerminalFundamentals,
+    TerminalMacroReplayPack,
     TerminalMarketReplayPack,
     TerminalProvenance,
     TerminalQuery,
@@ -56,6 +60,9 @@ FIXTURE_PATH = (
 )
 REAL_REPLAY_PATH = (
     Path(__file__).resolve().parents[3] / "fixtures" / "terminal" / "hyperliquid-real-replay.local.json"
+)
+MACRO_REPLAY_PATH = (
+    Path(__file__).resolve().parents[3] / "fixtures" / "terminal" / "fred-macro-replay.local.json"
 )
 
 
@@ -74,12 +81,28 @@ def load_real_replay() -> TerminalMarketReplayPack | None:
     return TerminalMarketReplayPack.model_validate(json.loads(path.read_text(encoding="utf-8")))
 
 
+def load_macro_replay() -> TerminalMacroReplayPack | None:
+    path = _owner_replay_path("TERMINAL_MACRO_REPLAY_PATH", MACRO_REPLAY_PATH)
+    if not path.exists():
+        return None
+    return TerminalMacroReplayPack.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+
 def load_universe() -> tuple[list[Instrument], list[TerminalBarSeries]]:
     pack = load_fixture_pack()
     replay = load_real_replay()
     if replay is None:
         return pack.instruments, pack.bar_series
     return [*pack.instruments, *replay.instruments], [*pack.bar_series, *replay.bar_series]
+
+
+def load_macro_universe() -> tuple[list[MacroSeries], list[MacroObservation]]:
+    pack = load_fixture_pack()
+    replay = load_macro_replay()
+    if replay is None:
+        return pack.macro_series, pack.macro_observations
+    return [*pack.macro_series, *replay.macro_series], [*pack.macro_observations, *replay.macro_observations]
+
 
 
 def replay_pack_name(replay) -> str | None:
@@ -168,6 +191,97 @@ def resolve_instrument(instruments: list[Instrument], query: str) -> InstrumentR
         confidence=0.0,
         reason="No canonical instrument or provider spelling matches exactly.",
         provenance=provenance,
+    )
+
+
+def split_spellings(value: str) -> list[str]:
+    spellings = []
+    seen = set()
+    for part in value.split(","):
+        spelling = part.strip()
+        key = normalize_spelling(spelling)
+        if spelling and key not in seen:
+            seen.add(key)
+            spellings.append(spelling)
+    return spellings
+
+
+def exact_macro_matches(series_list: list[MacroSeries], query: str) -> list[MacroSeries]:
+    wanted = normalize_spelling(query)
+    matches = []
+    for series in series_list:
+        provider = series.provenance.provider
+        spellings = {
+            normalize_spelling(series.series_id),
+            normalize_spelling(series.provider_series_id),
+            normalize_spelling(series.title),
+            normalize_spelling(f"{provider}:{series.provider_series_id}"),
+        }
+        if wanted in spellings:
+            matches.append(series)
+    return matches
+
+
+def resolve_macro_series_or_422(series_list: list[MacroSeries], query: str) -> MacroSeries:
+    matches = exact_macro_matches(series_list, query)
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise HTTPException(status_code=422, detail=f"Ambiguous macro series spelling: {query}")
+    raise HTTPException(status_code=422, detail=f"Unresolved macro series spelling: {query}")
+
+
+def macro_history_provenance(
+    series: MacroSeries,
+    observations: list[MacroObservation],
+    endpoint: str,
+    parameters: dict,
+) -> TerminalProvenance:
+    provenances = [series.provenance, *[point.provenance for point in observations]]
+
+    def shared(values: list[str]) -> str:
+        return values[0] if all(value == values[0] for value in values) else "mixed"
+
+    def optional_time(name: str):
+        values = [getattr(provenance, name) for provenance in provenances]
+        return max(values) if all(value is not None for value in values) else None
+
+    return TerminalProvenance(
+        source="terminal-macro-history",
+        provider=shared([provenance.provider for provenance in provenances]),
+        license=shared([provenance.license for provenance in provenances]),
+        access_tier=provenances[0].access_tier
+        if all(provenance.access_tier == provenances[0].access_tier for provenance in provenances)
+        else "unknown",
+        query=TerminalQuery(endpoint=endpoint, parameters=parameters),
+        publication_time=optional_time("publication_time"),
+        availability_time=optional_time("availability_time"),
+        ingestion_time=max(provenance.ingestion_time for provenance in provenances),
+        first_known_time=max(provenance.first_known_time for provenance in provenances),
+    )
+
+
+def build_macro_history(
+    series: MacroSeries,
+    observations: list[MacroObservation],
+    start_time: dt.datetime | None,
+    end_time: dt.datetime | None,
+    endpoint: str,
+    parameters: dict,
+) -> MacroHistory:
+    points = [point for point in observations if point.series_id == series.series_id]
+    if start_time is not None:
+        points = [point for point in points if point.observation_time >= start_time]
+    if end_time is not None:
+        points = [point for point in points if point.observation_time <= end_time]
+    points = sorted(points, key=lambda point: point.observation_time)
+    return MacroHistory(
+        schema_version=TERMINAL_CONTRACT_VERSION,
+        series=series,
+        observations=points,
+        requested_start_time=start_time,
+        requested_end_time=end_time,
+        provenance=macro_history_provenance(series, points, endpoint, parameters),
     )
 
 
@@ -480,6 +594,50 @@ async def read_real_replay() -> TerminalMarketReplayPack:
     return replay
 
 
+@router.get("/api/terminal/replay/macro/fred", response_model=TerminalMacroReplayPack)
+async def read_macro_replay() -> TerminalMacroReplayPack:
+    """The owner-supplied frozen FRED replay slice used by macro history reads."""
+    replay = load_macro_replay()
+    if replay is None:
+        raise HTTPException(
+            status_code=503,
+            detail="FRED macro replay is not configured; set TERMINAL_MACRO_REPLAY_PATH to owner-supplied local data",
+        )
+    return replay
+
+
+@router.get("/api/terminal/macro/history", response_model=list[MacroHistory])
+async def read_macro_history(
+    series: str = Query(min_length=1, description="Comma-separated macro series IDs or provider spellings"),
+    start_time: dt.datetime | None = Query(default=None),
+    end_time: dt.datetime | None = Query(default=None),
+) -> list[MacroHistory]:
+    """Read one or two chartable macro histories without filling missing observations."""
+    if start_time is not None and end_time is not None and end_time < start_time:
+        raise HTTPException(status_code=422, detail="end_time must not precede start_time")
+    spellings = split_spellings(series)
+    if not 1 <= len(spellings) <= 2:
+        raise HTTPException(status_code=422, detail="Macro history reads one or two unique series.")
+    series_list, observations = load_macro_universe()
+    resolved: list[MacroSeries] = []
+    for spelling in spellings:
+        item = resolve_macro_series_or_422(series_list, spelling)
+        if item.series_id not in {existing.series_id for existing in resolved}:
+            resolved.append(item)
+    endpoint = "terminal://t1/macro-history"
+    parameters = {
+        "series": series,
+        "start_time": start_time.isoformat() if start_time else None,
+        "end_time": end_time.isoformat() if end_time else None,
+        "fixture_pack": "terminal-t0-v1",
+        "macro_replay": replay_pack_name(load_macro_replay()),
+    }
+    return [
+        build_macro_history(item, observations, start_time, end_time, endpoint, parameters)
+        for item in resolved
+    ]
+
+
 @router.get("/api/terminal/instruments/resolve", response_model=InstrumentResolution)
 async def read_instrument_resolution(q: str = Query(min_length=1)) -> InstrumentResolution:
     """Resolve one canonical, display or provider spelling without inventing matches."""
@@ -491,17 +649,11 @@ async def read_instrument_resolution(q: str = Query(min_length=1)) -> Instrument
 async def read_terminal_comparison(
     symbols: str = Query(min_length=1, description="Comma-separated canonical or provider spellings"),
     base: str | None = Query(default=None),
+    macro: str | None = Query(default=None, description="Comma-separated macro series IDs or provider spellings"),
 ) -> TerminalComparison:
-    """Align two to five synthetic or replayed real instruments on the union of observed bars."""
+    """Align instruments and optional macro history without claiming causality."""
     universe_instruments, universe_bar_series = load_universe()
-    spellings = []
-    seen_spellings = set()
-    for part in symbols.split(","):
-        spelling = part.strip()
-        key = normalize_spelling(spelling)
-        if spelling and key not in seen_spellings:
-            seen_spellings.add(key)
-            spellings.append(spelling)
+    spellings = split_spellings(symbols)
     all_resolutions = [resolve_instrument(universe_instruments, spelling) for spelling in spellings]
     unresolved = [resolution.query for resolution in all_resolutions if resolution.status != "resolved"]
     if unresolved:
@@ -536,16 +688,46 @@ async def read_terminal_comparison(
     times = sorted({bar.time for instrument_id in resolved_ids for bar in bar_series[instrument_id].bars})
     aligned = [align_series(bar_series[instrument_id], times) for instrument_id in resolved_ids]
 
-    digest = hashlib.sha256(("|".join(resolved_ids) + "|base:" + (base_id or "")).encode("utf-8")).hexdigest()[:12]
+    macro_histories: list[MacroHistory] = []
+    macro_series_inputs: list[MacroSeries] = []
+    if macro:
+        macro_spellings = split_spellings(macro)
+        if len(macro_spellings) > 2:
+            raise HTTPException(status_code=422, detail="A comparison accepts at most two macro series.")
+        all_macro_series, macro_observations = load_macro_universe()
+        resolved_macro: list[MacroSeries] = []
+        for spelling in macro_spellings:
+            item = resolve_macro_series_or_422(all_macro_series, spelling)
+            if item.series_id not in {existing.series_id for existing in resolved_macro}:
+                resolved_macro.append(item)
+        macro_series_inputs = resolved_macro
+        macro_endpoint = "terminal://t1/comparison-macro"
+        macro_parameters = {
+            "series": macro,
+            "start_time": times[0].isoformat(),
+            "end_time": times[-1].isoformat(),
+            "fixture_pack": "terminal-t0-v1",
+            "macro_replay": replay_pack_name(load_macro_replay()),
+        }
+        macro_histories = [
+            build_macro_history(item, macro_observations, times[0], times[-1], macro_endpoint, macro_parameters)
+            for item in resolved_macro
+        ]
+
+    macro_ids = [history.series.series_id for history in macro_histories]
+    digest_input = "|".join(resolved_ids) + "|base:" + (base_id or "") + "|macro:" + ",".join(macro_ids)
+    digest = hashlib.sha256(digest_input.encode("utf-8")).hexdigest()[:12]
     endpoint = "terminal://t1/comparison"
     parameters = {
         "symbols": symbols,
         "base": base,
+        "macro": macro,
         "fixture_pack": "terminal-t0-v1",
         "market_replay": replay_pack_name(load_real_replay()),
+        "macro_replay": replay_pack_name(load_macro_replay()) if macro else None,
     }
     provenance = comparison_read_provenance(
-        [bar_series[instrument_id] for instrument_id in resolved_ids], endpoint, parameters
+        [*[bar_series[instrument_id] for instrument_id in resolved_ids], *macro_series_inputs], endpoint, parameters
     )
     comparison_set = ComparisonSet(
         schema_version=TERMINAL_CONTRACT_VERSION,
@@ -567,4 +749,5 @@ async def read_terminal_comparison(
         instruments=instruments,
         series=aligned,
         provenance=provenance,
+        macro_histories=macro_histories,
     )

@@ -12,12 +12,16 @@ export function getTerminalFundamentals(symbol: string, exchange?: string | null
   }).then((response) => response.data as TerminalFundamentals);
 }
 
-export function getTerminalComparison(symbols: string[], base?: string): Promise<TerminalComparison> {
-  const key = `${symbols.join(",")}|${base ?? ""}`;
+export function getTerminalComparison(symbols: string[], base?: string, macro?: string[]): Promise<TerminalComparison> {
+  const key = `${symbols.join(",")}|${base ?? ""}|${(macro ?? []).join(",")}`;
   const existing = comparisonInflight.get(key);
   if (existing) return existing;
   const request = api.get("/api/terminal/comparison", {
-    params: { symbols: symbols.join(","), ...(base ? { base } : {}) },
+    params: {
+      symbols: symbols.join(","),
+      ...(base ? { base } : {}),
+      ...(macro?.length ? { macro: macro.join(",") } : {}),
+    },
   }).then((response) => response.data as TerminalComparison);
   comparisonInflight.set(key, request);
   const cleanup = () => {

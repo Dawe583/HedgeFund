@@ -8,7 +8,8 @@ datetimes must be timezone-aware ISO-8601 values.
 
 T0 freezes the contracts and validates the synthetic fixture pack so T1/T2
 implementation work cannot drift into panel-specific timestamp or provenance
-semantics. The only API surface is a read-only endpoint serving that fixture.
+semantics. T1 adds read-only identity-resolution and comparison surfaces over
+the same fixture pack.
 """
 
 from __future__ import annotations
@@ -119,6 +120,87 @@ class ComparisonSet(TerminalContractModel):
         if self.base_instrument_id is not None and self.base_instrument_id not in self.instrument_ids:
             raise ValueError("base_instrument_id must be a comparison member")
         return self
+
+
+class InstrumentResolution(TerminalContractModel):
+    """The result of resolving one user/provider spelling to the canonical identity."""
+
+    schema_version: TerminalSchemaVersion
+    query: str = Field(min_length=1)
+    status: Literal["resolved", "ambiguous", "unknown"]
+    instrument: Instrument | None = None
+    matched_provider_symbol: ProviderSymbol | None = None
+    candidate_instrument_ids: list[str] = Field(default_factory=list)
+    confidence: FiniteFloat = Field(ge=0, le=1)
+    reason: str | None = None
+    provenance: TerminalProvenance
+
+    @model_validator(mode="after")
+    def verify_status_payload(self):
+        if self.status == "resolved" and self.instrument is None:
+            raise ValueError("resolved identity resolution needs the instrument")
+        if self.status != "resolved" and self.instrument is not None:
+            raise ValueError("unresolved identity resolution cannot carry an instrument")
+        return self
+
+
+class ComparisonBar(TerminalContractModel):
+    """One complete provider bar. Missing bars are absent, never zero-filled."""
+
+    time: AwareDatetime
+    close: FiniteFloat = Field(gt=0)
+    volume: FiniteFloat | None = Field(default=None, ge=0)
+
+
+class TerminalBarSeries(TerminalContractModel):
+    schema_version: TerminalSchemaVersion
+    instrument_id: str = Field(min_length=1)
+    timeframe: Literal["1m", "5m", "15m", "1h", "4h", "1d"]
+    bars: list[ComparisonBar] = Field(min_length=1)
+    provenance: TerminalProvenance
+
+    @model_validator(mode="after")
+    def verify_bar_order(self):
+        times = [bar.time for bar in self.bars]
+        if len(times) != len(set(times)):
+            raise ValueError("bar times must be unique")
+        if times != sorted(times):
+            raise ValueError("bars must be sorted by time")
+        return self
+
+
+class AlignedComparisonPoint(TerminalContractModel):
+    """One union-calendar point. Null means unknown at that time, not zero."""
+
+    time: AwareDatetime
+    close: FiniteFloat | None = None
+    normalized_close: FiniteFloat | None = None
+    period_return: FiniteFloat | None = None
+    volume: FiniteFloat | None = None
+
+
+class ComparisonMetrics(TerminalContractModel):
+    total_return: FiniteFloat | None = None
+    max_drawdown: FiniteFloat | None = Field(default=None, ge=0)
+    annualized_volatility: FiniteFloat | None = Field(default=None, ge=0)
+    average_volume: FiniteFloat | None = Field(default=None, ge=0)
+
+
+class AlignedComparisonSeries(TerminalContractModel):
+    schema_version: TerminalSchemaVersion
+    instrument_id: str = Field(min_length=1)
+    points: list[AlignedComparisonPoint] = Field(min_length=1)
+    metrics: ComparisonMetrics
+    unknown_times: list[AwareDatetime] = Field(default_factory=list)
+
+
+class TerminalComparison(TerminalContractModel):
+    schema_version: TerminalSchemaVersion
+    comparison_set: ComparisonSet
+    resolutions: list[InstrumentResolution] = Field(min_length=2, max_length=5)
+    instruments: list[Instrument] = Field(min_length=2, max_length=5)
+    series: list[AlignedComparisonSeries] = Field(min_length=2, max_length=5)
+    provenance: TerminalProvenance
 
 
 class FundamentalFact(TerminalContractModel):
@@ -284,6 +366,7 @@ class TerminalFixturePack(TerminalContractModel):
     synthetic: Literal[True]
     instruments: list[Instrument] = Field(min_length=1)
     comparison_sets: list[ComparisonSet] = Field(default_factory=list)
+    bar_series: list[TerminalBarSeries] = Field(default_factory=list)
     fundamental_facts: list[FundamentalFact] = Field(default_factory=list)
     macro_series: list[MacroSeries] = Field(default_factory=list)
     macro_observations: list[MacroObservation] = Field(default_factory=list)
@@ -305,6 +388,9 @@ class TerminalFixturePack(TerminalContractModel):
             missing = set(comparison.instrument_ids) - instrument_ids
             if missing:
                 raise ValueError(f"comparison references unknown instruments: {sorted(missing)}")
+        for bars in self.bar_series:
+            if bars.instrument_id not in instrument_ids:
+                raise ValueError(f"bar series references unknown instrument {bars.instrument_id}")
         for fact in self.fundamental_facts:
             if fact.instrument_id not in instrument_ids:
                 raise ValueError(f"fundamental fact references unknown instrument {fact.instrument_id}")

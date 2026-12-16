@@ -1,0 +1,148 @@
+"""T1.1-T1.2 identity resolution and comparison read-model tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+FIXTURE_PATH = Path(__file__).resolve().parents[2] / "fixtures" / "terminal" / "t0-contracts.json"
+
+
+def fixture_payload() -> dict:
+    return json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+
+
+def test_identity_resolver_accepts_canonical_provider_and_venue_spellings(client):
+    for spelling in (
+        "SYNTH:INDEX",
+        "synth:index",
+        "instrument:synthetic-index",
+        "synthetic:SYNTH:INDEX",
+        "Synthetic Broad Index",
+    ):
+        response = client.get("/api/terminal/instruments/resolve", params={"q": spelling})
+        assert response.status_code == 200, spelling
+        payload = response.json()
+        assert payload["status"] == "resolved"
+        assert payload["instrument"]["instrument_id"] == "instrument:synthetic-index"
+        assert payload["instrument"]["canonical_symbol"] == "SYNTH:INDEX"
+        assert payload["confidence"] == 1.0
+        assert payload["instrument"]["asset_class"]
+        assert payload["instrument"]["currency"]
+        assert payload["instrument"]["exchange"]
+        assert payload["instrument"]["calendar"]
+        assert payload["provenance"]["query"]["parameters"] == {"query": spelling}
+
+    canonical = client.get("/api/terminal/instruments/resolve", params={"q": "SYNTH:INDEX"}).json()
+    assert canonical["matched_provider_symbol"] is None
+    provider = client.get("/api/terminal/instruments/resolve", params={"q": "synthetic:SYNTH:INDEX"}).json()
+    assert provider["matched_provider_symbol"]["provider"] == "synthetic-market"
+
+
+def test_identity_resolver_keeps_unknown_spellings_unknown(client):
+    response = client.get("/api/terminal/instruments/resolve", params={"q": "NOT:A:SYMBOL"})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "unknown"
+    assert payload["instrument"] is None
+    assert payload["confidence"] == 0.0
+    assert payload["candidate_instrument_ids"] == []
+
+
+def test_comparison_aligns_union_calendar_and_keeps_missing_bars_unknown(client):
+    response = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "SYNTH:INDUSTRIAL,SYNTH:INDEX,SYNTH:GOLD", "base": "SYNTH:INDEX"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert payload["comparison_set"]["instrument_ids"] == [
+        "instrument:synthetic-industrial",
+        "instrument:synthetic-index",
+        "instrument:synthetic-gold",
+    ]
+    assert payload["comparison_set"]["base_instrument_id"] == "instrument:synthetic-index"
+    assert payload["comparison_set"]["alignment"] == {
+        "timeframe": "1d",
+        "price_basis": "close",
+        "normalization": "first-close",
+        "missing_data": "unknown",
+    }
+
+    series = {item["instrument_id"]: item for item in payload["series"]}
+    assert len(series) == 3
+    assert all(item["schema_version"] == "terminal-v1" for item in payload["series"])
+    gold = series["instrument:synthetic-gold"]
+    assert len(gold["points"]) == 5
+    missing = [point for point in gold["points"] if point["close"] is None]
+    assert len(missing) == 1
+    assert missing[0]["time"] == "2026-12-03T21:00:00Z"
+    assert missing[0]["normalized_close"] is None
+    assert missing[0]["period_return"] is None
+    assert missing[0]["volume"] is None
+    assert gold["unknown_times"] == ["2026-12-03T21:00:00Z"]
+
+    industrial = series["instrument:synthetic-industrial"]
+    assert industrial["points"][0]["normalized_close"] == 1.0
+    assert abs(industrial["points"][1]["period_return"] - -0.02) < 1e-12
+    assert abs(industrial["metrics"]["total_return"] - 0.02) < 1e-12
+    assert industrial["metrics"]["max_drawdown"] > 0
+    assert industrial["metrics"]["annualized_volatility"] is not None
+    assert industrial["metrics"]["average_volume"] > 0
+
+    for instrument in payload["instruments"]:
+        assert instrument["provenance"]["ingestion_time"]
+        assert instrument["provenance"]["first_known_time"] >= instrument["provenance"]["ingestion_time"]
+
+
+def test_comparison_rejects_duplicate_unknown_and_nonmember_base(client):
+    duplicate = client.get("/api/terminal/comparison", params={"symbols": "SYNTH:INDEX,SYNTH:INDEX"})
+    assert duplicate.status_code == 422
+
+    unknown = client.get("/api/terminal/comparison", params={"symbols": "SYNTH:INDEX,NOPE"})
+    assert unknown.status_code == 422
+    assert "Unresolved" in unknown.json()["detail"]
+
+    outside_base = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "base": "SYNTH:INDUSTRIAL"},
+    )
+    assert outside_base.status_code == 422
+    assert "member" in outside_base.json()["detail"]
+
+    aliases = client.get(
+        "/api/terminal/comparison",
+        params={
+            "symbols": "SYNTH:INDEX,synthetic:SYNTH:INDEX,instrument:synthetic-index,SYNTH:GOLD,synthetic:SYNTH:GOLD,instrument:synthetic-gold",
+        },
+    )
+    assert aliases.status_code == 200
+    assert len(aliases.json()["comparison_set"]["instrument_ids"]) == 2
+
+    no_base = client.get("/api/terminal/comparison", params={"symbols": "SYNTH:INDEX,SYNTH:GOLD"}).json()
+    with_base = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "base": "SYNTH:INDEX"},
+    ).json()
+    assert no_base["comparison_set"]["comparison_set_id"] != with_base["comparison_set"]["comparison_set_id"]
+
+
+def test_fixture_pack_carries_sorted_complete_input_bars(client):
+    response = client.get("/api/terminal/contracts/t0-fixture")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload == fixture_payload()
+    series = {item["instrument_id"]: item for item in payload["bar_series"]}
+    assert len(series) == 3
+    for item in series.values():
+        times = [bar["time"] for bar in item["bars"]]
+        assert times == sorted(times)
+        assert len(times) == len(set(times))
+        assert all(bar["close"] > 0 for bar in item["bars"])
+    assert [bar["time"] for bar in series["instrument:synthetic-gold"]["bars"]] == [
+        "2026-12-01T21:00:00Z",
+        "2026-12-02T21:00:00Z",
+        "2026-12-04T21:00:00Z",
+        "2026-12-05T21:00:00Z",
+    ]

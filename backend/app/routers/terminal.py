@@ -1,22 +1,47 @@
-"""Read-only terminal contract surface.
+"""Read-only terminal evidence surface.
 
-T0 exposes only the frozen synthetic fixture pack. That is enough to put the
-canonical objects in the OpenAPI document — and therefore in the generated
-browser types — without turning contracts into a premature market-data API.
+T0 exposes the frozen synthetic fixture pack. T1 adds canonical identity
+resolution and an honestly aligned synthetic comparison read model; T2 adds
+read-only geospatial scene catalogue/render endpoints. No provider network read
+happens in the comparison path; absent bars stay unknown instead of becoming
+invented intersections.
 """
 
 from __future__ import annotations
 
+import copy
+import datetime as dt
+import hashlib
 import json
+import math
+import statistics
 from pathlib import Path
+from typing import Iterable
 
 from datetime import date
+
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
 from app.geospatial.catalogue import AOI, SceneCatalogue, SceneCompare, compare_scenes, get_aoi, search_scenes
 from app.geospatial.render import render_scene
-from app.schemas_terminal import TerminalFixturePack
+from app.schemas_terminal import (
+    AlignedComparisonPoint,
+    AlignedComparisonSeries,
+    ComparisonAlignment,
+    ComparisonBar,
+    ComparisonMetrics,
+    ComparisonSet,
+    Instrument,
+    InstrumentResolution,
+    ProviderSymbol,
+    TERMINAL_CONTRACT_VERSION,
+    TerminalBarSeries,
+    TerminalComparison,
+    TerminalFixturePack,
+    TerminalProvenance,
+    TerminalQuery,
+)
 
 router = APIRouter(tags=["terminal"])
 
@@ -25,10 +50,167 @@ FIXTURE_PATH = (
 )
 
 
-@router.get("/api/terminal/contracts/t0-fixture", response_model=TerminalFixturePack)
-def read_t0_fixture() -> TerminalFixturePack:
-    """The synthetic public-CI fixture pack, exactly as committed."""
+def load_fixture_pack() -> TerminalFixturePack:
     return TerminalFixturePack.model_validate(json.loads(FIXTURE_PATH.read_text(encoding="utf-8")))
+
+
+def resolver_provenance(pack: TerminalFixturePack, endpoint: str, parameters: dict) -> TerminalProvenance:
+    provenance = copy.deepcopy(pack.instruments[0].provenance)
+    provenance.source = "terminal-fixture-resolver"
+    provenance.query = TerminalQuery(endpoint=endpoint, parameters=parameters)
+    return provenance
+
+
+def normalize_spelling(value: str) -> str:
+    return "".join(value.upper().split())
+
+
+def exact_matches(pack: TerminalFixturePack, query: str) -> list[tuple[Instrument, ProviderSymbol | None, float]]:
+    wanted = normalize_spelling(query)
+    matches: list[tuple[Instrument, ProviderSymbol | None, float]] = []
+    for instrument in pack.instruments:
+        confidence = instrument.identity_confidence
+        matched_symbol: ProviderSymbol | None = None
+        direct_match = wanted in {
+            normalize_spelling(instrument.instrument_id),
+            normalize_spelling(instrument.canonical_symbol),
+        } or bool(
+            instrument.display_name and wanted == normalize_spelling(instrument.display_name)
+        )
+        if not direct_match:
+            for provider_symbol in instrument.provider_symbols:
+                spellings = {normalize_spelling(provider_symbol.symbol)}
+                if provider_symbol.venue:
+                    spellings.add(normalize_spelling(f"{provider_symbol.venue}:{provider_symbol.symbol}"))
+                if wanted in spellings:
+                    matched_symbol = provider_symbol
+                    confidence *= provider_symbol.confidence
+                    break
+            else:
+                continue
+        matches.append((instrument, matched_symbol, confidence))
+    return matches
+
+
+def resolve_instrument(pack: TerminalFixturePack, query: str) -> InstrumentResolution:
+    endpoint = "fixture://terminal/t1/identity-resolution"
+    parameters = {"query": query}
+    matches = exact_matches(pack, query)
+    provenance = resolver_provenance(pack, endpoint, parameters)
+    if len(matches) == 1:
+        instrument, matched_symbol, confidence = matches[0]
+        provenance = copy.deepcopy(instrument.provenance)
+        provenance.source = "terminal-fixture-resolver"
+        provenance.query = TerminalQuery(endpoint=endpoint, parameters=parameters)
+        return InstrumentResolution(
+            schema_version=TERMINAL_CONTRACT_VERSION,
+            query=query,
+            status="resolved",
+            instrument=instrument,
+            matched_provider_symbol=matched_symbol,
+            candidate_instrument_ids=[instrument.instrument_id],
+            confidence=confidence,
+            reason=None,
+            provenance=provenance,
+        )
+    if len(matches) > 1:
+        return InstrumentResolution(
+            schema_version=TERMINAL_CONTRACT_VERSION,
+            query=query,
+            status="ambiguous",
+            candidate_instrument_ids=[instrument.instrument_id for instrument, _, _ in matches],
+            confidence=max(confidence for _, _, confidence in matches),
+            reason="The spelling matches more than one canonical instrument exactly.",
+            provenance=provenance,
+        )
+    return InstrumentResolution(
+        schema_version=TERMINAL_CONTRACT_VERSION,
+        query=query,
+        status="unknown",
+        candidate_instrument_ids=[],
+        confidence=0.0,
+        reason="No canonical instrument or provider spelling matches exactly.",
+        provenance=provenance,
+    )
+
+
+def bars_by_time(series: TerminalBarSeries) -> dict[dt.datetime, ComparisonBar]:
+    return {bar.time: bar for bar in series.bars}
+
+
+def consecutive_returns(points: list[AlignedComparisonPoint]) -> list[float]:
+    returns: list[float] = []
+    for previous, current in zip(points, points[1:]):
+        if previous.close is not None and current.close is not None:
+            returns.append(current.close / previous.close - 1.0)
+    return returns
+
+
+def comparison_metrics(points: list[AlignedComparisonPoint]) -> ComparisonMetrics:
+    valid = [point for point in points if point.close is not None]
+    if len(valid) < 2:
+        return ComparisonMetrics(
+            average_volume=statistics.fmean([p.volume for p in valid if p.volume is not None])
+            if any(p.volume is not None for p in valid)
+            else None
+        )
+
+    total_return = valid[-1].close / valid[0].close - 1.0 if valid[0].close else None
+    returns = consecutive_returns(points)
+    volatility = statistics.stdev(returns) * math.sqrt(252) if len(returns) >= 2 else None
+
+    peak = valid[0].close
+    max_drawdown = 0.0
+    for point in valid[1:]:
+        peak = max(peak, point.close)
+        max_drawdown = max(max_drawdown, (peak - point.close) / peak)
+
+    volumes = [point.volume for point in valid if point.volume is not None]
+    return ComparisonMetrics(
+        total_return=total_return,
+        max_drawdown=max_drawdown,
+        annualized_volatility=volatility,
+        average_volume=statistics.fmean(volumes) if volumes else None,
+    )
+
+
+def align_series(series: TerminalBarSeries, times: Iterable[dt.datetime]) -> AlignedComparisonSeries:
+    by_time = bars_by_time(series)
+    ordered_times = list(times)
+    first_close = next((by_time[time].close for time in ordered_times if time in by_time), None)
+    points: list[AlignedComparisonPoint] = []
+    unknown_times = []
+    for time in ordered_times:
+        bar = by_time.get(time)
+        if bar is None:
+            unknown_times.append(time)
+            points.append(AlignedComparisonPoint(time=time))
+            continue
+        points.append(
+            AlignedComparisonPoint(
+                time=time,
+                close=bar.close,
+                normalized_close=bar.close / first_close if first_close else None,
+                period_return=None,
+                volume=bar.volume,
+            )
+        )
+    for previous, current in zip(points, points[1:]):
+        if previous.close is not None and current.close is not None:
+            current.period_return = current.close / previous.close - 1.0
+    return AlignedComparisonSeries(
+        schema_version=TERMINAL_CONTRACT_VERSION,
+        instrument_id=series.instrument_id,
+        points=points,
+        metrics=comparison_metrics(points),
+        unknown_times=unknown_times,
+    )
+
+
+@router.get("/api/terminal/contracts/t0-fixture", response_model=TerminalFixturePack)
+async def read_t0_fixture() -> TerminalFixturePack:
+    """The synthetic public-CI fixture pack, exactly as committed."""
+    return load_fixture_pack()
 
 
 @router.get("/api/terminal/geospatial/places", response_model=list[AOI])
@@ -78,3 +260,84 @@ def render_scene_window(
     except RuntimeError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(content=payload, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=300"})
+
+@router.get("/api/terminal/instruments/resolve", response_model=InstrumentResolution)
+async def read_instrument_resolution(q: str = Query(min_length=1)) -> InstrumentResolution:
+    """Resolve one canonical, display or provider spelling without inventing matches."""
+    return resolve_instrument(load_fixture_pack(), q)
+
+
+@router.get("/api/terminal/comparison", response_model=TerminalComparison)
+async def read_terminal_comparison(
+    symbols: str = Query(min_length=1, description="Comma-separated canonical or provider spellings"),
+    base: str | None = Query(default=None),
+) -> TerminalComparison:
+    """Align two to five synthetic instruments on the union of observed bars."""
+    pack = load_fixture_pack()
+    spellings = []
+    seen_spellings = set()
+    for part in symbols.split(","):
+        spelling = part.strip()
+        key = normalize_spelling(spelling)
+        if spelling and key not in seen_spellings:
+            seen_spellings.add(key)
+            spellings.append(spelling)
+    all_resolutions = [resolve_instrument(pack, spelling) for spelling in spellings]
+    unresolved = [resolution.query for resolution in all_resolutions if resolution.status != "resolved"]
+    if unresolved:
+        raise HTTPException(status_code=422, detail=f"Unresolved instrument spelling(s): {', '.join(unresolved)}")
+
+    resolutions: list[InstrumentResolution] = []
+    instruments: list[Instrument] = []
+    for resolution in all_resolutions:
+        instrument = resolution.instrument
+        assert instrument is not None
+        if instrument.instrument_id not in {item.instrument_id for item in instruments}:
+            instruments.append(instrument)
+            resolutions.append(resolution)
+    if not 2 <= len(instruments) <= 5:
+        raise HTTPException(status_code=422, detail="A comparison needs two to five unique instruments.")
+
+    resolved_ids = [instrument.instrument_id for instrument in instruments]
+    base_id = None
+    if base:
+        base_resolution = resolve_instrument(pack, base)
+        if base_resolution.status != "resolved" or base_resolution.instrument is None:
+            raise HTTPException(status_code=422, detail="The base instrument spelling is unresolved.")
+        base_id = base_resolution.instrument.instrument_id
+        if base_id not in resolved_ids:
+            raise HTTPException(status_code=422, detail="The base instrument must be a comparison member.")
+
+    bar_series = {series.instrument_id: series for series in pack.bar_series}
+    missing_series = [instrument_id for instrument_id in resolved_ids if instrument_id not in bar_series]
+    if missing_series:
+        raise HTTPException(status_code=422, detail=f"No bar series for: {', '.join(missing_series)}")
+
+    times = sorted({bar.time for instrument_id in resolved_ids for bar in bar_series[instrument_id].bars})
+    aligned = [align_series(bar_series[instrument_id], times) for instrument_id in resolved_ids]
+
+    digest = hashlib.sha256(("|".join(resolved_ids) + "|base:" + (base_id or "")).encode("utf-8")).hexdigest()[:12]
+    endpoint = "fixture://terminal/t1/comparison"
+    parameters = {"symbols": symbols, "base": base}
+    provenance = resolver_provenance(pack, endpoint, parameters)
+    comparison_set = ComparisonSet(
+        schema_version=TERMINAL_CONTRACT_VERSION,
+        comparison_set_id=f"comparison:{digest}",
+        instrument_ids=resolved_ids,
+        base_instrument_id=base_id,
+        alignment=ComparisonAlignment(
+            timeframe="1d",
+            price_basis="close",
+            normalization="first-close",
+            missing_data="unknown",
+        ),
+        provenance=copy.deepcopy(provenance),
+    )
+    return TerminalComparison(
+        schema_version=TERMINAL_CONTRACT_VERSION,
+        comparison_set=comparison_set,
+        resolutions=resolutions,
+        instruments=instruments,
+        series=aligned,
+        provenance=provenance,
+    )

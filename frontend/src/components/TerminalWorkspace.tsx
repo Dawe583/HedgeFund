@@ -22,6 +22,7 @@ import {
   useFetch,
 } from "./desk/common";
 import MarketChart from "./desk/MarketChart";
+import TerminalComparisonPanel from "./TerminalComparisonPanel";
 import {
   CryptoPanel,
   EarningsCalendarPanel,
@@ -94,17 +95,18 @@ const DEFAULT_LAYOUT: Layouts = {
     { i: "chart", x: 3, y: 13, w: 6, h: 7 },
     { i: "watchlist", x: 9, y: 13, w: 3, h: 5 },
     { i: "news", x: 9, y: 18, w: 3, h: 6 },
-    { i: "screener", x: 0, y: 20, w: 6, h: 7 },
-    { i: "heatmap", x: 6, y: 20, w: 6, h: 7 },
-    { i: "crypto", x: 0, y: 27, w: 4, h: 5 },
-    { i: "macro", x: 4, y: 27, w: 4, h: 5 },
-    { i: "options", x: 8, y: 27, w: 4, h: 6 },
-    { i: "allocation", x: 0, y: 32, w: 4, h: 5 },
-    { i: "econ", x: 0, y: 37, w: 4, h: 5 },
-    { i: "earnings", x: 4, y: 32, w: 4, h: 5 },
-    { i: "insider", x: 8, y: 32, w: 4, h: 5 },
-    { i: "recap", x: 4, y: 37, w: 4, h: 5 },
-    { i: "sectors", x: 8, y: 37, w: 4, h: 3 },
+    { i: "compare", x: 0, y: 20, w: 9, h: 16 },
+    { i: "screener", x: 0, y: 36, w: 6, h: 7 },
+    { i: "heatmap", x: 6, y: 36, w: 6, h: 7 },
+    { i: "crypto", x: 0, y: 43, w: 4, h: 5 },
+    { i: "macro", x: 4, y: 43, w: 4, h: 5 },
+    { i: "options", x: 8, y: 43, w: 4, h: 6 },
+    { i: "allocation", x: 0, y: 48, w: 4, h: 5 },
+    { i: "econ", x: 0, y: 53, w: 4, h: 5 },
+    { i: "earnings", x: 4, y: 48, w: 4, h: 5 },
+    { i: "insider", x: 8, y: 48, w: 4, h: 5 },
+    { i: "recap", x: 4, y: 53, w: 4, h: 5 },
+    { i: "sectors", x: 8, y: 53, w: 4, h: 3 },
   ],
 };
 
@@ -165,6 +167,42 @@ class WidgetBoundary extends Component<
     }
     return this.props.children;
   }
+}
+
+function LazyWidgetBoundary({ title, children }: { title: string; children: ReactNode }) {
+  const hostRef = useRef<HTMLElement | null>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    if (near) return;
+    const node = hostRef.current;
+    if (!node) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNear(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "500px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [near]);
+
+  if (!near) {
+    return (
+      <section ref={hostRef} className="rounded-sm border border-rule bg-surface">
+        <header className="flex items-baseline justify-between gap-3 border-b border-hair px-3 py-2">
+          <h2 className="text-[0.65rem] font-medium uppercase tracking-[0.14em] text-olive">{title}</h2>
+        </header>
+      </section>
+    );
+  }
+  return <WidgetBoundary title={title}>{children}</WidgetBoundary>;
 }
 
 function Watchlist({
@@ -386,6 +424,7 @@ export default function TerminalWorkspace() {
     { id: "index", title: "Index tape", node: <IndexTape /> },
     { id: "quote", title: "Quote", node: <QuotePanel symbol={symbol} /> },
     { id: "chart", title: "Chart", node: <MarketChart symbol={symbol} /> },
+    { id: "compare", title: "Compare", node: <TerminalComparisonPanel /> },
     {
       id: "watchlist",
       title: "Watchlist",
@@ -439,9 +478,9 @@ export default function TerminalWorkspace() {
       {narrow ? (
         <div className="space-y-4">
           {widgets.map((widget) => (
-            <WidgetBoundary key={widget.id} title={widget.title}>
+            <LazyWidgetBoundary key={widget.id} title={widget.title}>
               {widget.node}
-            </WidgetBoundary>
+            </LazyWidgetBoundary>
           ))}
         </div>
       ) : (
@@ -462,7 +501,7 @@ export default function TerminalWorkspace() {
                 <span className="truncate">{widget.title}</span>
                 <span aria-hidden="true">⠿</span>
               </div>
-              <WidgetBoundary title={widget.title}>{widget.node}</WidgetBoundary>
+              <LazyWidgetBoundary title={widget.title}>{widget.node}</LazyWidgetBoundary>
             </div>
           ))}
         </ResponsiveGrid>

@@ -24,6 +24,7 @@ dependencies = [
     "scikit-learn>=1.9.1",
     "ccxt>=4.5.94",
     "statsmodels>=0.14.6",
+    "rasterio>=1.5.2",
 ]
 
 [dependency-groups]

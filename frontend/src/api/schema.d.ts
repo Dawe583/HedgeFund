@@ -2996,6 +2996,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/terminal/geospatial/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compare Scene Dates */
+        get: operations["compare_scene_dates_api_terminal_geospatial_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/geospatial/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Places */
+        get: operations["read_places_api_terminal_geospatial_places_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/geospatial/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Render Scene Window */
+        get: operations["render_scene_window_api_terminal_geospatial_render_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/geospatial/scenes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Scenes */
+        get: operations["read_scenes_api_terminal_geospatial_scenes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trading/audit-signoffs": {
         parameters: {
             query?: never;
@@ -4090,6 +4158,32 @@ export interface components {
             name: string;
             /** Pct */
             pct: number;
+        };
+        /** AOI */
+        AOI: {
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Country */
+            country?: string | null;
+            /** Geometry */
+            geometry: {
+                [key: string]: unknown;
+            };
+            /** Geometry Version */
+            geometry_version: number;
+            /** Name */
+            name: string;
+            /** Place Id */
+            place_id: string;
+            /** Place Type */
+            place_type: string;
+            /** Region */
+            region?: string | null;
         };
         /**
          * ApproveRequest
@@ -8640,6 +8734,103 @@ export interface components {
             shock_pct: number;
             /** Symbols */
             symbols?: string[] | null;
+        };
+        /** SceneAsset */
+        SceneAsset: {
+            /** Href */
+            href: string;
+            /** Key */
+            key: string;
+            /** Media Type */
+            media_type?: string | null;
+            /** Roles */
+            roles?: string[];
+        };
+        /** SceneCatalogue */
+        SceneCatalogue: {
+            /**
+             * Date From
+             * Format: date
+             */
+            date_from: string;
+            /**
+             * Date To
+             * Format: date
+             */
+            date_to: string;
+            place: components["schemas"]["AOI"];
+            /** Scenes */
+            scenes: components["schemas"]["SceneRecord"][];
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
+        };
+        /** SceneCompare */
+        SceneCompare: {
+            after?: components["schemas"]["SceneRecord"] | null;
+            before?: components["schemas"]["SceneRecord"] | null;
+            place: components["schemas"]["AOI"];
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** SceneRecord */
+        SceneRecord: {
+            /** Access Tier */
+            access_tier: string;
+            /** Assets */
+            assets: components["schemas"]["SceneAsset"][];
+            /** Availability Time */
+            availability_time?: string | null;
+            /** Catalog Url */
+            catalog_url: string;
+            /** Cloud Fraction */
+            cloud_fraction?: number | null;
+            /** Collection */
+            collection: string;
+            /**
+             * First Known Time
+             * Format: date-time
+             */
+            first_known_time: string;
+            /**
+             * Ingestion Time
+             * Format: date-time
+             */
+            ingestion_time: string;
+            /** Item Id */
+            item_id: string;
+            /** License */
+            license?: string | null;
+            /** Measurement Class */
+            measurement_class: string;
+            /** Native Resolution M */
+            native_resolution_m?: number | null;
+            /** Observation Id */
+            observation_id: string;
+            /**
+             * Observation Time
+             * Format: date-time
+             */
+            observation_time: string;
+            /** Place Id */
+            place_id: string;
+            /** Processing Baseline */
+            processing_baseline?: string | null;
+            /** Provider */
+            provider: string;
+            /** Publication Time */
+            publication_time?: string | null;
+            /** Query */
+            query: {
+                [key: string]: unknown;
+            };
+            /** Sensor Class */
+            sensor_class: string;
+            /** Unavailable Reasons */
+            unavailable_reasons?: string[];
+            /** Warnings */
+            warnings?: string[];
         };
         /** SearchResult */
         SearchResult: {
@@ -16357,6 +16548,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TerminalFixturePack"];
+                };
+            };
+        };
+    };
+    compare_scene_dates_api_terminal_geospatial_compare_get: {
+        parameters: {
+            query: {
+                after: string;
+                before: string;
+                place_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneCompare"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_places_api_terminal_geospatial_places_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AOI"][];
+                };
+            };
+        };
+    };
+    render_scene_window_api_terminal_geospatial_render_get: {
+        parameters: {
+            query: {
+                asset_key?: string;
+                bbox?: string;
+                height?: number;
+                item_id: string;
+                width?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_scenes_api_terminal_geospatial_scenes_get: {
+        parameters: {
+            query: {
+                date_from: string;
+                date_to: string;
+                place_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneCatalogue"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -1,0 +1,29 @@
+import { api } from "./client";
+
+export interface GeoPlace { place_id: string; name: string; place_type: string; bbox: [number, number, number, number]; country: string | null; region: string | null }
+export interface SceneAsset { key: string; href: string; media_type: string | null; roles: string[] }
+export interface SceneRecord {
+  observation_id: string; place_id: string; provider: string; catalog_url: string;
+  collection: string; item_id: string; observation_time: string;
+  publication_time: string | null; availability_time: string | null;
+  ingestion_time: string; first_known_time: string; sensor_class: string;
+  measurement_class: string; native_resolution_m: number | null;
+  cloud_fraction: number | null; processing_baseline: string | null;
+  license: string | null; access_tier: string; assets: SceneAsset[];
+  query: Record<string, unknown>; warnings: string[]; unavailable_reasons: string[];
+}
+export interface SceneCatalogue { place: GeoPlace; date_from: string; date_to: string; scenes: SceneRecord[]; unavailable_reason: string | null }
+export interface SceneCompare { place: SceneCatalogue["place"]; before: SceneRecord | null; after: SceneRecord | null; warnings: string[]; unavailable_reason: string | null }
+
+export function getPlaces() {
+  return api.get<GeoPlace[]>("/api/terminal/geospatial/places").then((r) => r.data);
+}
+export function getScenes(placeId: string, dateFrom: string, dateTo: string) {
+  return api.get<SceneCatalogue>("/api/terminal/geospatial/scenes", { params: { place_id: placeId, date_from: dateFrom, date_to: dateTo } }).then((r) => r.data);
+}
+export function compareScenes(placeId: string, before: string, after: string) {
+  return api.get<SceneCompare>("/api/terminal/geospatial/compare", { params: { place_id: placeId, before, after } }).then((r) => r.data);
+}
+export function sceneImage(itemId: string, assetKey = "visual", bbox: [number, number, number, number] = [4.3, 51.8, 4.6, 52.0]) {
+  return `/api/terminal/geospatial/render?item_id=${encodeURIComponent(itemId)}&asset_key=${assetKey}&bbox=${bbox.join(",")}`;
+}

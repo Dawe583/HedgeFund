@@ -1,0 +1,552 @@
+{
+  "fixture_pack": "terminal-t0-v1",
+  "generated_at": "2026-12-15T00:00:00Z",
+  "synthetic": true,
+  "instruments": [
+    {
+      "schema_version": "terminal-v1",
+      "instrument_id": "instrument:synthetic-industrial",
+      "canonical_symbol": "SYNTH:INDUSTRIAL",
+      "display_name": "Synthetic Industrial Co",
+      "asset_class": "equity",
+      "currency": "USD",
+      "exchange": "SYNTHX",
+      "venue": "synthetic",
+      "calendar": "synthetic-equity-calendar",
+      "market_timezone": "America/New_York",
+      "provider_symbols": [
+        {
+          "provider": "synthetic-market",
+          "symbol": "SYNTH:INDUSTRIAL",
+          "venue": "synthetic",
+          "confidence": 1.0
+        }
+      ],
+      "identity_confidence": 1.0,
+      "provenance": {
+        "source": "synthetic-fixture",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/instruments",
+          "parameters": {
+            "instrument": "synthetic-industrial"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": "2026-12-01T21:00:00Z",
+        "publication_time": "2026-12-01T21:00:00Z",
+        "availability_time": "2026-12-01T21:01:00Z",
+        "ingestion_time": "2026-12-01T21:02:00Z",
+        "first_known_time": "2026-12-01T21:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-01T21:00:00Z"
+      }
+    },
+    {
+      "schema_version": "terminal-v1",
+      "instrument_id": "instrument:synthetic-index",
+      "canonical_symbol": "SYNTH:INDEX",
+      "display_name": "Synthetic Broad Index",
+      "asset_class": "index",
+      "currency": "USD",
+      "exchange": "SYNTHX",
+      "venue": "synthetic",
+      "calendar": "synthetic-index-calendar",
+      "market_timezone": "America/New_York",
+      "provider_symbols": [
+        {
+          "provider": "synthetic-market",
+          "symbol": "SYNTH:INDEX",
+          "venue": "synthetic",
+          "confidence": 1.0
+        }
+      ],
+      "identity_confidence": 1.0,
+      "provenance": {
+        "source": "synthetic-fixture",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/instruments",
+          "parameters": {
+            "instrument": "synthetic-index"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": "2026-12-01T21:00:00Z",
+        "publication_time": "2026-12-01T21:00:00Z",
+        "availability_time": "2026-12-01T21:01:00Z",
+        "ingestion_time": "2026-12-01T21:02:00Z",
+        "first_known_time": "2026-12-01T21:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-01T21:00:00Z"
+      }
+    },
+    {
+      "schema_version": "terminal-v1",
+      "instrument_id": "instrument:synthetic-gold",
+      "canonical_symbol": "SYNTH:GOLD",
+      "display_name": "Synthetic Gold Spot",
+      "asset_class": "commodity",
+      "currency": "USD",
+      "exchange": "SYNTHCOMM",
+      "venue": "synthetic",
+      "calendar": "synthetic-commodity-calendar",
+      "market_timezone": "UTC",
+      "provider_symbols": [
+        {
+          "provider": "synthetic-market",
+          "symbol": "SYNTH:GOLD",
+          "venue": "synthetic",
+          "confidence": 1.0
+        }
+      ],
+      "identity_confidence": 1.0,
+      "provenance": {
+        "source": "synthetic-fixture",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/instruments",
+          "parameters": {
+            "instrument": "synthetic-gold"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": "2026-12-01T21:00:00Z",
+        "publication_time": "2026-12-01T21:00:00Z",
+        "availability_time": "2026-12-01T21:01:00Z",
+        "ingestion_time": "2026-12-01T21:02:00Z",
+        "first_known_time": "2026-12-01T21:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-01T21:00:00Z"
+      }
+    }
+  ],
+  "comparison_sets": [
+    {
+      "schema_version": "terminal-v1",
+      "comparison_set_id": "comparison:synthetic-cross-asset",
+      "instrument_ids": [
+        "instrument:synthetic-industrial",
+        "instrument:synthetic-index",
+        "instrument:synthetic-gold"
+      ],
+      "base_instrument_id": "instrument:synthetic-index",
+      "alignment": {
+        "timeframe": "1d",
+        "price_basis": "close",
+        "normalization": "first-close",
+        "missing_data": "unknown"
+      },
+      "provenance": {
+        "source": "synthetic-fixture",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/comparison",
+          "parameters": {
+            "comparison_set": "synthetic-cross-asset"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": "2026-12-01T21:00:00Z",
+        "publication_time": "2026-12-01T21:00:00Z",
+        "availability_time": "2026-12-01T21:01:00Z",
+        "ingestion_time": "2026-12-01T21:02:00Z",
+        "first_known_time": "2026-12-01T21:02:00Z",
+        "market_close_time": "2026-12-01T21:00:00Z",
+        "revision_time": "2026-12-01T21:00:00Z"
+      }
+    }
+  ],
+  "fundamental_facts": [
+    {
+      "schema_version": "terminal-v1",
+      "fact_id": "fact:synthetic-industrial-revenue-fy2025",
+      "instrument_id": "instrument:synthetic-industrial",
+      "metric": "revenue",
+      "value": 1250000000.0,
+      "unit": "USD",
+      "period_type": "duration",
+      "period_start": "2025-01-01",
+      "period_end": "2025-12-31",
+      "fiscal_period": "FY2025",
+      "as_of_time": "2026-03-15T13:30:00Z",
+      "provenance": {
+        "source": "synthetic-filing",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/fundamentals",
+          "parameters": {
+            "instrument": "synthetic-industrial",
+            "metric": "revenue"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": "2026-03-15T13:30:00Z",
+        "publication_time": "2026-03-15T13:30:00Z",
+        "availability_time": "2026-03-15T13:31:00Z",
+        "ingestion_time": "2026-03-15T13:32:00Z",
+        "first_known_time": "2026-03-15T13:32:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-03-15T13:30:00Z"
+      }
+    }
+  ],
+  "macro_series": [
+    {
+      "schema_version": "terminal-v1",
+      "series_id": "macro:synthetic-policy-rate",
+      "provider_series_id": "SYNTHPOLICY",
+      "title": "Synthetic Policy Rate",
+      "units": "percent",
+      "frequency": "monthly",
+      "observation_time_kind": "period_end",
+      "seasonal_adjustment": "not seasonally adjusted",
+      "provenance": {
+        "source": "synthetic-macro",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/macro-series",
+          "parameters": {
+            "series": "synthetic-policy-rate"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": null,
+        "publication_time": "2026-12-01T12:00:00Z",
+        "availability_time": "2026-12-01T12:01:00Z",
+        "ingestion_time": "2026-12-01T12:02:00Z",
+        "first_known_time": "2026-12-01T12:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-01T12:00:00Z"
+      }
+    }
+  ],
+  "macro_observations": [
+    {
+      "schema_version": "terminal-v1",
+      "series_id": "macro:synthetic-policy-rate",
+      "observation_time": "2026-09-30T00:00:00Z",
+      "value": 3.25,
+      "revision": "r0",
+      "provenance": {
+        "source": "synthetic-macro",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/macro-observations",
+          "parameters": {
+            "series": "synthetic-policy-rate",
+            "month": "2026-09"
+          }
+        },
+        "revision": "r0",
+        "observation_time": "2026-09-30T00:00:00Z",
+        "publication_time": "2026-10-15T12:00:00Z",
+        "availability_time": "2026-10-15T12:01:00Z",
+        "ingestion_time": "2026-10-15T12:02:00Z",
+        "first_known_time": "2026-10-15T12:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-10-15T12:00:00Z"
+      }
+    },
+    {
+      "schema_version": "terminal-v1",
+      "series_id": "macro:synthetic-policy-rate",
+      "observation_time": "2026-10-31T00:00:00Z",
+      "value": 3.1,
+      "revision": "r0",
+      "provenance": {
+        "source": "synthetic-macro",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/macro-observations",
+          "parameters": {
+            "series": "synthetic-policy-rate",
+            "month": "2026-10"
+          }
+        },
+        "revision": "r0",
+        "observation_time": "2026-10-31T00:00:00Z",
+        "publication_time": "2026-11-14T12:00:00Z",
+        "availability_time": "2026-11-14T12:01:00Z",
+        "ingestion_time": "2026-11-14T12:02:00Z",
+        "first_known_time": "2026-11-14T12:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-11-14T12:00:00Z"
+      }
+    },
+    {
+      "schema_version": "terminal-v1",
+      "series_id": "macro:synthetic-policy-rate",
+      "observation_time": "2026-11-30T00:00:00Z",
+      "value": 3.0,
+      "revision": "r0",
+      "provenance": {
+        "source": "synthetic-macro",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/macro-observations",
+          "parameters": {
+            "series": "synthetic-policy-rate",
+            "month": "2026-11"
+          }
+        },
+        "revision": "r0",
+        "observation_time": "2026-11-30T00:00:00Z",
+        "publication_time": "2026-12-15T12:00:00Z",
+        "availability_time": "2026-12-15T12:01:00Z",
+        "ingestion_time": "2026-12-15T12:02:00Z",
+        "first_known_time": "2026-12-15T12:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-15T12:00:00Z"
+      }
+    }
+  ],
+  "places": [
+    {
+      "schema_version": "terminal-v1",
+      "place_id": "place:synthetic-port",
+      "name": "Synthetic Port",
+      "place_type": "port",
+      "geometry_version": 1,
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              0.01,
+              0.0
+            ],
+            [
+              0.01,
+              0.01
+            ],
+            [
+              0.0,
+              0.01
+            ],
+            [
+              0.0,
+              0.0
+            ]
+          ]
+        ]
+      },
+      "country": "XS",
+      "region": "Synthetic coast",
+      "source_identifiers": [
+        {
+          "scheme": "synthetic-gazetteer",
+          "value": "port-001"
+        }
+      ],
+      "notes": "Fixture-only port geometry; not a real location.",
+      "provenance": {
+        "source": "synthetic-gazetteer",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/places",
+          "parameters": {
+            "place": "synthetic-port"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": null,
+        "publication_time": "2026-11-01T00:00:00Z",
+        "availability_time": "2026-11-01T00:01:00Z",
+        "ingestion_time": "2026-11-01T00:02:00Z",
+        "first_known_time": "2026-11-01T00:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-11-01T00:00:00Z"
+      }
+    }
+  ],
+  "geospatial_observations": [
+    {
+      "schema_version": "terminal-v1",
+      "observation_id": "geo:synthetic-port-2026-12-01",
+      "place_id": "place:synthetic-port",
+      "collection": "synthetic-sentinel-like-l2a",
+      "item_id": "SYNTH_SCL2A_20261201T100000_PORT",
+      "measurement_class": "reflectance",
+      "sensor_class": "optical",
+      "native_resolution_m": 10.0,
+      "observation_time": "2026-12-01T10:00:00Z",
+      "processing_baseline": "synthetic-pb-01",
+      "quality_mask": {
+        "cloud_fraction": 0.05,
+        "usable_fraction": 0.95,
+        "mask_href": "fixture://terminal/t0/scenes/SYNTH_SCL2A_20261201T100000_PORT/quality.tif",
+        "notes": "Synthetic AOI quality mask."
+      },
+      "assets": [
+        {
+          "href": "fixture://terminal/t0/scenes/SYNTH_SCL2A_20261201T100000_PORT/visual.tif",
+          "media_type": "image/tiff",
+          "roles": [
+            "visual"
+          ]
+        }
+      ],
+      "provenance": {
+        "source": "synthetic-earth-observation",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/scenes",
+          "parameters": {
+            "place": "synthetic-port",
+            "date": "2026-12-01"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": "2026-12-01T10:00:00Z",
+        "publication_time": "2026-12-01T14:00:00Z",
+        "availability_time": "2026-12-01T15:00:00Z",
+        "ingestion_time": "2026-12-01T16:00:00Z",
+        "first_known_time": "2026-12-01T16:00:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-01T14:00:00Z"
+      }
+    },
+    {
+      "schema_version": "terminal-v1",
+      "observation_id": "geo:synthetic-port-2026-12-08",
+      "place_id": "place:synthetic-port",
+      "collection": "synthetic-sentinel-like-l2a",
+      "item_id": "SYNTH_SCL2A_20261208T100000_PORT",
+      "measurement_class": "reflectance",
+      "sensor_class": "optical",
+      "native_resolution_m": 10.0,
+      "observation_time": "2026-12-08T10:00:00Z",
+      "processing_baseline": "synthetic-pb-01",
+      "quality_mask": {
+        "cloud_fraction": 0.12,
+        "usable_fraction": 0.88,
+        "mask_href": "fixture://terminal/t0/scenes/SYNTH_SCL2A_20261208T100000_PORT/quality.tif",
+        "notes": "Synthetic AOI quality mask."
+      },
+      "assets": [
+        {
+          "href": "fixture://terminal/t0/scenes/SYNTH_SCL2A_20261208T100000_PORT/visual.tif",
+          "media_type": "image/tiff",
+          "roles": [
+            "visual"
+          ]
+        }
+      ],
+      "provenance": {
+        "source": "synthetic-earth-observation",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/scenes",
+          "parameters": {
+            "place": "synthetic-port",
+            "date": "2026-12-08"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": "2026-12-08T10:00:00Z",
+        "publication_time": "2026-12-08T14:00:00Z",
+        "availability_time": "2026-12-08T15:00:00Z",
+        "ingestion_time": "2026-12-08T16:00:00Z",
+        "first_known_time": "2026-12-08T16:00:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-08T14:00:00Z"
+      }
+    }
+  ],
+  "evidence_links": [
+    {
+      "schema_version": "terminal-v1",
+      "link_id": "evidence:synthetic-port-industrial-001",
+      "ledger_sequence": 1,
+      "relation": "hypothesis",
+      "members": [
+        {
+          "kind": "instrument",
+          "object_id": "instrument:synthetic-industrial",
+          "label": "Synthetic industrial equity"
+        },
+        {
+          "kind": "place",
+          "object_id": "place:synthetic-port",
+          "label": "Synthetic port"
+        },
+        {
+          "kind": "geospatial_observation",
+          "object_id": "geo:synthetic-port-2026-12-01",
+          "label": "December 1 scene"
+        },
+        {
+          "kind": "geospatial_observation",
+          "object_id": "geo:synthetic-port-2026-12-08",
+          "label": "December 8 scene"
+        },
+        {
+          "kind": "macro_series",
+          "object_id": "macro:synthetic-policy-rate",
+          "label": "Synthetic policy rate"
+        },
+        {
+          "kind": "price_window",
+          "object_id": "external:synthetic-price-window-2026-12",
+          "label": "December comparison window"
+        },
+        {
+          "kind": "research_note",
+          "object_id": "external:synthetic-note-001",
+          "label": "Fixture hypothesis note"
+        }
+      ],
+      "rationale": "Fixture-only example linking port observations, macro context and an instrument without claiming causality.",
+      "created_at": "2026-12-08T16:05:00Z",
+      "provenance": {
+        "source": "synthetic-evidence-ledger",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/evidence-links",
+          "parameters": {
+            "link": "synthetic-port-industrial-001"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": null,
+        "publication_time": "2026-12-08T16:04:00Z",
+        "availability_time": "2026-12-08T16:04:30Z",
+        "ingestion_time": "2026-12-08T16:05:00Z",
+        "first_known_time": "2026-12-08T16:05:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-08T16:04:00Z"
+      }
+    }
+  ]
+}

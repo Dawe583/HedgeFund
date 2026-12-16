@@ -43,6 +43,7 @@ from app.routers import (
     settings,
     snapshots,
     survey,
+    terminal,
     trading,
     transactions,
     transfers,
@@ -134,6 +135,7 @@ app.include_router(trading.router)
 app.include_router(overview.router)
 app.include_router(intelligence.router)
 app.include_router(market.router)
+app.include_router(terminal.router)
 app.include_router(ledger_router)
 app.include_router(scaledown.router)
 app.include_router(quant.router)

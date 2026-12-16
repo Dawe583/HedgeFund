@@ -149,7 +149,7 @@ def test_fixture_pack_carries_sorted_complete_input_bars(client):
 
 
 def test_owner_market_replay_is_optional_and_loads_local_data(client, tmp_path, monkeypatch):
-    monkeypatch.delenv("TERMINAL_MARKET_REPLAY_PATH", raising=False)
+    monkeypatch.setenv("TERMINAL_MARKET_REPLAY_PATH", str(tmp_path / "absent-replay.json"))
     missing = client.get("/api/terminal/replay/hyperliquid")
     assert missing.status_code == 503
     assert "owner-supplied local data" in missing.json()["detail"]

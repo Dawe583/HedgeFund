@@ -186,6 +186,7 @@ class MarketRow(BaseModel):
     sector: str = "Other"
     volume: float | None = None
     exchange: str = ""
+    terminal_instrument_id: str | None = None
     country: str | None = None
     currency: str | None = None
 

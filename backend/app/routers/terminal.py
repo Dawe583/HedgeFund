@@ -15,6 +15,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import statistics
 from pathlib import Path
 from typing import Iterable
@@ -24,6 +25,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
+from app import market
 from app.geospatial.catalogue import AOI, SceneCatalogue, SceneCompare, compare_scenes, get_aoi, search_scenes
 from app.geospatial.render import render_scene
 from app.schemas_terminal import (
@@ -33,6 +35,7 @@ from app.schemas_terminal import (
     ComparisonBar,
     ComparisonMetrics,
     ComparisonSet,
+    FundamentalFact,
     Instrument,
     InstrumentResolution,
     ProviderSymbol,
@@ -40,6 +43,7 @@ from app.schemas_terminal import (
     TerminalBarSeries,
     TerminalComparison,
     TerminalFixturePack,
+    TerminalFundamentals,
     TerminalMarketReplayPack,
     TerminalProvenance,
     TerminalQuery,
@@ -268,6 +272,145 @@ def comparison_read_provenance(
         ingestion_time=max(provenance.ingestion_time for provenance in provenances),
         first_known_time=max(provenance.first_known_time for provenance in provenances),
         revision_time=revision_times[0] if all(value == revision_times[0] for value in revision_times) else None,
+    )
+
+
+FUNDAMENTAL_SCANNER_URL = "https://scanner.tradingview.com/america/scan"
+FUNDAMENTAL_METRICS = {
+    "market_cap": ("marketCap", "instant", "currency", None),
+    "price_earnings_ttm": ("pe", "ratio", "ratio", "TTM"),
+    "dividend_yield_current": ("dividendYieldPercent", "ratio", "percent", "current"),
+    "beta_1_year": ("beta", "ratio", "ratio", "1Y"),
+    "shares_outstanding": ("sharesOutstanding", "instant", "shares", None),
+}
+
+
+
+def screener_instrument(symbol: str, exchange: str, now: dt.datetime) -> tuple[Instrument, ProviderSymbol, str]:
+    ticker_exchange = market._tv_to_exchange(exchange)
+    provider_spelling = f"{ticker_exchange}:{symbol}"
+    instrument_id = market.terminal_us_equity_instrument_id(symbol, ticker_exchange)
+    provenance = TerminalProvenance(
+        source="terminal-fundamentals",
+        provider="tradingview",
+        license="unknown",
+        access_tier="public",
+        query=TerminalQuery(
+            endpoint=FUNDAMENTAL_SCANNER_URL,
+            parameters={"tickers": [provider_spelling], "columns": market.TV_FUNDAMENTAL_COLUMNS},
+        ),
+        ingestion_time=now,
+        first_known_time=now,
+    )
+    provider_symbol = ProviderSymbol(
+        provider="tradingview",
+        symbol=provider_spelling,
+        venue="america",
+        confidence=0.9,
+    )
+    return (
+        Instrument(
+            schema_version=TERMINAL_CONTRACT_VERSION,
+            instrument_id=instrument_id,
+            canonical_symbol=provider_spelling,
+            display_name=None,
+            asset_class="equity",
+            currency="USD",
+            exchange=ticker_exchange,
+            venue="america",
+            calendar="us-equity-calendar",
+            market_timezone="America/New_York",
+            provider_symbols=[provider_symbol],
+            identity_confidence=0.9,
+            provenance=provenance,
+        ),
+        provider_symbol,
+        provider_spelling,
+    )
+
+
+@router.get("/api/terminal/fundamentals", response_model=TerminalFundamentals)
+def read_terminal_fundamentals(
+    symbol: str = Query(min_length=1, max_length=20),
+    exchange: str = Query(default="NASDAQ", max_length=30),
+) -> TerminalFundamentals:
+    """W08: a screener-selected US equity's provider facts with exact lineage."""
+    symbol = symbol.strip().upper()
+    exchange = exchange.strip().upper() or "NASDAQ"
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,19}", symbol):
+        raise HTTPException(status_code=422, detail="Unsupported US equity symbol spelling.")
+    observed_at = dt.datetime.now(dt.timezone.utc)
+    instrument, provider_symbol, provider_spelling = screener_instrument(symbol, exchange, observed_at)
+    try:
+        rows = market._fetch_tv_fundamentals([{"symbol": symbol, "exchange": exchange}])
+    except market.ProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    row = rows.get(symbol)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"TradingView has no fundamental row for {provider_spelling}.")
+
+    query = TerminalQuery(
+        endpoint=FUNDAMENTAL_SCANNER_URL,
+        parameters={"tickers": [provider_spelling], "columns": market.TV_FUNDAMENTAL_COLUMNS},
+    )
+    facts: list[FundamentalFact] = []
+    currency = row.get("fundamentalCurrency") or "USD"
+    for metric, (key, period_type, unit, fiscal_period) in FUNDAMENTAL_METRICS.items():
+        value = row.get(key)
+        if value is None:
+            continue
+        fact_provenance = TerminalProvenance(
+            source="tradingview-scanner",
+            provider="tradingview",
+            license="unknown",
+            access_tier="public",
+            query=query,
+            observation_time=observed_at,
+            ingestion_time=observed_at,
+            first_known_time=observed_at,
+        )
+        facts.append(
+            FundamentalFact(
+                schema_version=TERMINAL_CONTRACT_VERSION,
+                fact_id=f"fact:{instrument.instrument_id.removeprefix('instrument:')}-{metric.replace('_', '-')}",
+                instrument_id=instrument.instrument_id,
+                metric=metric,
+                value=value,
+                unit=currency if unit == "currency" else unit,
+                period_type=period_type,
+                fiscal_period=fiscal_period,
+                as_of_time=observed_at,
+                provenance=fact_provenance,
+            )
+        )
+
+    resolution = InstrumentResolution(
+        schema_version=TERMINAL_CONTRACT_VERSION,
+        query=provider_spelling,
+        status="resolved",
+        instrument=instrument,
+        matched_provider_symbol=provider_symbol,
+        candidate_instrument_ids=[instrument.instrument_id],
+        confidence=0.9,
+        reason=None,
+        provenance=copy.deepcopy(instrument.provenance),
+    )
+    missing = sorted(set(FUNDAMENTAL_METRICS) - {fact.metric for fact in facts})
+    return TerminalFundamentals(
+        schema_version=TERMINAL_CONTRACT_VERSION,
+        resolution=resolution,
+        facts=facts,
+        requested_metrics=list(FUNDAMENTAL_METRICS),
+        missing_metrics=missing,
+        provenance=TerminalProvenance(
+            source="terminal-fundamentals",
+            provider="tradingview",
+            license="unknown",
+            access_tier="public",
+            query=query,
+            ingestion_time=observed_at,
+            first_known_time=observed_at,
+        ),
     )
 
 

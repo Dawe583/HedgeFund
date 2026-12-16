@@ -138,6 +138,7 @@ export interface ScreenerRow {
   sector: string | null;
   volume: number | null;
   exchange: string | null;
+  terminalInstrumentId?: string | null;
 }
 
 export interface HeatmapCell {

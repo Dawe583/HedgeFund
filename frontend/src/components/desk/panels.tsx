@@ -148,7 +148,10 @@ export function NewsFeed({ symbol }: { symbol?: string }) {
   );
 }
 
-export function ScreenerPanel({ onPick }: { onPick?: (s: string) => void }) {
+export function ScreenerPanel({ onPick, onOpenFundamentals }: {
+  onPick?: (s: string) => void;
+  onOpenFundamentals?: (row: ScreenerRow) => void;
+}) {
   const [sector, setSector] = useState("");
   const [changeMin, setChangeMin] = useState("");
   const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" }>({ key: "changePercent", dir: "desc" });
@@ -200,7 +203,7 @@ export function ScreenerPanel({ onPick }: { onPick?: (s: string) => void }) {
               {(data ?? []).map((r) => (
                 <tr key={r.symbol} className="border-b border-hair/60 hover:bg-surface-2">
                   <td className={tdCls}>
-                    <button className="font-medium underline decoration-hair underline-offset-2 hover:decoration-ink" onClick={() => onPick?.(r.symbol)}>
+                    <button className="font-medium underline decoration-hair underline-offset-2 hover:decoration-ink" onClick={() => { onPick?.(r.symbol); onOpenFundamentals?.(r); }}>
                       {r.symbol}
                     </button>
                   </td>

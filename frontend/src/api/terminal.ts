@@ -2,8 +2,15 @@ import { api } from "./client";
 import type { Schemas } from "./types";
 
 export type TerminalComparison = Schemas["TerminalComparison"];
+export type TerminalFundamentals = Schemas["TerminalFundamentals"];
 
 const comparisonInflight = new Map<string, Promise<TerminalComparison>>();
+
+export function getTerminalFundamentals(symbol: string, exchange?: string | null): Promise<TerminalFundamentals> {
+  return api.get("/api/terminal/fundamentals", {
+    params: { symbol, ...(exchange ? { exchange } : {}) },
+  }).then((response) => response.data as TerminalFundamentals);
+}
 
 export function getTerminalComparison(symbols: string[], base?: string): Promise<TerminalComparison> {
   const key = `${symbols.join(",")}|${base ?? ""}`;

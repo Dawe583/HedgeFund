@@ -3016,6 +3016,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/terminal/fundamentals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Terminal Fundamentals
+         * @description W08: a screener-selected US equity's provider facts with exact lineage.
+         */
+        get: operations["read_terminal_fundamentals_api_terminal_fundamentals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/terminal/geospatial/compare": {
         parameters: {
             query?: never;
@@ -7354,6 +7374,8 @@ export interface components {
             sector?: string;
             /** Symbol */
             symbol: string;
+            /** Terminalinstrumentid */
+            terminalInstrumentId?: string | null;
             /** Volume */
             volume?: number | null;
         };
@@ -9404,6 +9426,25 @@ export interface components {
              * @constant
              */
             synthetic: true;
+        };
+        /**
+         * TerminalFundamentals
+         * @description One resolved instrument's provider facts with explicit gaps.
+         */
+        TerminalFundamentals: {
+            /** Facts */
+            facts: components["schemas"]["FundamentalFact"][];
+            /** Missing Metrics */
+            missing_metrics: string[];
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Requested Metrics */
+            requested_metrics: string[];
+            resolution: components["schemas"]["InstrumentResolution"];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
         };
         /**
          * TerminalMarketReplayPack
@@ -16804,6 +16845,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TerminalFixturePack"];
+                };
+            };
+        };
+    };
+    read_terminal_fundamentals_api_terminal_fundamentals_get: {
+        parameters: {
+            query: {
+                exchange?: string;
+                symbol: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalFundamentals"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

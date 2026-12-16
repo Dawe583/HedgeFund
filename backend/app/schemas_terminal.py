@@ -259,6 +259,28 @@ class FundamentalFact(TerminalContractModel):
         return self
 
 
+class TerminalFundamentals(TerminalContractModel):
+    """One resolved instrument's provider facts with explicit gaps."""
+
+    schema_version: TerminalSchemaVersion
+    resolution: InstrumentResolution
+    facts: list[FundamentalFact] = Field(default_factory=list)
+    requested_metrics: list[str] = Field(min_length=1)
+    missing_metrics: list[str] = Field(default_factory=list)
+    provenance: TerminalProvenance
+
+    @model_validator(mode="after")
+    def verify_fact_identity(self):
+        if self.resolution.instrument is None:
+            raise ValueError("fundamentals need a resolved instrument")
+        instrument_id = self.resolution.instrument.instrument_id
+        if any(fact.instrument_id != instrument_id for fact in self.facts):
+            raise ValueError("fundamental facts must belong to the resolved instrument")
+        if sorted(self.missing_metrics) != sorted(set(self.requested_metrics) - {fact.metric for fact in self.facts}):
+            raise ValueError("missing_metrics must be the requested metrics without facts")
+        return self
+
+
 class MacroSeries(TerminalContractModel):
     schema_version: TerminalSchemaVersion
     series_id: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9:_-]*$")

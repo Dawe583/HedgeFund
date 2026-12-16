@@ -413,7 +413,13 @@ def _market_rows(mkt: str) -> list[dict]:
                     r["marketCap"] = r["marketCap"] / rate
             return rows
         return market._cached("marketscan:eu", 5, scan)
-    return market._cached("marketscan:full", 3, lambda: market._fetch_tv_market_scan(1500))
+    def scan_us():
+        rows = market._fetch_tv_market_scan(1500)
+        for row in rows:
+            row["terminalInstrumentId"] = market.terminal_us_equity_instrument_id(row["symbol"], row.get("exchange"))
+        return rows
+
+    return market._cached("marketscan:full", 3, scan_us)
 
 
 @router.get("/heatmap", response_model=list[sm.MarketRow])

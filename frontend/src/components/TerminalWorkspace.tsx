@@ -23,6 +23,8 @@ import {
 } from "./desk/common";
 import MarketChart from "./desk/MarketChart";
 import TerminalComparisonPanel from "./TerminalComparisonPanel";
+import TerminalFundamentalsPanel from "./TerminalFundamentalsPanel";
+import { targetFromScreenerRow, type FundamentalTarget } from "./terminalFundamentalsState";
 import {
   CryptoPanel,
   EarningsCalendarPanel,
@@ -98,15 +100,16 @@ const DEFAULT_LAYOUT: Layouts = {
     { i: "compare", x: 0, y: 20, w: 9, h: 16 },
     { i: "screener", x: 0, y: 36, w: 6, h: 7 },
     { i: "heatmap", x: 6, y: 36, w: 6, h: 7 },
-    { i: "crypto", x: 0, y: 43, w: 4, h: 5 },
-    { i: "macro", x: 4, y: 43, w: 4, h: 5 },
-    { i: "options", x: 8, y: 43, w: 4, h: 6 },
-    { i: "allocation", x: 0, y: 48, w: 4, h: 5 },
-    { i: "econ", x: 0, y: 53, w: 4, h: 5 },
-    { i: "earnings", x: 4, y: 48, w: 4, h: 5 },
-    { i: "insider", x: 8, y: 48, w: 4, h: 5 },
-    { i: "recap", x: 4, y: 53, w: 4, h: 5 },
-    { i: "sectors", x: 8, y: 53, w: 4, h: 3 },
+    { i: "fundamentals", x: 0, y: 43, w: 12, h: 10 },
+    { i: "crypto", x: 0, y: 53, w: 4, h: 5 },
+    { i: "macro", x: 4, y: 53, w: 4, h: 5 },
+    { i: "options", x: 8, y: 53, w: 4, h: 6 },
+    { i: "allocation", x: 0, y: 58, w: 4, h: 5 },
+    { i: "econ", x: 0, y: 63, w: 4, h: 5 },
+    { i: "earnings", x: 4, y: 58, w: 4, h: 5 },
+    { i: "insider", x: 8, y: 58, w: 4, h: 5 },
+    { i: "recap", x: 4, y: 63, w: 4, h: 5 },
+    { i: "sectors", x: 8, y: 63, w: 4, h: 3 },
   ],
 };
 
@@ -381,6 +384,7 @@ function CommandPalette({
 
 export default function TerminalWorkspace() {
   const [symbol, setSymbol] = useState("AAPL");
+  const [fundamentalTarget, setFundamentalTarget] = useState<FundamentalTarget | null>(null);
   const [layouts, setLayouts] = useState<Layouts>(readLayout);
   const [palette, setPalette] = useState(false);
   const [symbols, setSymbols] = useState<string[]>(() => {
@@ -419,6 +423,14 @@ export default function TerminalWorkspace() {
     }
   }, []);
 
+  const pickScreenerRow = useCallback((row: Parameters<typeof targetFromScreenerRow>[0]) => {
+    setSymbol(row.symbol);
+    setFundamentalTarget(targetFromScreenerRow(row));
+    window.requestAnimationFrame(() => {
+      document.getElementById("terminal-widget-fundamentals")?.scrollIntoView({ block: "nearest" });
+    });
+  }, []);
+
   const widgets: { id: string; title: string; node: ReactNode }[] = [
     { id: "satellite", title: "Satellite evidence", node: <SatellitePanel /> },
     { id: "index", title: "Index tape", node: <IndexTape /> },
@@ -431,7 +443,8 @@ export default function TerminalWorkspace() {
       node: <Watchlist symbols={symbols} onSymbols={setSymbols} onPick={setSymbol} />,
     },
     { id: "news", title: "News", node: <NewsFeed symbol={symbol} /> },
-    { id: "screener", title: "Screener", node: <ScreenerPanel onPick={setSymbol} /> },
+    { id: "screener", title: "Screener", node: <ScreenerPanel onOpenFundamentals={pickScreenerRow} /> },
+    { id: "fundamentals", title: "Fundamentals", node: <TerminalFundamentalsPanel target={fundamentalTarget} /> },
     { id: "heatmap", title: "Heatmap", node: <HeatmapPanel /> },
     { id: "crypto", title: "Crypto", node: <CryptoPanel onPick={setSymbol} /> },
     { id: "macro", title: "Macro", node: <MacroPanel /> },
@@ -496,7 +509,7 @@ export default function TerminalWorkspace() {
           compactType="vertical"
         >
           {widgets.map((widget) => (
-            <div key={widget.id} className="terminal-widget">
+            <div key={widget.id} id={`terminal-widget-${widget.id}`} className="terminal-widget">
               <div className="terminal-drag flex items-center justify-between border-b border-hair bg-tint px-2 py-1 text-[0.6rem] uppercase tracking-[0.12em] text-ink-faint">
                 <span className="truncate">{widget.title}</span>
                 <span aria-hidden="true">⠿</span>

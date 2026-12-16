@@ -70,7 +70,18 @@ def test_mark_fields_long_profit(tmp_path, monkeypatch):
     price, at, upnl = trading_router._mark_fields(_Pos("BTCUSDT", "long", 2.0, 100.0))
     assert price == 110.0
     assert upnl == 20.0  # (110 - 100) x 2 x +1
-    assert at is not None
+    assert at == dt.datetime(2026, 12, 11, 19, tzinfo=dt.UTC)
+
+
+def test_close_time_wins_across_timeframes(tmp_path, monkeypatch):
+    path = _research_db(tmp_path, [
+        ("BTCUSDT", "1m", "2026-12-11 18:58:00", 110.0),  # close knowable at 18:59
+        ("BTCUSDT", "1h", "2026-12-11 18:00:00", 100.0),  # close knowable at 19:00
+    ])
+    monkeypatch.setattr(trading_router, "_RESEARCH_DB", path)
+    price, at, _ = trading_router._mark_fields(_Pos("BTCUSDT", "long", 1.0, 90.0))
+    assert price == 100.0
+    assert at == dt.datetime(2026, 12, 11, 19, tzinfo=dt.UTC)
 
 
 def test_mark_fields_short_profit_when_price_falls(tmp_path, monkeypatch):

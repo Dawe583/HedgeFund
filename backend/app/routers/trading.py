@@ -180,35 +180,44 @@ def _research_db_path() -> Path:
 
 def _latest_mark(symbol: str) -> tuple[float, dt.datetime] | None:
     """The freshest close the research candle store holds for `symbol`, and
-    the bar's open_time. Read-only sqlite, per-position single-row lookup —
-    absence of rows is missing evidence (None), never an invented price.
-    The kernel marks against this same tape at bar close, so the read side
-    reproduces the rails' own arithmetic instead of inventing a parallel one."""
+    the time that close became knowable: the completed bar's close time.
+    Read-only sqlite; absence of rows is missing evidence (None), never an
+    invented price. The kernel marks against this same tape at bar close, so
+    the read side reproduces the rails' own arithmetic instead of inventing a
+    parallel one."""
     research_db = _research_db_path()
     if not research_db.exists():
         return None
     import sqlite3
 
+    from trading.kernel import TIMEFRAME_NS
+
     try:
         conn = sqlite3.connect(f"file:{research_db.as_posix()}?mode=ro", uri=True, timeout=2)
         try:
-            row = conn.execute(
-                "SELECT close, open_time FROM candles WHERE symbol = ? "
-                "ORDER BY open_time DESC LIMIT 1",
-                (symbol,),
-            ).fetchone()
+            marks = []
+            for timeframe, interval_ns in TIMEFRAME_NS.items():
+                row = conn.execute(
+                    "SELECT close, open_time FROM candles WHERE symbol = ? AND timeframe = ? "
+                    "ORDER BY open_time DESC LIMIT 1",
+                    (symbol, timeframe),
+                ).fetchone()
+                if row is not None and row[0] is not None:
+                    close, opened = row
+                    if isinstance(opened, str):
+                        opened = dt.datetime.fromisoformat(opened)
+                    if opened.tzinfo is None:
+                        opened = opened.replace(tzinfo=dt.UTC)
+                    close_time = opened + dt.timedelta(microseconds=interval_ns // 1000)
+                    marks.append((close_time, float(close)))
         finally:
             conn.close()
     except (sqlite3.Error, OSError):
         return None
-    if row is None or row[0] is None:
+    if not marks:
         return None
-    marked_at = row[1]
-    if isinstance(marked_at, str):
-        marked_at = dt.datetime.fromisoformat(marked_at)
-    if marked_at.tzinfo is None:
-        marked_at = marked_at.replace(tzinfo=dt.UTC)
-    return float(row[0]), marked_at
+    close_time, price = max(marks, key=lambda item: item[0])
+    return price, close_time
 
 
 def _mark_fields(row: OpenPosition, paper_now: dt.datetime | None = None) -> tuple[float | None, dt.datetime | None, float | None]:

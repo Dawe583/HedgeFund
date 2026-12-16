@@ -2985,7 +2985,7 @@ export interface paths {
         };
         /**
          * Read Terminal Comparison
-         * @description Align two to five synthetic instruments on the union of observed bars.
+         * @description Align two to five synthetic or replayed real instruments on the union of observed bars.
          */
         get: operations["read_terminal_comparison_api_terminal_comparison_get"];
         put?: never;
@@ -3096,6 +3096,26 @@ export interface paths {
          * @description Resolve one canonical, display or provider spelling without inventing matches.
          */
         get: operations["read_instrument_resolution_api_terminal_instruments_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/replay/hyperliquid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Real Replay
+         * @description The owner-supplied frozen Hyperliquid replay slice used by comparison reads.
+         */
+        get: operations["read_real_replay_api_terminal_replay_hyperliquid_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9386,6 +9406,34 @@ export interface components {
             synthetic: true;
         };
         /**
+         * TerminalMarketReplayPack
+         * @description A small frozen slice of real, sourced market history for offline replay.
+         */
+        TerminalMarketReplayPack: {
+            /** Bar Series */
+            bar_series: components["schemas"]["TerminalBarSeries"][];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Instruments */
+            instruments: components["schemas"]["Instrument"][];
+            /** Replay Pack */
+            replay_pack: string;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            source_dataset: components["schemas"]["TerminalReplaySource"];
+            /**
+             * Synthetic
+             * @constant
+             */
+            synthetic: false;
+        };
+        /**
          * TerminalProvenance
          * @description Shared lineage payload carried by every terminal evidence object.
          */
@@ -9440,6 +9488,18 @@ export interface components {
             parameters: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * TerminalReplaySource
+         * @description The frozen upstream read whose extracted bars are replayed locally.
+         */
+        TerminalReplaySource: {
+            /** Name */
+            name: string;
+            /** Sha256 */
+            sha256: string;
+            /** Urls */
+            urls: string[];
         };
         /**
          * TradingAccountMapping
@@ -16896,6 +16956,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_real_replay_api_terminal_replay_hyperliquid_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalMarketReplayPack"];
                 };
             };
         };

@@ -1,5 +1,5 @@
 export const TERMINAL_COMPARE_KEY = "aurelio-terminal-compare-v1";
-export const DEFAULT_COMPARISON_SYMBOLS = ["SYNTH:INDUSTRIAL", "SYNTH:INDEX", "SYNTH:GOLD"];
+export const DEFAULT_COMPARISON_SYMBOLS = ["SYNTH:INDEX", "SYNTH:GOLD"];
 
 export interface ComparisonSelection {
   symbols: string[];
@@ -10,9 +10,10 @@ export function uniqueComparisonSymbols(symbols: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of symbols) {
-    const symbol = raw.trim().toUpperCase();
-    if (!symbol || seen.has(symbol)) continue;
-    seen.add(symbol);
+    const symbol = raw.trim();
+    const key = symbol.toUpperCase();
+    if (!symbol || seen.has(key)) continue;
+    seen.add(key);
     out.push(symbol);
   }
   return out.slice(0, 5);
@@ -28,7 +29,7 @@ export function normalizeComparisonSelection(value: unknown): ComparisonSelectio
   if (!Array.isArray(candidate.symbols)) return null;
   const symbols = uniqueComparisonSymbols(candidate.symbols.filter((item): item is string => typeof item === "string"));
   if (symbols.length < 2) return null;
-  const rawBase = typeof candidate.base === "string" ? candidate.base.trim().toUpperCase() : null;
+  const rawBase = typeof candidate.base === "string" ? candidate.base.trim() : null;
   return { symbols, base: rawBase && symbols.includes(rawBase) ? rawBase : null };
 }
 
@@ -38,7 +39,7 @@ export function comparisonSelectionFromSearch(search: string): ComparisonSelecti
   if (!value) return null;
   const symbols = uniqueComparisonSymbols(value.split(","));
   if (symbols.length < 2) return null;
-  const rawBase = params.get("compare_base")?.trim().toUpperCase() ?? null;
+  const rawBase = params.get("compare_base")?.trim() ?? null;
   return { symbols, base: rawBase && symbols.includes(rawBase) ? rawBase : null };
 }
 

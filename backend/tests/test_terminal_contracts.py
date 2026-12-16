@@ -169,6 +169,7 @@ def test_openapi_carries_the_terminal_models_for_generated_browser_types(client)
         "InstrumentResolution",
         "TerminalComparison",
         "AlignedComparisonSeries",
+        "TerminalMarketReplayPack",
     ):
         assert name in schemas
 

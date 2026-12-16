@@ -1,10 +1,10 @@
 """Read-only terminal evidence surface.
 
 T0 exposes the frozen synthetic fixture pack. T1 adds canonical identity
-resolution and an honestly aligned synthetic comparison read model; T2 adds
-read-only geospatial scene catalogue/render endpoints. No provider network read
-happens in the comparison path; absent bars stay unknown instead of becoming
-invented intersections.
+resolution and an honestly aligned comparison read model over that pack plus a
+frozen real Hyperliquid replay slice; T2 adds read-only geospatial scene
+catalogue/render endpoints. No provider network read happens in the comparison
+path; absent bars stay unknown instead of becoming invented intersections.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import datetime as dt
 import hashlib
 import json
 import math
+import os
 import statistics
 from pathlib import Path
 from typing import Iterable
@@ -39,6 +40,7 @@ from app.schemas_terminal import (
     TerminalBarSeries,
     TerminalComparison,
     TerminalFixturePack,
+    TerminalMarketReplayPack,
     TerminalProvenance,
     TerminalQuery,
 )
@@ -48,27 +50,58 @@ router = APIRouter(tags=["terminal"])
 FIXTURE_PATH = (
     Path(__file__).resolve().parents[3] / "fixtures" / "terminal" / "t0-contracts.json"
 )
+REAL_REPLAY_PATH = (
+    Path(__file__).resolve().parents[3] / "fixtures" / "terminal" / "hyperliquid-real-replay.local.json"
+)
 
 
 def load_fixture_pack() -> TerminalFixturePack:
     return TerminalFixturePack.model_validate(json.loads(FIXTURE_PATH.read_text(encoding="utf-8")))
 
 
-def resolver_provenance(pack: TerminalFixturePack, endpoint: str, parameters: dict) -> TerminalProvenance:
-    provenance = copy.deepcopy(pack.instruments[0].provenance)
-    provenance.source = "terminal-fixture-resolver"
-    provenance.query = TerminalQuery(endpoint=endpoint, parameters=parameters)
-    return provenance
+def _owner_replay_path(env_var: str, default: Path) -> Path:
+    return Path(os.getenv(env_var, str(default))).expanduser()
+
+
+def load_real_replay() -> TerminalMarketReplayPack | None:
+    path = _owner_replay_path("TERMINAL_MARKET_REPLAY_PATH", REAL_REPLAY_PATH)
+    if not path.exists():
+        return None
+    return TerminalMarketReplayPack.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+def load_universe() -> tuple[list[Instrument], list[TerminalBarSeries]]:
+    pack = load_fixture_pack()
+    replay = load_real_replay()
+    if replay is None:
+        return pack.instruments, pack.bar_series
+    return [*pack.instruments, *replay.instruments], [*pack.bar_series, *replay.bar_series]
+
+
+def replay_pack_name(replay) -> str | None:
+    return replay.replay_pack if replay is not None else None
+
+def resolver_read_provenance(endpoint: str, parameters: dict) -> TerminalProvenance:
+    now = dt.datetime.now(dt.timezone.utc)
+    return TerminalProvenance(
+        source="terminal-identity-resolver",
+        provider="terminal",
+        license="not-applicable",
+        access_tier="public",
+        query=TerminalQuery(endpoint=endpoint, parameters=parameters),
+        ingestion_time=now,
+        first_known_time=now,
+    )
 
 
 def normalize_spelling(value: str) -> str:
     return "".join(value.upper().split())
 
 
-def exact_matches(pack: TerminalFixturePack, query: str) -> list[tuple[Instrument, ProviderSymbol | None, float]]:
+def exact_matches(instruments: list[Instrument], query: str) -> list[tuple[Instrument, ProviderSymbol | None, float]]:
     wanted = normalize_spelling(query)
     matches: list[tuple[Instrument, ProviderSymbol | None, float]] = []
-    for instrument in pack.instruments:
+    for instrument in instruments:
         confidence = instrument.identity_confidence
         matched_symbol: ProviderSymbol | None = None
         direct_match = wanted in {
@@ -92,15 +125,15 @@ def exact_matches(pack: TerminalFixturePack, query: str) -> list[tuple[Instrumen
     return matches
 
 
-def resolve_instrument(pack: TerminalFixturePack, query: str) -> InstrumentResolution:
-    endpoint = "fixture://terminal/t1/identity-resolution"
+def resolve_instrument(instruments: list[Instrument], query: str) -> InstrumentResolution:
+    endpoint = "terminal://t1/identity-resolution"
     parameters = {"query": query}
-    matches = exact_matches(pack, query)
-    provenance = resolver_provenance(pack, endpoint, parameters)
+    matches = exact_matches(instruments, query)
+    provenance = resolver_read_provenance(endpoint, parameters)
     if len(matches) == 1:
         instrument, matched_symbol, confidence = matches[0]
         provenance = copy.deepcopy(instrument.provenance)
-        provenance.source = "terminal-fixture-resolver"
+        provenance.source = "terminal-identity-resolver"
         provenance.query = TerminalQuery(endpoint=endpoint, parameters=parameters)
         return InstrumentResolution(
             schema_version=TERMINAL_CONTRACT_VERSION,
@@ -207,6 +240,37 @@ def align_series(series: TerminalBarSeries, times: Iterable[dt.datetime]) -> Ali
     )
 
 
+def comparison_read_provenance(
+    inputs: list[TerminalBarSeries], endpoint: str, parameters: dict
+) -> TerminalProvenance:
+    provenances = [series.provenance for series in inputs]
+
+    def shared(values: list[str]) -> str:
+        return values[0] if all(value == values[0] for value in values) else "mixed"
+
+    def optional_time(name: str):
+        values = [getattr(provenance, name) for provenance in provenances]
+        return max(values) if all(value is not None for value in values) else None
+
+    revisions = [provenance.revision for provenance in provenances]
+    revision_times = [provenance.revision_time for provenance in provenances]
+    return TerminalProvenance(
+        source="terminal-comparison",
+        provider=shared([provenance.provider for provenance in provenances]),
+        license=shared([provenance.license for provenance in provenances]),
+        access_tier=provenances[0].access_tier
+        if all(provenance.access_tier == provenances[0].access_tier for provenance in provenances)
+        else "unknown",
+        query=TerminalQuery(endpoint=endpoint, parameters=parameters),
+        revision=revisions[0] if all(value == revisions[0] for value in revisions) else None,
+        publication_time=optional_time("publication_time"),
+        availability_time=optional_time("availability_time"),
+        ingestion_time=max(provenance.ingestion_time for provenance in provenances),
+        first_known_time=max(provenance.first_known_time for provenance in provenances),
+        revision_time=revision_times[0] if all(value == revision_times[0] for value in revision_times) else None,
+    )
+
+
 @router.get("/api/terminal/contracts/t0-fixture", response_model=TerminalFixturePack)
 async def read_t0_fixture() -> TerminalFixturePack:
     """The synthetic public-CI fixture pack, exactly as committed."""
@@ -261,10 +325,23 @@ def render_scene_window(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(content=payload, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=300"})
 
+@router.get("/api/terminal/replay/hyperliquid", response_model=TerminalMarketReplayPack)
+async def read_real_replay() -> TerminalMarketReplayPack:
+    """The owner-supplied frozen Hyperliquid replay slice used by comparison reads."""
+    replay = load_real_replay()
+    if replay is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Hyperliquid replay is not configured; set TERMINAL_MARKET_REPLAY_PATH to owner-supplied local data",
+        )
+    return replay
+
+
 @router.get("/api/terminal/instruments/resolve", response_model=InstrumentResolution)
 async def read_instrument_resolution(q: str = Query(min_length=1)) -> InstrumentResolution:
     """Resolve one canonical, display or provider spelling without inventing matches."""
-    return resolve_instrument(load_fixture_pack(), q)
+    instruments, _bar_series = load_universe()
+    return resolve_instrument(instruments, q)
 
 
 @router.get("/api/terminal/comparison", response_model=TerminalComparison)
@@ -272,8 +349,8 @@ async def read_terminal_comparison(
     symbols: str = Query(min_length=1, description="Comma-separated canonical or provider spellings"),
     base: str | None = Query(default=None),
 ) -> TerminalComparison:
-    """Align two to five synthetic instruments on the union of observed bars."""
-    pack = load_fixture_pack()
+    """Align two to five synthetic or replayed real instruments on the union of observed bars."""
+    universe_instruments, universe_bar_series = load_universe()
     spellings = []
     seen_spellings = set()
     for part in symbols.split(","):
@@ -282,7 +359,7 @@ async def read_terminal_comparison(
         if spelling and key not in seen_spellings:
             seen_spellings.add(key)
             spellings.append(spelling)
-    all_resolutions = [resolve_instrument(pack, spelling) for spelling in spellings]
+    all_resolutions = [resolve_instrument(universe_instruments, spelling) for spelling in spellings]
     unresolved = [resolution.query for resolution in all_resolutions if resolution.status != "resolved"]
     if unresolved:
         raise HTTPException(status_code=422, detail=f"Unresolved instrument spelling(s): {', '.join(unresolved)}")
@@ -301,14 +378,14 @@ async def read_terminal_comparison(
     resolved_ids = [instrument.instrument_id for instrument in instruments]
     base_id = None
     if base:
-        base_resolution = resolve_instrument(pack, base)
+        base_resolution = resolve_instrument(universe_instruments, base)
         if base_resolution.status != "resolved" or base_resolution.instrument is None:
             raise HTTPException(status_code=422, detail="The base instrument spelling is unresolved.")
         base_id = base_resolution.instrument.instrument_id
         if base_id not in resolved_ids:
             raise HTTPException(status_code=422, detail="The base instrument must be a comparison member.")
 
-    bar_series = {series.instrument_id: series for series in pack.bar_series}
+    bar_series = {series.instrument_id: series for series in universe_bar_series}
     missing_series = [instrument_id for instrument_id in resolved_ids if instrument_id not in bar_series]
     if missing_series:
         raise HTTPException(status_code=422, detail=f"No bar series for: {', '.join(missing_series)}")
@@ -317,9 +394,16 @@ async def read_terminal_comparison(
     aligned = [align_series(bar_series[instrument_id], times) for instrument_id in resolved_ids]
 
     digest = hashlib.sha256(("|".join(resolved_ids) + "|base:" + (base_id or "")).encode("utf-8")).hexdigest()[:12]
-    endpoint = "fixture://terminal/t1/comparison"
-    parameters = {"symbols": symbols, "base": base}
-    provenance = resolver_provenance(pack, endpoint, parameters)
+    endpoint = "terminal://t1/comparison"
+    parameters = {
+        "symbols": symbols,
+        "base": base,
+        "fixture_pack": "terminal-t0-v1",
+        "market_replay": replay_pack_name(load_real_replay()),
+    }
+    provenance = comparison_read_provenance(
+        [bar_series[instrument_id] for instrument_id in resolved_ids], endpoint, parameters
+    )
     comparison_set = ComparisonSet(
         schema_version=TERMINAL_CONTRACT_VERSION,
         comparison_set_id=f"comparison:{digest}",

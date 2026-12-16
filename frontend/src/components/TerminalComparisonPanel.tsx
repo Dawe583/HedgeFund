@@ -235,7 +235,7 @@ export default function TerminalComparisonPanel() {
 
               <div className="grid gap-2 border-t border-hair pt-2 text-[0.68rem] text-ink-faint sm:grid-cols-2">
                 <p>
-                  Source {data.provenance.source} · provider {data.provenance.provider} · {data.provenance.license}
+                  Source {data.provenance.source} · provider {data.provenance.provider} · license {data.provenance.license}
                 </p>
                 <p className="sm:text-right">
                   ingested {day(data.provenance.ingestion_time)} · first known {day(data.provenance.first_known_time)}

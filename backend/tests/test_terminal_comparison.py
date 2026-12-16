@@ -146,3 +146,38 @@ def test_fixture_pack_carries_sorted_complete_input_bars(client):
         "2026-12-04T21:00:00Z",
         "2026-12-05T21:00:00Z",
     ]
+
+
+def test_owner_market_replay_is_optional_and_loads_local_data(client, tmp_path, monkeypatch):
+    monkeypatch.delenv("TERMINAL_MARKET_REPLAY_PATH", raising=False)
+    missing = client.get("/api/terminal/replay/hyperliquid")
+    assert missing.status_code == 503
+    assert "owner-supplied local data" in missing.json()["detail"]
+    assert client.get("/api/terminal/instruments/resolve", params={"q": "OWNER:INDEX"}).json()["status"] == "unknown"
+
+    from terminal_owner_replay import write_owner_replays
+
+    market_path, _ = write_owner_replays(tmp_path)
+    monkeypatch.setenv("TERMINAL_MARKET_REPLAY_PATH", str(market_path))
+    payload = json.loads(market_path.read_text(encoding="utf-8"))
+    response = client.get("/api/terminal/replay/hyperliquid")
+    assert response.status_code == 200
+    assert response.json() == payload
+
+    resolved = client.get("/api/terminal/instruments/resolve", params={"q": "OWNER:INDEX"}).json()
+    assert resolved["status"] == "resolved"
+    assert resolved["instrument"]["instrument_id"] == "instrument:owner-index"
+
+    comparison = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "OWNER:INDUSTRIAL,OWNER:INDEX", "base": "OWNER:INDEX"},
+    )
+    assert comparison.status_code == 200
+    body = comparison.json()
+    assert body["comparison_set"]["instrument_ids"] == [
+        "instrument:owner-industrial",
+        "instrument:owner-index",
+    ]
+    assert len(body["series"]) == 2
+    assert all(item["points"] for item in body["series"])
+    assert all(item["metrics"]["total_return"] is not None for item in body["series"])

@@ -203,6 +203,34 @@ class TerminalComparison(TerminalContractModel):
     provenance: TerminalProvenance
 
 
+class TerminalReplaySource(TerminalContractModel):
+    """The frozen upstream read whose extracted bars are replayed locally."""
+
+    name: str = Field(min_length=1)
+    urls: list[str] = Field(min_length=1)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class TerminalMarketReplayPack(TerminalContractModel):
+    """A small frozen slice of real, sourced market history for offline replay."""
+
+    schema_version: TerminalSchemaVersion
+    replay_pack: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9:_-]*$")
+    generated_at: AwareDatetime
+    synthetic: Literal[False]
+    source_dataset: TerminalReplaySource
+    instruments: list[Instrument] = Field(min_length=1)
+    bar_series: list[TerminalBarSeries] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def verify_references(self):
+        instrument_ids = {instrument.instrument_id for instrument in self.instruments}
+        for bars in self.bar_series:
+            if bars.instrument_id not in instrument_ids:
+                raise ValueError(f"bar series references unknown instrument {bars.instrument_id}")
+        return self
+
+
 class FundamentalFact(TerminalContractModel):
     schema_version: TerminalSchemaVersion
     fact_id: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9:_-]*$")

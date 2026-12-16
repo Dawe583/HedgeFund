@@ -4,23 +4,28 @@ import {
   comparisonChartRows,
   comparisonSelectionFromSearch,
   comparisonUrl,
+  defaultComparisonSelection,
   normalizeComparisonSelection,
   uniqueComparisonSymbols,
 } from "../src/components/terminalComparisonState.ts";
 
-test("comparison symbols are normalized unique and capped at five", () => {
+test("comparison symbols dedupe case-insensitively without rewriting provider spelling", () => {
   assert.deepEqual(
     uniqueComparisonSymbols([" synth:index ", "SYNTH:INDEX", "synth:gold", "a", "b", "c", "d"]),
-    ["SYNTH:INDEX", "SYNTH:GOLD", "A", "B", "C"],
+    ["synth:index", "synth:gold", "a", "b", "c"],
   );
 });
 
-test("comparison deep links carry membership and base instrument", () => {
-  const selection = comparisonSelectionFromSearch("?compare=synth:index,synth:gold&compare_base=synth:gold");
-  assert.deepEqual(selection, { symbols: ["SYNTH:INDEX", "SYNTH:GOLD"], base: "SYNTH:GOLD" });
+test("the default comparison uses only the public synthetic fixture", () => {
+  assert.deepEqual(defaultComparisonSelection(), { symbols: ["SYNTH:INDEX", "SYNTH:GOLD"], base: "SYNTH:INDEX" });
+});
+
+test("comparison deep links carry membership and case-sensitive base instrument", () => {
+  const selection = comparisonSelectionFromSearch("?compare=xyz:SP500,xyz:GOLD&compare_base=xyz:GOLD");
+  assert.deepEqual(selection, { symbols: ["xyz:SP500", "xyz:GOLD"], base: "xyz:GOLD" });
 
   const url = comparisonUrl(new URL("https://example.test/terminal?x=1#board"), selection!);
-  assert.equal(url, "/terminal?x=1&tab=terminal&compare=SYNTH%3AINDEX%2CSYNTH%3AGOLD&compare_base=SYNTH%3AGOLD#board");
+  assert.equal(url, "/terminal?x=1&tab=terminal&compare=xyz%3ASP500%2Cxyz%3AGOLD&compare_base=xyz%3AGOLD#board");
   assert.deepEqual(comparisonSelectionFromSearch(new URL(`https://example.test${url}`).search), selection);
 });
 

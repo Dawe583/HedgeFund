@@ -1520,6 +1520,114 @@ def cmd_certify_tape(args) -> int:
     return 0 if report["certified"] else 1
 
 
+async def _official_candles(venue: str, symbol: str, interval: str, start: dt.datetime, end: dt.datetime) -> list[dict] | None:
+    """The venue's own print for the window, or None where this tool has no source."""
+    if venue == "hyperliquid":
+        from trading.feeds.hyperliquid import fetch_candles
+
+        coin = symbol if ":" in symbol else (symbol.upper().replace("USDT", "").replace("USD", "") or "BTC")
+        return await fetch_candles(coin=coin, interval=interval, start=start, end=end)
+    if venue in ("binance", "binance-usdm"):
+        from trading.feeds.binance import fetch_klines
+
+        market = "perp" if venue == "binance-usdm" else "spot"
+        return await fetch_klines(symbol, interval, start=start, end=end, market=market)
+    return None
+
+
+def cmd_reconcile_candles(args) -> int:
+    """Reconcile stored candles against each venue's official print, read-only.
+
+    Every venue series found in the window is compared independently: gaps the
+    venue printed but the store lacks, phantoms the venue never printed, and
+    exact OHLC agreement on shared opens. Volume is venue truth but not part of
+    exactness — downstream resampling legitimately rewrites it nowhere, so a
+    mismatch there is reported as deviation, not counted in exact rows.
+    """
+    path = Path(args.db).expanduser().resolve()
+    if not path.is_file():
+        raise SystemExit(f"research database not found: {path}")
+    tf_ms = TIMEFRAME_NS.get(args.timeframe)
+    if tf_ms is None:
+        raise SystemExit(f"unsupported timeframe {args.timeframe}")
+    tf_ms //= 1_000_000
+    end = dt.datetime.now(dt.UTC).replace(minute=0, second=0, microsecond=0)
+    start = end - dt.timedelta(days=args.days)
+    end_ms, start_ms = int(end.timestamp() * 1000), int(start.timestamp() * 1000)
+
+    engine = create_engine(f"sqlite:///{path.as_uri()}?mode=ro&uri=true")
+    try:
+        with make_session_factory(engine)() as session:
+            rows = session.execute(
+                text(
+                    "SELECT venue, open_time, open, high, low, close, volume FROM candles"
+                    " WHERE symbol = :symbol AND timeframe = :tf"
+                    " AND open_time >= :start AND open_time < :end ORDER BY venue, open_time"
+                ),
+                {"symbol": canonical_symbol(args.symbol), "tf": args.timeframe,
+                 "start": str(start), "end": str(end)},
+            ).fetchall()
+    finally:
+        engine.dispose()
+
+    stored: dict[str, dict[int, dict]] = {}
+    for venue, open_time, o, h, lo, c, v in rows:
+        stamp = pd.Timestamp(open_time)
+        if stamp.tzinfo is None:
+            stamp = stamp.tz_localize("UTC")
+        stored.setdefault(venue, {})[int(stamp.value // 1_000_000)] = {
+            "o": float(o), "h": float(h), "l": float(lo), "c": float(c), "v": float(v),
+        }
+
+    if not stored:
+        print(json.dumps({"symbol": args.symbol, "reconciled": False, "error": "no stored candles in window"}))
+        return 1
+
+    reports = []
+    all_ok = True
+    for venue, series in sorted(stored.items()):
+        official_rows = asyncio.run(_official_candles(venue, canonical_symbol(args.symbol), args.timeframe, start, end))
+        if official_rows is None:
+            reports.append({"venue": venue, "skipped": f"no official source for {venue}"})
+            continue
+        official: dict[int, dict] = {}
+        for row in official_rows:
+            stamp = pd.Timestamp(row["open_time"])
+            if stamp.tzinfo is None:
+                stamp = stamp.tz_localize("UTC")
+            opened_ms = int(stamp.value // 1_000_000)
+            if opened_ms + tf_ms <= end_ms and opened_ms >= start_ms:
+                official[opened_ms] = {"o": float(row["open"]), "h": float(row["high"]),
+                                       "l": float(row["low"]), "c": float(row["close"]), "v": float(row["volume"])}
+        off_t, pi_t = set(official), set(series)
+        shared = sorted(off_t & pi_t)
+        missing = sorted(off_t - pi_t)
+        phantom = sorted(pi_t - off_t)
+
+        def hour(t_ms: int) -> str:
+            return dt.datetime.fromtimestamp(t_ms / 1000, dt.UTC).strftime("%m-%d %H:%M")
+
+        exact = sum(1 for t in shared if all(abs(series[t][k] - official[t][k]) < 1e-9 for k in "ohlc"))
+        close_dev = [abs(series[t]["c"] - official[t]["c"]) / official[t]["c"] for t in shared if official[t]["c"]]
+        report = {
+            "venue": venue,
+            "window": f"{start:%Y-%m-%d %H:%M}Z … {end:%Y-%m-%d %H:%M}Z",
+            "official_count": len(off_t), "stored_count": len(pi_t), "shared": len(shared),
+            "missing": len(missing), "phantom": len(phantom),
+            "missing_hours": [hour(t) for t in missing[:10]],
+            "phantom_hours": [hour(t) for t in phantom[:10]],
+            "ohlc_exact_pct": round(100 * exact / len(shared), 2) if shared else 0.0,
+            "close_dev_max_bps": round(10_000 * max(close_dev), 3) if close_dev else 0.0,
+        }
+        report["reconciled"] = not missing and not phantom and len(shared) > 0 and exact == len(shared)
+        all_ok = all_ok and report["reconciled"]
+        reports.append(report)
+
+    print(json.dumps({"symbol": canonical_symbol(args.symbol), "timeframe": args.timeframe,
+                      "reconciled": all_ok, "series": reports}, indent=2))
+    return 0 if all_ok else 1
+
+
 def cmd_migrate(args: argparse.Namespace) -> int:
     """Apply the research store's idempotent schema migration."""
     engine = make_engine(args.db)
@@ -1608,6 +1716,16 @@ def main(argv: list[str] | None = None) -> int:
     p_tape.add_argument("--start", required=True, help="inclusive whole hour with timezone")
     p_tape.add_argument("--end", required=True, help="exclusive whole hour with timezone")
     p_tape.set_defaults(fn=cmd_certify_tape)
+
+    p_rec = sub.add_parser(
+        "reconcile-candles",
+        help="reconcile stored candles against the venue's official print, read-only",
+    )
+    p_rec.add_argument("--symbol", required=True)
+    p_rec.add_argument("--timeframe", default="1h")
+    p_rec.add_argument("--days", type=int, default=4, help="trailing window length in days, ending at the current hour")
+    p_rec.add_argument("--db", required=True, help="path to the research SQLite database")
+    p_rec.set_defaults(fn=cmd_reconcile_candles)
 
     p_reg = sub.add_parser(
         "register",

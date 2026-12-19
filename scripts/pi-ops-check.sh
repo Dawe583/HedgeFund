@@ -162,12 +162,30 @@ if command -v vcgencmd >/dev/null 2>&1; then
     warn "vcgencmd present but get_throttled returned nothing — throttling state unknown"
   else
     throttled=$(( thr ))
+    # The sticky high bits never clear until reboot, so their standing
+    # presence carries no information — after a single brownout the check
+    # would warn forever. What matters is the mask GROWING since the last
+    # check: a new event. First run baselines silently; a rebooted Pi (mask
+    # back to zero) is a new baseline, not an event.
+    sticky=$(( throttled & 0xf0000 ))
+    state_dir="$HOME/.local/state/hedgefund"
+    mkdir -p "$state_dir" 2>/dev/null
+    state_file="$state_dir/ops-check-throttled.state"
+    prev=$(cat "$state_file" 2>/dev/null)
+    case "$prev" in ''|*[!0-9]*) prev="" ;; esac
+    new_event=0
+    if [ -n "$prev" ] && [ $(( sticky & ~prev )) -ne 0 ]; then
+      new_event=1
+    fi
+    echo "$sticky" > "$state_file" 2>/dev/null || true
     if [ $(( throttled & 0x1 )) -ne 0 ]; then
       critf "under-voltage RIGHT NOW (throttled=$thr) — check the power supply; this is how cards die"
     elif [ $(( throttled & 0x4 )) -ne 0 ]; then
       warn "currently throttled (throttled=$thr, temp=${temp:-?}C)"
-    elif [ $(( throttled & 0x70000 )) -ne 0 ]; then
-      warn "throttled or under-voltage since boot (throttled=$thr, temp=${temp:-?}C) — worth a look, not an alarm"
+    elif [ "$new_event" = 1 ]; then
+      warn "NEW throttled/under-voltage event since the last check (throttled=$thr, temp=${temp:-?}C) — worth a look, not an alarm"
+    elif [ "$sticky" -ne 0 ]; then
+      log "ok: temp ${temp:-?}C, historical throttle bits unchanged since the last check ($thr)"
     else
       log "ok: temp ${temp:-?}C, not throttled"
     fi

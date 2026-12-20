@@ -44,6 +44,11 @@ def _rows(path: Path) -> list[tuple]:
 def source(tmp_path, monkeypatch) -> Path:
     db = tmp_path / "live.db"
     _make_db(db)
+    # The backup contract is a WAL database (design hedge-fund-os.md §3).
+    # In rollback mode this nonstop commit loop measures lock starvation,
+    # not the consistency property pinned here.
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
     monkeypatch.setattr(database, "DATABASE_URL", f"sqlite:///{db}")
     return db
 
@@ -96,7 +101,8 @@ def test_what_lands_is_one_commits_state_not_a_smear(source, tmp_path):
     thread.join(timeout=5)
 
     ids = [row[0] for row in _rows(target)]
-    assert ids == sorted(ids)  # one transaction's ordering, not interleaved commits
+    written = len(ids) - 10
+    assert ids == list(range(10)) + list(range(100, 100 + written))  # a prefix, never a mixture
 
 
 def test_a_source_that_is_not_a_file_is_refused(tmp_path, monkeypatch):

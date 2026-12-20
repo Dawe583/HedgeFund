@@ -149,6 +149,19 @@ def metrics() -> dict:
     return {**live.metrics.summary(), "budget": live.budget.summary()}
 
 
+@router.get("/quality")
+def quality() -> dict:
+    """What each model cost and how fast it answered, beside how well it scored.
+
+    `scaledown.metrics.quality_by_model` reads the call log and the eval rows
+    `OPS_DB` names, both `mode=ro`: a table nobody wrote yet is `null`, not a
+    zero, and neither file is created by being asked about.
+    """
+    from scaledown.metrics import quality_by_model
+
+    return quality_by_model(OPS_DB)
+
+
 @router.get("/tasks")
 def tasks(limit: int = Query(50, ge=1, le=500)) -> dict:
     """The most recent calls, newest first. No prompts, no payloads, no keys."""

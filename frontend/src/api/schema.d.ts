@@ -2624,6 +2624,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/scaledown/quality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Quality
+         * @description What each model cost and how fast it answered, beside how well it scored.
+         *
+         *     `scaledown.metrics.quality_by_model` reads the call log and the eval rows
+         *     `OPS_DB` names, both `mode=ro`: a table nobody wrote yet is `null`, not a
+         *     zero, and neither file is created by being asked about.
+         */
+        get: operations["quality_api_scaledown_quality_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/scaledown/research": {
         parameters: {
             query?: never;
@@ -15298,6 +15322,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    quality_api_scaledown_quality_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

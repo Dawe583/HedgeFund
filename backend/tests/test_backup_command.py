@@ -75,6 +75,10 @@ def test_what_lands_is_one_commits_state_not_a_smear(source, tmp_path):
     # A writer committing row after row while the copy runs: the copy is a
     # state some commit left, so its rows are a prefix of the writer's — every
     # id the writer wrote in one order, never a mixture the file never held.
+    # WAL is the deployment contract (design hedge-fund-os.md §3); rollback
+    # mode makes this nonstop commit loop measure lock starvation instead.
+    with closing(sqlite3.connect(source)) as conn:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
     stop = threading.Event()
 
     def writer():
@@ -96,7 +100,8 @@ def test_what_lands_is_one_commits_state_not_a_smear(source, tmp_path):
     thread.join(timeout=5)
 
     ids = [row[0] for row in _rows(target)]
-    assert ids == sorted(ids)  # one transaction's ordering, not interleaved commits
+    written = len(ids) - 10
+    assert ids == list(range(10)) + list(range(100, 100 + written))  # a prefix, never a mixture
 
 
 def test_a_source_that_is_not_a_file_is_refused(tmp_path, monkeypatch):

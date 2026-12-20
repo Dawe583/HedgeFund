@@ -3070,6 +3070,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/terminal/geospatial/market-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Link Scene To Market
+         * @description Join a verified public catalog scene to sourced market bars, leaving gaps unknown.
+         */
+        get: operations["link_scene_to_market_api_terminal_geospatial_market_link_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/terminal/geospatial/places": {
         parameters: {
             query?: never;
@@ -9048,6 +9068,51 @@ export interface components {
             unavailable_reason?: string | null;
             /** Warnings */
             warnings?: string[];
+        };
+        /**
+         * SceneMarketLink
+         * @description A descriptive juxtaposition of public scene timing and public market history.
+         */
+        SceneMarketLink: {
+            /**
+             * Coverage Status
+             * @enum {string}
+             */
+            coverage_status: "complete" | "partial" | "unavailable";
+            instrument: components["schemas"]["Instrument"];
+            /** Points */
+            points: components["schemas"]["AlignedComparisonPoint"][];
+            provenance: components["schemas"]["TerminalProvenance"];
+            resolution: components["schemas"]["InstrumentResolution"];
+            scene: components["schemas"]["SceneRecord"];
+            timing: components["schemas"]["SceneMarketTiming"];
+            /** Unknown Times */
+            unknown_times?: string[];
+            /** Warnings */
+            warnings?: string[];
+            /**
+             * Window End
+             * Format: date-time
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
+        };
+        /**
+         * SceneMarketTiming
+         * @description Session-level market bars around the distinct scene knowledge times.
+         *
+         *     Daily bars describe a trading session, not a price known inside the scene's
+         *     observation minute.
+         */
+        SceneMarketTiming: {
+            next_session_bar_observation?: components["schemas"]["ComparisonBar"] | null;
+            next_session_bar_publication?: components["schemas"]["ComparisonBar"] | null;
+            prior_session_bar_observation?: components["schemas"]["ComparisonBar"] | null;
+            prior_session_bar_publication?: components["schemas"]["ComparisonBar"] | null;
         };
         /** SceneRecord */
         SceneRecord: {
@@ -17073,6 +17138,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GeocodeResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_scene_to_market_api_terminal_geospatial_market_link_get: {
+        parameters: {
+            query: {
+                bbox?: string | null;
+                date_from: string;
+                date_to: string;
+                item_id: string;
+                name?: string | null;
+                place_id?: string;
+                symbol: string;
+                window_days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneMarketLink"];
                 };
             };
             /** @description Validation Error */

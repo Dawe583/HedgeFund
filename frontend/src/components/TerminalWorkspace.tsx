@@ -10,6 +10,7 @@ import { Responsive, WidthProvider, type Layouts } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
 import { getQuotes, searchSymbols, type Quote, type SearchHit } from "../api/market";
+import { compareScenes, getPlaces, getScenes, sceneImage, type GeoPlace, type SceneRecord } from "../api/geospatial";
 import { btnClass, inputClass } from "./ui";
 import { Body, Panel } from "./desk/Panel";
 import {
@@ -39,34 +40,77 @@ import {
 } from "./desk/panels";
 
 const ResponsiveGrid = WidthProvider(Responsive);
-const LAYOUT_KEY = "aurelio-terminal-layout-v1";
+const LAYOUT_KEY = "aurelio-terminal-layout-v2";
+const PREVIOUS_LAYOUT_KEY = "aurelio-terminal-layout-v1";
 const WATCHLIST_KEY = "aurelio-terminal-watchlist-v1";
 const DEFAULT_WATCHLIST = ["AAPL", "MSFT", "NVDA", "BTC-USD", "ETH-USD"];
 
+function SatellitePanel() {
+  const [from, setFrom] = useState("2026-11-01");
+  const [to, setTo] = useState("2026-12-15");
+  const [beforeDate, setBeforeDate] = useState("2026-11-01");
+  const [afterDate, setAfterDate] = useState("2026-12-15");
+  const [places, setPlaces] = useState<GeoPlace[]>([]);
+  const [placeId, setPlaceId] = useState("place:rotterdam-port");
+  const [scenes, setScenes] = useState<SceneRecord[]>([]);
+  const [selected, setSelected] = useState<SceneRecord | null>(null);
+  const [comparison, setComparison] = useState<{ before: SceneRecord | null; after: SceneRecord | null; warnings: string[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [overlay, setOverlay] = useState("visual");
+  const place = places.find((item) => item.place_id === placeId) ?? null;
+  const bbox = place?.bbox ?? [4.3, 51.8, 4.6, 52.0] as [number, number, number, number];
+  const load = useCallback(() => getScenes(placeId, from, to).then((result) => { setScenes(result.scenes); setSelected([...result.scenes].sort((a, b) => (a.cloud_fraction ?? 1) - (b.cloud_fraction ?? 1))[0] ?? null); setError(result.unavailable_reason); }).catch(() => setError("Earth Search is unavailable.")), [placeId, from, to]);
+  useEffect(() => { getPlaces().then(setPlaces).catch(() => setError("The AOI registry is unavailable.")); }, []);
+  useEffect(() => { setSelected(null); setComparison(null); }, [placeId]);
+  useEffect(() => { void load(); }, [load]);
+  const compare = () => compareScenes(placeId, beforeDate, afterDate).then((result) => { setComparison(result); setError(null); }).catch(() => setError("Comparison is unavailable."));
+  return <Panel title="Satellite evidence" note="Sentinel-2 · Earth Search v1">
+    <div className="flex flex-wrap gap-2 border-b border-hair px-3 py-2 text-xs">
+      <label>Place <select aria-label="Satellite place" className={inputClass + " ml-1 py-1 text-xs"} value={placeId} onChange={(e) => setPlaceId(e.target.value)}>{places.map((item) => <option key={item.place_id} value={item.place_id}>{item.name}</option>)}</select></label>
+      <label>From <input className={inputClass + " ml-1 py-1 text-xs"} type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+      <label>To <input className={inputClass + " ml-1 py-1 text-xs"} type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+      <button className={btnClass + " px-2 py-1 text-xs"} onClick={load}>Load scenes</button>
+      <span className="ml-2 font-medium">Compare</span>
+      <input aria-label="Comparison start date" className={inputClass + " py-1 text-xs"} type="date" value={beforeDate} onChange={(e) => setBeforeDate(e.target.value)} />
+      <input aria-label="Comparison end date" className={inputClass + " py-1 text-xs"} type="date" value={afterDate} onChange={(e) => setAfterDate(e.target.value)} />
+      <button className={btnClass + " px-2 py-1 text-xs"} onClick={compare}>Compare</button>
+    </div>
+    <div className="grid gap-3 p-3 lg:grid-cols-[1fr_1.5fr]">
+      <div className="space-y-2">
+        <p className="text-xs text-ink-soft">{place?.name ?? "Selected place"} · public 10 m COG imagery</p>
+        <label className="block text-xs">Overlay <select className={inputClass + " ml-1 py-1 text-xs"} value={overlay} onChange={(e) => setOverlay(e.target.value)}><option value="visual">True color</option><option value="scl">Scene classification</option></select></label>{error && <p className="text-xs text-warn">{error}</p>}<div className="max-h-28 overflow-auto border border-hair">{scenes.map((scene) => <button key={scene.item_id} className={`block w-full border-b border-hair px-2 py-2 text-left text-xs hover:bg-tint ${selected?.item_id === scene.item_id ? "bg-olive-tint" : ""}`} onClick={() => setSelected(scene)}><span className="font-medium">{scene.observation_time.slice(0, 10)}</span><span className="ml-2 text-ink-faint">{scene.item_id} · {scene.cloud_fraction == null ? "cloud n/a" : `${Math.round(scene.cloud_fraction * 100)}% cloud`}</span></button>)}{!scenes.length && !error && <p className="p-3 text-xs text-ink-faint">Loading scenes…</p>}</div>
+        {comparison?.warnings.map((warning) => <p key={warning} className="text-xs text-warn">{warning}</p>)}
+      </div>
+      <div>{selected ? <><img className="h-44 w-full border border-rule bg-ink object-cover" src={sceneImage(selected.item_id, overlay, bbox)} alt={`Sentinel-2 ${place?.name ?? "place"} scene from ${selected.observation_time.slice(0, 10)}`} /><div className="mt-2 grid grid-cols-2 gap-x-3 text-[0.68rem] text-ink-soft"><span>Observed <b className="text-ink">{selected.observation_time.replace("T", " ").slice(0, 16)}Z</b></span><span>Resolution <b className="text-ink">{selected.native_resolution_m} m</b></span><span>Published <b className="text-ink">{selected.publication_time?.slice(0, 10) ?? "unknown"}</b></span><span>Access <b className="text-ink">{selected.access_tier}</b></span></div>{selected.unavailable_reasons.length > 0 && <div className="mt-1 text-[0.68rem] text-warn">{selected.unavailable_reasons.join(" ")}</div>}</> : <p className="p-3 text-xs text-ink-faint">Select a dated scene to view imagery.</p>}{comparison?.before && comparison.after && <div className="mt-3 grid grid-cols-2 gap-2"><figure><img className="h-20 w-full object-cover" src={sceneImage(comparison.before.item_id, "visual", bbox)} alt="Earlier dated scene" /><figcaption className="text-[0.65rem] text-ink-faint">{comparison.before.observation_time.slice(0, 10)}</figcaption></figure><figure><img className="h-20 w-full object-cover" src={sceneImage(comparison.after.item_id, "visual", bbox)} alt="Later dated scene" /><figcaption className="text-[0.65rem] text-ink-faint">{comparison.after.observation_time.slice(0, 10)}</figcaption></figure></div>}</div>
+    </div>
+  </Panel>;
+}
+
 const DEFAULT_LAYOUT: Layouts = {
   lg: [
-    { i: "index", x: 0, y: 0, w: 12, h: 2 },
-    { i: "quote", x: 0, y: 2, w: 3, h: 5 },
-    { i: "chart", x: 3, y: 2, w: 6, h: 7 },
-    { i: "watchlist", x: 9, y: 2, w: 3, h: 5 },
-    { i: "news", x: 9, y: 7, w: 3, h: 6 },
-    { i: "screener", x: 0, y: 9, w: 6, h: 7 },
-    { i: "heatmap", x: 6, y: 9, w: 6, h: 7 },
-    { i: "crypto", x: 0, y: 16, w: 4, h: 5 },
-    { i: "macro", x: 4, y: 16, w: 4, h: 5 },
-    { i: "options", x: 8, y: 16, w: 4, h: 6 },
-    { i: "allocation", x: 0, y: 21, w: 4, h: 5 },
-    { i: "econ", x: 0, y: 26, w: 4, h: 5 },
-    { i: "earnings", x: 4, y: 21, w: 4, h: 5 },
-    { i: "insider", x: 8, y: 21, w: 4, h: 5 },
-    { i: "recap", x: 4, y: 26, w: 4, h: 5 },
-    { i: "sectors", x: 8, y: 26, w: 4, h: 3 },
+    { i: "satellite", x: 0, y: 0, w: 12, h: 11 },
+    { i: "index", x: 0, y: 11, w: 12, h: 2 },
+    { i: "quote", x: 0, y: 13, w: 3, h: 5 },
+    { i: "chart", x: 3, y: 13, w: 6, h: 7 },
+    { i: "watchlist", x: 9, y: 13, w: 3, h: 5 },
+    { i: "news", x: 9, y: 18, w: 3, h: 6 },
+    { i: "screener", x: 0, y: 20, w: 6, h: 7 },
+    { i: "heatmap", x: 6, y: 20, w: 6, h: 7 },
+    { i: "crypto", x: 0, y: 27, w: 4, h: 5 },
+    { i: "macro", x: 4, y: 27, w: 4, h: 5 },
+    { i: "options", x: 8, y: 27, w: 4, h: 6 },
+    { i: "allocation", x: 0, y: 32, w: 4, h: 5 },
+    { i: "econ", x: 0, y: 37, w: 4, h: 5 },
+    { i: "earnings", x: 4, y: 32, w: 4, h: 5 },
+    { i: "insider", x: 8, y: 32, w: 4, h: 5 },
+    { i: "recap", x: 4, y: 37, w: 4, h: 5 },
+    { i: "sectors", x: 8, y: 37, w: 4, h: 3 },
   ],
 };
 
 function readLayout(): Layouts {
   try {
-    const raw = localStorage.getItem(LAYOUT_KEY);
+    const raw = localStorage.getItem(LAYOUT_KEY) ?? localStorage.getItem(PREVIOUS_LAYOUT_KEY);
     const parsed = raw ? (JSON.parse(raw) as Layouts) : null;
     if (parsed?.lg?.length) {
       // A saved layout predating a new panel must not hide it forever: keep
@@ -338,6 +382,7 @@ export default function TerminalWorkspace() {
   }, []);
 
   const widgets: { id: string; title: string; node: ReactNode }[] = [
+    { id: "satellite", title: "Satellite evidence", node: <SatellitePanel /> },
     { id: "index", title: "Index tape", node: <IndexTape /> },
     { id: "quote", title: "Quote", node: <QuotePanel symbol={symbol} /> },
     { id: "chart", title: "Chart", node: <MarketChart symbol={symbol} /> },
@@ -380,6 +425,7 @@ export default function TerminalWorkspace() {
             onClick={() => {
               setLayouts(DEFAULT_LAYOUT);
               localStorage.removeItem(LAYOUT_KEY);
+              localStorage.removeItem(PREVIOUS_LAYOUT_KEY);
             }}
           >
             Reset layout

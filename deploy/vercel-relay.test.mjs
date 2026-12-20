@@ -36,6 +36,9 @@ test('only the authenticated same-origin dashboard can relay API requests', asyn
       piChatSignal = request.signal
       return new Response('data: ok\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
     }
+    if (target.pathname === '/api/image') {
+      return new Response(new Uint8Array([255, 216, 255]), { headers: { 'Content-Type': 'image/jpeg' } })
+    }
     return Response.json({ path: target.pathname, query: target.search }, {
       headers: { 'Set-Cookie': 'upstream=private', 'Cache-Control': 'public' },
     })
@@ -81,6 +84,11 @@ test('only the authenticated same-origin dashboard can relay API requests', asyn
   stop.abort()
   assert.equal(piChatSignal.aborted, true)
   await stoppedStream.body.cancel()
+
+  const image = await browser('/api/image')
+  assert.equal(image.status, 200)
+  assert.equal(image.headers.get('content-type'), 'image/jpeg')
+  assert.deepEqual([...new Uint8Array(await image.arrayBuffer())], [255, 216, 255])
 
   assert.equal((await browser('/api/redirect')).status, 502)
   assert.equal((await browser('/api/html')).status, 502)

@@ -134,7 +134,7 @@ export async function relay(request, origin, credentials, { browser = false, tim
     })
     const type = response.headers.get('content-type') ?? ''
     if ((response.status >= 300 && response.status < 400)
-        || (!/^(application\/json|text\/event-stream)(?:;|$)/i.test(type)
+        || (!/^(application\/json|text\/event-stream|image\/jpeg)(?:;|$)/i.test(type)
           && ![204, 205].includes(response.status))) {
       await response.body?.cancel()
       return problem(502, 'The HedgeFund API is unavailable.')

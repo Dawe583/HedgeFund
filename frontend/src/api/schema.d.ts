@@ -2976,6 +2976,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/terminal/contracts/t0-fixture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read T0 Fixture
+         * @description The synthetic public-CI fixture pack, exactly as committed.
+         */
+        get: operations["read_t0_fixture_api_terminal_contracts_t0_fixture_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/geospatial/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compare Scene Dates */
+        get: operations["compare_scene_dates_api_terminal_geospatial_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/geospatial/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Places */
+        get: operations["read_places_api_terminal_geospatial_places_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/geospatial/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Render Scene Window */
+        get: operations["render_scene_window_api_terminal_geospatial_render_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/geospatial/scenes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Scenes */
+        get: operations["read_scenes_api_terminal_geospatial_scenes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trading/audit-signoffs": {
         parameters: {
             query?: never;
@@ -4070,6 +4158,32 @@ export interface components {
             name: string;
             /** Pct */
             pct: number;
+        };
+        /** AOI */
+        AOI: {
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Country */
+            country?: string | null;
+            /** Geometry */
+            geometry: {
+                [key: string]: unknown;
+            };
+            /** Geometry Version */
+            geometry_version: number;
+            /** Name */
+            name: string;
+            /** Place Id */
+            place_id: string;
+            /** Place Type */
+            place_type: string;
+            /** Region */
+            region?: string | null;
         };
         /**
          * ApproveRequest
@@ -5363,6 +5477,45 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** ComparisonAlignment */
+        ComparisonAlignment: {
+            /**
+             * Missing Data
+             * @constant
+             */
+            missing_data: "unknown";
+            /**
+             * Normalization
+             * @enum {string}
+             */
+            normalization: "none" | "first-close" | "percent-return" | "log-return";
+            /**
+             * Price Basis
+             * @enum {string}
+             */
+            price_basis: "close" | "mid" | "last";
+            /**
+             * Timeframe
+             * @enum {string}
+             */
+            timeframe: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+        };
+        /** ComparisonSet */
+        ComparisonSet: {
+            alignment: components["schemas"]["ComparisonAlignment"];
+            /** Base Instrument Id */
+            base_instrument_id: string | null;
+            /** Comparison Set Id */
+            comparison_set_id: string;
+            /** Instrument Ids */
+            instrument_ids: string[];
+            provenance: components["schemas"]["TerminalProvenance"];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+        };
         /**
          * CompositionRow
          * @description Look-through status of one portfolio position: what it resolved to,
@@ -5719,6 +5872,45 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** EvidenceLink */
+        EvidenceLink: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Ledger Sequence */
+            ledger_sequence: number;
+            /** Link Id */
+            link_id: string;
+            /** Members */
+            members: components["schemas"]["EvidenceReference"][];
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Rationale */
+            rationale: string | null;
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "contextualizes" | "observed_at" | "compares" | "cites" | "hypothesis";
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+        };
+        /** EvidenceReference */
+        EvidenceReference: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "instrument" | "comparison_set" | "place" | "geospatial_observation" | "macro_series" | "macro_event" | "price_window" | "research_note";
+            /** Label */
+            label: string | null;
+            /** Object Id */
+            object_id: string;
+        };
         /**
          * ExpenseCreate
          * @description Payload to create an expense.
@@ -5868,6 +6060,41 @@ export interface components {
             /** Start Date */
             start_date: string | null;
         };
+        /** FundamentalFact */
+        FundamentalFact: {
+            /**
+             * As Of Time
+             * Format: date-time
+             */
+            as_of_time: string;
+            /** Fact Id */
+            fact_id: string;
+            /** Fiscal Period */
+            fiscal_period: string | null;
+            /** Instrument Id */
+            instrument_id: string;
+            /** Metric */
+            metric: string;
+            /** Period End */
+            period_end: string | null;
+            /** Period Start */
+            period_start: string | null;
+            /**
+             * Period Type
+             * @enum {string}
+             */
+            period_type: "instant" | "duration" | "ratio";
+            provenance: components["schemas"]["TerminalProvenance"];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            /** Unit */
+            unit: string;
+            /** Value */
+            value: number;
+        };
         /**
          * FxRateRead
          * @description One ECB reference rate: units of `currency` per 1 `base` on `as_of`.
@@ -5883,6 +6110,65 @@ export interface components {
             fetched_at: string;
             /** Rate */
             rate: number;
+        };
+        /** GeospatialAsset */
+        GeospatialAsset: {
+            /** Href */
+            href: string;
+            /** Media Type */
+            media_type: string | null;
+            /** Roles */
+            roles: string[];
+        };
+        /** GeospatialObservation */
+        GeospatialObservation: {
+            /** Assets */
+            assets: components["schemas"]["GeospatialAsset"][];
+            /** Collection */
+            collection: string;
+            /** Item Id */
+            item_id: string;
+            /**
+             * Measurement Class
+             * @enum {string}
+             */
+            measurement_class: "reflectance" | "sar_backscatter" | "night_light" | "thermal" | "derived_index" | "other";
+            /** Native Resolution M */
+            native_resolution_m: number;
+            /** Observation Id */
+            observation_id: string;
+            /**
+             * Observation Time
+             * Format: date-time
+             */
+            observation_time: string;
+            /** Place Id */
+            place_id: string;
+            /** Processing Baseline */
+            processing_baseline: string | null;
+            provenance: components["schemas"]["TerminalProvenance"];
+            quality_mask: components["schemas"]["GeospatialQualityMask"];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            /**
+             * Sensor Class
+             * @enum {string}
+             */
+            sensor_class: "optical" | "sar" | "night_lights" | "thermal" | "other";
+        };
+        /** GeospatialQualityMask */
+        GeospatialQualityMask: {
+            /** Cloud Fraction */
+            cloud_fraction: number | null;
+            /** Mask Href */
+            mask_href: string | null;
+            /** Notes */
+            notes: string | null;
+            /** Usable Fraction */
+            usable_fraction: number | null;
         };
         /**
          * GoalCreate
@@ -6300,6 +6586,40 @@ export interface components {
              */
             type: string | null;
         };
+        /** Instrument */
+        Instrument: {
+            /**
+             * Asset Class
+             * @enum {string}
+             */
+            asset_class: "equity" | "index" | "commodity" | "crypto" | "fx" | "bond" | "fund" | "rate" | "other";
+            /** Calendar */
+            calendar: string | null;
+            /** Canonical Symbol */
+            canonical_symbol: string;
+            /** Currency */
+            currency: string | null;
+            /** Display Name */
+            display_name: string | null;
+            /** Exchange */
+            exchange: string | null;
+            /** Identity Confidence */
+            identity_confidence: number;
+            /** Instrument Id */
+            instrument_id: string;
+            /** Market Timezone */
+            market_timezone: string | null;
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Provider Symbols */
+            provider_symbols: components["schemas"]["ProviderSymbol"][];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            /** Venue */
+            venue: string | null;
+        };
         /**
          * InstrumentFamily
          * @description The same fund in its accumulating and distributing forms, together.
@@ -6697,6 +7017,55 @@ export interface components {
             price?: number | null;
             /** Symbol */
             symbol: string;
+        };
+        /** MacroObservation */
+        MacroObservation: {
+            /**
+             * Observation Time
+             * Format: date-time
+             */
+            observation_time: string;
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Revision */
+            revision: string | null;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            /** Series Id */
+            series_id: string;
+            /** Value */
+            value: number;
+        };
+        /** MacroSeries */
+        MacroSeries: {
+            /**
+             * Frequency
+             * @enum {string}
+             */
+            frequency: "daily" | "weekly" | "monthly" | "quarterly" | "annual" | "irregular";
+            /**
+             * Observation Time Kind
+             * @enum {string}
+             */
+            observation_time_kind: "period_start" | "period_end" | "timestamp";
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Provider Series Id */
+            provider_series_id: string;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            /** Seasonal Adjustment */
+            seasonal_adjustment: string | null;
+            /** Series Id */
+            series_id: string;
+            /** Title */
+            title: string;
+            /** Units */
+            units: string;
         };
         /**
          * MandateCreateRequest
@@ -7572,6 +7941,45 @@ export interface components {
              */
             units: number;
         };
+        /** Place */
+        Place: {
+            /** Country */
+            country: string | null;
+            /** Geometry */
+            geometry: {
+                [key: string]: unknown;
+            };
+            /** Geometry Version */
+            geometry_version: number;
+            /** Name */
+            name: string;
+            /** Notes */
+            notes: string | null;
+            /** Place Id */
+            place_id: string;
+            /**
+             * Place Type
+             * @enum {string}
+             */
+            place_type: "port" | "industrial_region" | "crop_belt" | "mine" | "city" | "refinery" | "custom";
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Region */
+            region: string | null;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            /** Source Identifiers */
+            source_identifiers: components["schemas"]["PlaceIdentifier"][];
+        };
+        /** PlaceIdentifier */
+        PlaceIdentifier: {
+            /** Scheme */
+            scheme: string;
+            /** Value */
+            value: string;
+        };
         /**
          * PlanTargetRead
          * @description A stored plan target as returned by the API.
@@ -8067,6 +8475,17 @@ export interface components {
              */
             state?: string;
         };
+        /** ProviderSymbol */
+        ProviderSymbol: {
+            /** Confidence */
+            confidence: number;
+            /** Provider */
+            provider: string;
+            /** Symbol */
+            symbol: string;
+            /** Venue */
+            venue: string | null;
+        };
         /**
          * QuotableInstrument
          * @description A candidate from the live lookup — a share, ETF, coin or futures
@@ -8315,6 +8734,103 @@ export interface components {
             shock_pct: number;
             /** Symbols */
             symbols?: string[] | null;
+        };
+        /** SceneAsset */
+        SceneAsset: {
+            /** Href */
+            href: string;
+            /** Key */
+            key: string;
+            /** Media Type */
+            media_type?: string | null;
+            /** Roles */
+            roles?: string[];
+        };
+        /** SceneCatalogue */
+        SceneCatalogue: {
+            /**
+             * Date From
+             * Format: date
+             */
+            date_from: string;
+            /**
+             * Date To
+             * Format: date
+             */
+            date_to: string;
+            place: components["schemas"]["AOI"];
+            /** Scenes */
+            scenes: components["schemas"]["SceneRecord"][];
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
+        };
+        /** SceneCompare */
+        SceneCompare: {
+            after?: components["schemas"]["SceneRecord"] | null;
+            before?: components["schemas"]["SceneRecord"] | null;
+            place: components["schemas"]["AOI"];
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** SceneRecord */
+        SceneRecord: {
+            /** Access Tier */
+            access_tier: string;
+            /** Assets */
+            assets: components["schemas"]["SceneAsset"][];
+            /** Availability Time */
+            availability_time?: string | null;
+            /** Catalog Url */
+            catalog_url: string;
+            /** Cloud Fraction */
+            cloud_fraction?: number | null;
+            /** Collection */
+            collection: string;
+            /**
+             * First Known Time
+             * Format: date-time
+             */
+            first_known_time: string;
+            /**
+             * Ingestion Time
+             * Format: date-time
+             */
+            ingestion_time: string;
+            /** Item Id */
+            item_id: string;
+            /** License */
+            license?: string | null;
+            /** Measurement Class */
+            measurement_class: string;
+            /** Native Resolution M */
+            native_resolution_m?: number | null;
+            /** Observation Id */
+            observation_id: string;
+            /**
+             * Observation Time
+             * Format: date-time
+             */
+            observation_time: string;
+            /** Place Id */
+            place_id: string;
+            /** Processing Baseline */
+            processing_baseline?: string | null;
+            /** Provider */
+            provider: string;
+            /** Publication Time */
+            publication_time?: string | null;
+            /** Query */
+            query: {
+                [key: string]: unknown;
+            };
+            /** Sensor Class */
+            sensor_class: string;
+            /** Unavailable Reasons */
+            unavailable_reasons?: string[];
+            /** Warnings */
+            warnings?: string[];
         };
         /** SearchResult */
         SearchResult: {
@@ -8668,6 +9184,99 @@ export interface components {
             dividend_withholding_rate: number | null;
             /** Known Countries */
             known_countries: components["schemas"]["TaxCountryDefault"][];
+        };
+        /**
+         * TerminalFixturePack
+         * @description The public-CI synthetic fixture pack for cross-domain contract tests.
+         */
+        TerminalFixturePack: {
+            /** Comparison Sets */
+            comparison_sets: components["schemas"]["ComparisonSet"][];
+            /** Evidence Links */
+            evidence_links: components["schemas"]["EvidenceLink"][];
+            /**
+             * Fixture Pack
+             * @constant
+             */
+            fixture_pack: "terminal-t0-v1";
+            /** Fundamental Facts */
+            fundamental_facts: components["schemas"]["FundamentalFact"][];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Geospatial Observations */
+            geospatial_observations: components["schemas"]["GeospatialObservation"][];
+            /** Instruments */
+            instruments: components["schemas"]["Instrument"][];
+            /** Macro Observations */
+            macro_observations: components["schemas"]["MacroObservation"][];
+            /** Macro Series */
+            macro_series: components["schemas"]["MacroSeries"][];
+            /** Places */
+            places: components["schemas"]["Place"][];
+            /**
+             * Synthetic
+             * @constant
+             */
+            synthetic: true;
+        };
+        /**
+         * TerminalProvenance
+         * @description Shared lineage payload carried by every terminal evidence object.
+         */
+        TerminalProvenance: {
+            /**
+             * Access Tier
+             * @enum {string}
+             */
+            access_tier: "public" | "registered" | "licensed" | "internal" | "unknown";
+            /** Availability Time */
+            availability_time: string | null;
+            /**
+             * First Known Time
+             * Format: date-time
+             */
+            first_known_time: string;
+            /**
+             * Ingestion Time
+             * Format: date-time
+             */
+            ingestion_time: string;
+            /** License */
+            license: string;
+            /** Market Close Time */
+            market_close_time: string | null;
+            /** Observation Time */
+            observation_time: string | null;
+            /** Provider */
+            provider: string;
+            /** Publication Time */
+            publication_time: string | null;
+            query: components["schemas"]["TerminalQuery"];
+            /** Revision */
+            revision: string | null;
+            /** Revision Time */
+            revision_time: string | null;
+            /** Source */
+            source: string;
+        };
+        /**
+         * TerminalQuery
+         * @description The exact reproducible read that produced an object.
+         *
+         *     Endpoint is a URL or fixture URI. Parameters must never contain credentials
+         *     or owner-private filters; credentialed access is represented only by
+         *     access_tier.
+         */
+        TerminalQuery: {
+            /** Endpoint */
+            endpoint: string;
+            /** Parameters */
+            parameters: {
+                [key: string]: unknown;
+            };
         };
         /**
          * TradingAccountMapping
@@ -15919,6 +16528,147 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SurveyQuestion"][];
+                };
+            };
+        };
+    };
+    read_t0_fixture_api_terminal_contracts_t0_fixture_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalFixturePack"];
+                };
+            };
+        };
+    };
+    compare_scene_dates_api_terminal_geospatial_compare_get: {
+        parameters: {
+            query: {
+                after: string;
+                before: string;
+                place_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneCompare"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_places_api_terminal_geospatial_places_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AOI"][];
+                };
+            };
+        };
+    };
+    render_scene_window_api_terminal_geospatial_render_get: {
+        parameters: {
+            query: {
+                asset_key?: string;
+                bbox?: string;
+                height?: number;
+                item_id: string;
+                width?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_scenes_api_terminal_geospatial_scenes_get: {
+        parameters: {
+            query: {
+                date_from: string;
+                date_to: string;
+                place_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneCatalogue"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

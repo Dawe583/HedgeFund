@@ -106,6 +106,18 @@ def test_compare_prefers_usable_low_cloud_scene_near_requested_date(monkeypatch)
     assert result.after is not None and result.after.item_id == "S2_CLEAR_AFTER"
 
 
+def test_live_scene_read_does_not_backdate_terminal_knowledge(monkeypatch):
+    patch_search(monkeypatch, [feature("S2A_PROVENANCE", "2026-12-01T10:00:00Z", 5.0)], [])
+    started = dt.datetime.now(dt.timezone.utc)
+
+    scene = search_scenes("rotterdam-port", dt.date(2026, 12, 1), dt.date(2026, 12, 2)).scenes[0]
+
+    finished = dt.datetime.now(dt.timezone.utc)
+    assert started <= scene.ingestion_time <= finished
+    assert scene.first_known_time == scene.ingestion_time
+    assert scene.publication_time == dt.datetime(2026, 12, 1, 12, tzinfo=dt.timezone.utc)
+
+
 def test_compare_follows_bounded_stac_pagination_for_older_scenes(monkeypatch):
     calls = []
     older = feature("S2_EXACT_BEFORE", "2026-11-01T10:00:00Z", 2.0)

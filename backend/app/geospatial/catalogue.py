@@ -142,6 +142,7 @@ def _scene(feature: dict[str, Any], aoi: AOI, query: dict[str, Any]) -> SceneRec
         unavailable_reasons.append("Native resolution is insufficient for this AOI workflow.")
     if not any(asset.key == "visual" for asset in assets):
         unavailable_reasons.append("No anonymous visual asset is available.")
+    read_time = dt.datetime.now(dt.timezone.utc)
     return SceneRecord(
         observation_id=f"geo:{aoi.place_id}:{feature['id']}",
         place_id=aoi.place_id,
@@ -152,8 +153,8 @@ def _scene(feature: dict[str, Any], aoi: AOI, query: dict[str, Any]) -> SceneRec
         observation_time=observed,
         publication_time=created,
         availability_time=updated,
-        ingestion_time=updated or created or observed,
-        first_known_time=updated or created or observed,
+        ingestion_time=read_time,
+        first_known_time=read_time,
         sensor_class="optical",
         measurement_class="reflectance",
         native_resolution_m=10,

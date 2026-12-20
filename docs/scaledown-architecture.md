@@ -57,7 +57,7 @@ All three databases are under the git-ignored `backend/data/`.
 | module | reads | writes | systemd unit | eval coverage | failure mode |
 |---|---|---|---|---|---|
 | `scaledown/store.py` | — | creates the parent directory and the file for a **writer** | — | indirect (every store-backed test) | a read path that is not `mode=ro` would create the file; `connect()` is only used by writers |
-| `scaledown/cache.py` | `cache` table (SHA-256 of model+payload+system) | `cache` (TTL 24 h, ≤ 2000 entries, expired rows dropped) | — | `tests/test_scaledown_gateway.py` | a miss, an expired row and an unparseable body are all `None`. **Gap:** a cache store that cannot be opened (`store.connect`'s `mkdir`, then SQLite) raises out of `Cache.get` into `Gateway.call` — the one store failure that is not swallowed, verified 2026-12-20 with a blocked parent directory |
+| `scaledown/cache.py` | `cache` table (SHA-256 of model+payload+system) | `cache` (TTL 24 h, ≤ 2000 entries, expired rows dropped) | — | `tests/test_scaledown_gateway.py` | a miss, an expired row, an unparseable body and an unopenable/errored store all degrade to `None` (no-op on `put`) with one warning log; `_ensure()` re-checks `path.exists()` |
 | `scaledown/metrics.py` | `calls` (own file); `evals`, `prompt_experiments` (`mode=ro`, `quality_by_model`) | `calls` (≤ 5000 rows, no payload, no prompt, no key) | — | `tests/test_scaledown_gateway.py` | a failed write is one warning and a lost row; a failed read is an empty summary; a missing table in `quality_by_model` is `None`, never `0.0` |
 | `scaledown/budget.py` | `metrics.totals_since` | — | — | `tests/test_scaledown_gateway.py` | no rate and no cap are `0` = "not known", never "free"; over budget is reported, the call still goes out |
 | `scaledown/ratelimit.py` | — | in-process counters only | — | `tests/test_scaledown_gateway.py` | the window waits, the breaker refuses for its cooldown and then lets exactly one probe through; a refused call is logged as `circuit_open` |
@@ -91,13 +91,15 @@ it **worse** than the existing path — realized 4-bar direction 0.35 against
 out-of-sample evidence. The switch stays off until a walk-forward measurement
 on data the decision never saw says otherwise.
 
-**`agent_predictions` has no outcome column.** `AgentPrediction`
-(`trading/models.py:387`) stores the forecast — direction, confidence,
-expected move, price at the timestamp — and nothing records what happened
-afterwards, so no production prediction can be scored out of sample and
-`quality_by_model` cannot see the forecaster at all. **Next step:** add an
-outcome (realized direction and the price at the horizon) written when the
-horizon closes, then measure before touching the switch above.
+**`agent_predictions` has a read-only evaluator (no schema migration).**
+`AgentPrediction` (`trading/models.py:387`) stores the forecast — direction,
+confidence, expected move, price at the timestamp — without an outcome column.
+`trading/scaledown_forecaster_eval.py` (CLI:
+`python -m trading.scaledown_forecaster_eval`) now joins predictions read-only
+(`mode=ro`) against closed venue-selected candles in `research.db` at
+`horizon_bars` (default 4), reporting `hit_rate`, `mean_signed_return`,
+`small_sample` (`matured_n < 30`), and `by_source`. `SCALEDOWN_FORECAST=1` stays
+off until that evaluator reports out-of-sample evidence with `matured_n >= 30`.
 
 ## Where the evidence is
 

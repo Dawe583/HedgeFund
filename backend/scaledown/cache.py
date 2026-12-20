@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import pathlib
 import sqlite3
 import threading
@@ -18,6 +19,8 @@ from contextlib import closing
 from typing import Any
 
 from scaledown.store import DEFAULT_DB, connect
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_TTL_S = 24 * 3600
 DEFAULT_MAX_ENTRIES = 2000
@@ -57,14 +60,20 @@ class Cache:
         self.max_entries = max(1, int(max_entries))
         self._write_lock = threading.Lock()
         self._ready = False
+        self._warned = False
+
+    def _warn(self, action: str, exc: Exception) -> None:
+        if not self._warned:
+            self._warned = True
+            logger.warning("scaledown cache %s failed at %s: %s", action, self.path, exc)
 
     def _ensure(self) -> None:
         """Create the table once per process; SQLite's DDL is idempotent, so
         two processes starting at once is not a problem either."""
-        if self._ready:
+        if self._ready and self.path.exists():
             return
         with self._write_lock:
-            if self._ready:
+            if self._ready and self.path.exists():
                 return
             with closing(connect(self.path)) as conn, conn:
                 conn.execute(
@@ -81,20 +90,24 @@ class Cache:
             self._ready = True
 
     def get(self, key: str, *, now: float | None = None) -> dict[str, Any] | None:
-        """The cached body, or None when absent or expired. An expired row is
-        removed on the way out, so a miss is also the cleanup."""
-        self._ensure()
-        at = time.time() if now is None else now
-        with closing(connect(self.path)) as conn, conn:
-            row = conn.execute(
-                "SELECT body, expires_at FROM cache WHERE key = ?", (key,)
-            ).fetchone()
-            if row is None:
-                return None
-            body, expires_at = row
-            if expires_at <= at:
-                conn.execute("DELETE FROM cache WHERE key = ?", (key,))
-                return None
+        """The cached body, or None when absent, expired, or unreadable. An
+        expired row is removed on the way out, so a miss is also the cleanup."""
+        try:
+            self._ensure()
+            at = time.time() if now is None else now
+            with closing(connect(self.path)) as conn, conn:
+                row = conn.execute(
+                    "SELECT body, expires_at FROM cache WHERE key = ?", (key,)
+                ).fetchone()
+                if row is None:
+                    return None
+                body, expires_at = row
+                if expires_at <= at:
+                    conn.execute("DELETE FROM cache WHERE key = ?", (key,))
+                    return None
+        except (sqlite3.Error, OSError) as exc:
+            self._warn("get", exc)
+            return None
         try:
             parsed = json.loads(body)
         except ValueError:
@@ -110,22 +123,25 @@ class Cache:
         now: float | None = None,
     ) -> None:
         """Store one body, then drop expired rows and everything past the cap."""
-        self._ensure()
         at = time.time() if now is None else now
         blob = json.dumps(body, default=str)
-        with self._write_lock, closing(connect(self.path)) as conn, conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO cache (key, model, body, created_at, expires_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (key, model, blob, at, at + self.ttl_s),
-            )
-            conn.execute("DELETE FROM cache WHERE expires_at <= ?", (at,))
-            # Newest `max_entries` stay; LIMIT -1 means "no limit, just the offset".
-            conn.execute(
-                "DELETE FROM cache WHERE key IN ("
-                " SELECT key FROM cache ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
-                (self.max_entries,),
-            )
+        try:
+            self._ensure()
+            with self._write_lock, closing(connect(self.path)) as conn, conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO cache (key, model, body, created_at, expires_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (key, model, blob, at, at + self.ttl_s),
+                )
+                conn.execute("DELETE FROM cache WHERE expires_at <= ?", (at,))
+                # Newest `max_entries` stay; LIMIT -1 means "no limit, just the offset".
+                conn.execute(
+                    "DELETE FROM cache WHERE key IN ("
+                    " SELECT key FROM cache ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
+                    (self.max_entries,),
+                )
+        except (sqlite3.Error, OSError) as exc:
+            self._warn("put", exc)
 
     def size(self) -> int:
         """Live entries. Zero when the file does not exist yet — a status read
@@ -139,6 +155,6 @@ class Cache:
                     "SELECT COUNT(*) FROM cache WHERE expires_at > ?", (time.time(),)
                 ).fetchone()
                 return int(row[0])
-        except sqlite3.Error:
+        except (sqlite3.Error, OSError):
             # A status page must not go down over its own scratch file.
             return 0

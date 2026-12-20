@@ -353,6 +353,22 @@ def test_the_quality_reading_writes_nothing(ops_files):
     assert (gateway_db.read_bytes(), ops_db.read_bytes()) == before
 
 
+# --- Unopenable cache store degrades cleanly --------------------------------
+
+
+def test_unopenable_cache_store_degrades_to_miss_and_noop(tmp_path):
+    """A cache path whose parent is a file cannot be opened; `get` returns None
+    and `put` drops the write instead of raising out into `Gateway.call`."""
+    blocker = tmp_path / "not_a_dir"
+    blocker.write_text("x")
+    cache = Cache(blocker / "cache.db")
+
+    assert cache.get("abc") is None
+    cache.put("abc", "classify", {"ok": True})
+    assert cache.size() == 0
+
+
+
 # --- The budget -------------------------------------------------------------
 
 

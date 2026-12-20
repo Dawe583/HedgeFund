@@ -300,6 +300,75 @@ def test_study_is_read_only_and_never_creates_a_missing_database(tmp_path):
     assert not missing.exists()
 
 
+def test_a_first_seen_without_an_offset_is_refused_not_assumed_utc(tmp_path):
+    candles = _candles(
+        tmp_path, [_row("BTCUSDT", "binance-usdm", hour, 100) for hour in range(4)]
+    )
+    # No offset: the wall clock could be any zone, so it is not placed on the tape.
+    events = _events(tmp_path, [_event(1, "BTCUSDT", "2024-01-01T00:30:00")])
+
+    report = study.evaluate(events, candles, venue="binance-usdm")
+
+    assert report["coverage"]["events_invalid_timestamp"] == 1
+    assert report["coverage"]["events_with_entry"] == 0
+
+
+def test_a_horizon_with_no_entries_has_no_coverage_ratio_not_a_zero(tmp_path):
+    candles = _candles(
+        tmp_path,
+        [
+            _row("BTCUSDT", "binance-usdm", 1, 100),
+            _row("BTCUSDT", "binance-usdm", 2, 101),
+        ],
+    )
+    # After the tape, so there is no entry to take a ratio over.
+    events = _events(tmp_path, [_event(1, "BTCUSDT", "2024-01-01T06:00:00+00:00")])
+
+    report = study.evaluate(events, candles, venue="binance-usdm")
+
+    for hours in study.HORIZONS:
+        assert report["coverage"]["horizons"][str(hours)]["measured"] == 0
+        assert report["coverage"]["horizons"][str(hours)]["coverage_of_entries"] is None, (
+            "nothing to cover is unknown, not 0% covered"
+        )
+
+
+def test_a_horizon_with_entries_reports_its_coverage_ratio(tmp_path):
+    candles = _candles(
+        tmp_path,
+        [
+            _row("BTCUSDT", "binance-usdm", 1, 100),
+            _row("BTCUSDT", "binance-usdm", 2, 101),
+            _row("BTCUSDT", "binance-usdm", 5, 104),
+        ],
+    )
+    events = _events(tmp_path, [_event(1, "BTCUSDT", "2024-01-01T00:30:00+00:00")])
+
+    report = study.evaluate(events, candles, venue="binance-usdm")
+
+    assert report["coverage"]["horizons"]["1"]["coverage_of_entries"] == 1.0
+    assert report["coverage"]["horizons"]["12"]["coverage_of_entries"] == 0.0
+
+
+def test_costs_are_a_stated_assumption_and_no_return_is_charged(tmp_path):
+    candles = _candles(
+        tmp_path,
+        [_row("BTCUSDT", "binance-usdm", hour, 100 + hour) for hour in range(30)],
+    )
+    events = _events(tmp_path, [_event(1, "BTCUSDT", "2024-01-01T00:30:00+00:00")])
+
+    report = study.evaluate(events, candles, venue="binance-usdm")
+
+    costs = report["costs"]
+    assert costs["charged"] is False, "the returns stay gross; the cost is a hurdle"
+    assert costs["round_trip_fraction"] == study.COST_ROUND_TRIP > 0
+    assert "assumption" in costs["source"] and "not read" in costs["source"], (
+        "provenance: an assumed fee is labelled as assumed"
+    )
+    assert "gross" in costs["note"]
+    assert any("cost" in line for line in report["limitations"])
+
+
 def test_a_database_without_an_events_table_is_an_error(tmp_path):
     candles = _candles(tmp_path, [_row("BTCUSDT", "binance-usdm", 1, 100)])
     empty = tmp_path / "empty.db"

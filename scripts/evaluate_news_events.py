@@ -43,6 +43,12 @@ HORIZONS = (1, 4, 12, 24)
 BAR = dt.timedelta(hours=1)
 
 PROMOTION = "none"
+# What a round trip costs, as an ASSUMPTION rather than a reading: two taker
+# sides at the venue's base 0.05%. Nothing is charged here — the returns stay
+# gross close-to-close — but a horizon mean at or below this hurdle is inside
+# the cost, which is the number 4B's "realistic costs" step needs and which the
+# store cannot tell us.
+COST_ROUND_TRIP = 0.001
 DISCLAIMER = (
     "Descriptive event study only; not alpha. Do not promote, allocate, or "
     "wire this output into a paper or live gate."
@@ -59,8 +65,9 @@ LIMITATIONS = (
     "missing, never filled or interpolated",
     "only symbols present on the selected venue/timeframe are measurable; blank "
     "symbols and venue names are not mapped to a price",
-    "descriptive only: no significance test, no multiple-testing correction, no "
-    "fees or funding; do not promote or allocate",
+    "descriptive only: no significance test, no multiple-testing correction; "
+    "returns are gross and the round-trip cost is a stated assumption, not a "
+    "charge; do not promote or allocate",
 )
 
 BENCHMARK_LIMITATIONS = (
@@ -212,7 +219,7 @@ def _coverage(rows: list[dict], invalid: int) -> dict:
             "missing": len(with_entry) - measured,
             "coverage_of_entries": round(measured / len(with_entry), 6)
             if with_entry
-            else 0.0,
+            else None,  # nothing to cover is unknown, not 0% covered
         }
     return {
         "events_read": len(rows) + invalid,
@@ -463,6 +470,18 @@ def evaluate(
         },
         "benchmark": benchmark,
         "comparison": _comparison(returns_all, benchmark),
+        "costs": {
+            "charged": False,
+            "round_trip_fraction": COST_ROUND_TRIP,
+            "source": (
+                "assumption: two taker sides at the venue's base 0.05% rate; "
+                "not read from the venue, and charged to no return below"
+            ),
+            "note": (
+                "returns are gross close-to-close; a horizon mean at or below "
+                "this hurdle is inside the cost, not an edge"
+            ),
+        },
         "limitations": list(LIMITATIONS),
         "promotion": PROMOTION,
         "disclaimer": DISCLAIMER,

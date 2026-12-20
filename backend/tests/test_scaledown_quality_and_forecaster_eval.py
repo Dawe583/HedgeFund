@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import datetime as dt
+import json
 import pathlib
 import sqlite3
 from contextlib import closing
@@ -36,6 +37,10 @@ def _hours(hours: float) -> dt.datetime:
 
 # A tape read after every bar in these tests has closed.
 NOON = _hours(12)
+
+# Far enough back that every bar of a CLI tape has closed whatever today is:
+# the CLI takes no `now`, and a test must not depend on the wall clock.
+PAST = -20_000
 
 
 def _series(first_hour: float, count: int, first_close: float = 100.0, step: float = 1.0):
@@ -402,6 +407,76 @@ def test_an_impossible_horizon_is_refused(tmp_path, horizon):
     """A horizon of nothing would score a call against its own entry bar."""
     with pytest.raises(ValueError, match="horizon_bars"):
         forecaster_eval.evaluate(app_db=tmp_path / "app.db", horizon_bars=horizon)
+
+
+# --- The same report from a shell -------------------------------------------
+
+
+def test_the_cli_prints_the_report_and_writes_neither_store(tmp_path, capsys):
+    """`--horizon` defaults to four bars, the report is the whole of stdout, and
+    asking twice leaves both files byte for byte as they were."""
+    predictions_db, candles_db = _stores(
+        tmp_path,
+        _prediction(_hours(PAST + 0.5), "up", source="heuristic"),
+        tapes=[("BTCUSDT", "1h", "binance-usdm", _series(PAST, 9))],
+    )
+    before = (predictions_db.read_bytes(), candles_db.read_bytes())
+
+    code = forecaster_eval.main(
+        ["--app-db", str(predictions_db), "--research-db", str(candles_db)]
+    )
+
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["horizon_bars"] == 4
+    assert report["rows"][0]["status"] == "matured"
+    assert report["hit_rate"] == 1.0
+    assert (predictions_db.read_bytes(), candles_db.read_bytes()) == before
+
+
+@pytest.mark.parametrize("horizon", ["0", "-1"])
+def test_the_cli_refuses_an_out_of_range_horizon_and_creates_no_store(
+    tmp_path, capsys, horizon
+):
+    """The shell is told why and exits non-zero; a refused report is not a
+    reason for either file to exist."""
+    app_db, research_db = tmp_path / "app.db", tmp_path / "research.db"
+
+    code = forecaster_eval.main(
+        ["--app-db", str(app_db), "--research-db", str(research_db), "--horizon", horizon]
+    )
+
+    assert code == 2
+    assert "horizon" in capsys.readouterr().err
+    assert not app_db.exists() and not research_db.exists()
+
+
+def test_the_cli_refuses_a_horizon_that_is_not_a_number(tmp_path, capsys):
+    """Not an int is argparse's own refusal, and a shell reads it as exit 2."""
+    app_db, research_db = tmp_path / "app.db", tmp_path / "research.db"
+
+    with pytest.raises(SystemExit) as refused:
+        forecaster_eval.main(
+            ["--app-db", str(app_db), "--research-db", str(research_db), "--horizon", "many"]
+        )
+
+    assert refused.value.code == 2
+    assert "horizon" in capsys.readouterr().err
+    assert not app_db.exists() and not research_db.exists()
+
+
+def test_the_cli_answers_an_absent_pair_of_stores_with_an_empty_report(tmp_path, capsys):
+    """Nothing recorded is nothing measured, not an error page and not a file."""
+    app_db, research_db = tmp_path / "app.db", tmp_path / "research.db"
+
+    code = forecaster_eval.main(
+        ["--app-db", str(app_db), "--research-db", str(research_db)]
+    )
+
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["rows"] == [] and report["hit_rate"] is None
+    assert not app_db.exists() and not research_db.exists()
 
 
 ORDER_PATH = frozenset(

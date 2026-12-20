@@ -283,6 +283,62 @@ def test_no_events_is_a_clean_report_not_a_write(tmp_path):
     assert report["benchmark"]["status"].startswith("not computed")
 
 
+def test_an_event_first_seen_after_the_cutoff_keeps_its_own_counter(tmp_path):
+    """A row collected after `as_of` is out of scope, not invisible: it is
+    counted where it went, so the coverage still adds up to the rows read."""
+    candles = _candles(
+        tmp_path,
+        [_row("BTCUSDT", "binance-usdm", hour, 100 + hour) for hour in range(6)],
+    )
+    events = _events(
+        tmp_path,
+        [
+            _event(1, "BTCUSDT", "2024-01-01T00:30:00+00:00"),
+            _event(2, "BTCUSDT", "2024-01-01T09:30:00+00:00"),
+        ],
+    )
+
+    report = study.evaluate(
+        events,
+        candles,
+        venue="binance-usdm",
+        as_of=dt.datetime(2024, 1, 1, 3, tzinfo=dt.UTC),
+    )
+
+    coverage = report["coverage"]
+    assert coverage["events_read"] == 2
+    assert coverage["events_after_as_of"] == 1
+    assert (
+        coverage["events_valid_timestamp"] + coverage["events_invalid_timestamp"]
+        == coverage["events_read"]
+    ), "every row read is valid or invalid, and nothing vanishes"
+    # The study itself is unchanged by the drop: one event was in scope.
+    assert coverage["events_with_symbol"] + coverage["events_without_symbol"] == 1
+    assert coverage["events_with_entry"] == 1
+    assert report["returns"]["all"]["1"]["n"] == 1
+
+
+def test_a_cutoff_before_every_event_is_not_reported_as_invalid_events(tmp_path):
+    """All rows collected after `as_of` is a different answer from rows whose
+    timestamp could not be read, and the status says which."""
+    candles = _candles(
+        tmp_path, [_row("BTCUSDT", "binance-usdm", hour, 100) for hour in range(4)]
+    )
+    events = _events(tmp_path, [_event(1, "BTCUSDT", "2024-01-01T00:30:00+00:00")])
+
+    report = study.evaluate(
+        events, candles, venue="binance-usdm", as_of=dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
+    )
+
+    coverage = report["coverage"]
+    assert coverage["events_read"] == 1
+    assert coverage["events_valid_timestamp"] == 1
+    assert coverage["events_invalid_timestamp"] == 0
+    assert coverage["events_after_as_of"] == 1
+    assert coverage["events_with_entry"] == 0
+    assert report["status"] == "no_events_before_as_of"
+
+
 def test_study_is_read_only_and_never_creates_a_missing_database(tmp_path):
     candles = _candles(tmp_path, [_row("BTCUSDT", "binance-usdm", hour, 100) for hour in range(4)])
     events = _events(tmp_path, [_event(1, "BTCUSDT", "2024-01-01T00:30:00+00:00")])

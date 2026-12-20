@@ -20,10 +20,13 @@ files and returns a dict.
 
 from __future__ import annotations
 
+import argparse
 import datetime as dt
+import json
 import os
 import pathlib
 import sqlite3
+import sys
 from collections import defaultdict
 
 # The same two files `trading.scaledown_research` reads, named the same way.
@@ -326,3 +329,53 @@ def evaluate(
         for name in sorted({row["source"] for row in rows})
     ]
     return {**_summary(rows, horizon), "by_source": by_source, "rows": rows}
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Print the report for a shell, without being a writer.
+
+    The same two stores `evaluate` reads, named on the command line so an
+    operator never has to guess the default paths. Nothing is written: both
+    files are opened `mode=ro`, a missing one answers "nothing measured", and
+    an impossible horizon is refused before either is touched.
+    """
+    parser = argparse.ArgumentParser(
+        description=(
+            "Score stored agent predictions against the closed candle tape. "
+            "Read-only; prints JSON to stdout."
+        )
+    )
+    parser.add_argument(
+        "--app-db",
+        type=pathlib.Path,
+        default=PREDICTIONS,
+        help="agent_predictions store (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--research-db",
+        type=pathlib.Path,
+        default=CANDLES,
+        help="candle store (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--horizon",
+        type=int,
+        default=DEFAULT_HORIZON_BARS,
+        help=f"bars from entry to exit, 1..{MAX_HORIZON_BARS} (default: %(default)s)",
+    )
+    args = parser.parse_args(argv)
+    try:
+        report = evaluate(
+            app_db=args.app_db,
+            research_db=args.research_db,
+            horizon_bars=args.horizon,
+        )
+    except ValueError as exc:
+        print(f"scaledown_forecaster_eval: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

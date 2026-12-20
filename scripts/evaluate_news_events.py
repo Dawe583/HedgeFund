@@ -207,7 +207,13 @@ def _measure(
     return rows
 
 
-def _coverage(rows: list[dict], invalid: int) -> dict:
+def _coverage(rows: list[dict], invalid: int, after_as_of: int) -> dict:
+    """What happened to every row read, including the ones out of scope.
+
+    `rows` are the events at or before the cutoff; `after_as_of` counts the
+    valid rows the cutoff excluded. They are reported rather than dropped, so
+    `events_read` is the table and each row is in exactly one counter.
+    """
     with_symbol = [row for row in rows if row["symbol"]]
     on_tape = [row for row in rows if row["state"] != "no_symbol" and row["state"] != "no_tape"]
     with_entry = [row for row in rows if row["state"] == "measured"]
@@ -222,9 +228,10 @@ def _coverage(rows: list[dict], invalid: int) -> dict:
             else None,  # nothing to cover is unknown, not 0% covered
         }
     return {
-        "events_read": len(rows) + invalid,
-        "events_valid_timestamp": len(rows),
+        "events_read": len(rows) + invalid + after_as_of,
+        "events_valid_timestamp": len(rows) + after_as_of,
         "events_invalid_timestamp": invalid,
+        "events_after_as_of": after_as_of,
         "events_with_symbol": len(with_symbol),
         "events_without_symbol": len(rows) - len(with_symbol),
         "events_on_tape": len(on_tape),
@@ -373,7 +380,11 @@ def evaluate(
     if cutoff.tzinfo is None:
         raise ValueError("as_of must include a timezone")
     events, invalid = read_events(events_path)
-    events = [event for event in events if event["first_seen"] <= cutoff]
+    in_scope = [event for event in events if event["first_seen"] <= cutoff]
+    # Rows first seen after the cutoff are out of scope, not unread: the count
+    # travels in `coverage` so `events_read` still describes the table.
+    events_after_as_of = len(events) - len(in_scope)
+    events = in_scope
     symbols = sorted({event["symbol"] for event in events if event["symbol"]})
     bars: dict[str, tuple[list[dt.datetime], list[float]]] = {}
     on_tape: set[str] = set()
@@ -400,7 +411,7 @@ def evaluate(
                 ) from exc
 
     rows = _measure(events, bars, on_tape)
-    coverage = _coverage(rows, invalid)
+    coverage = _coverage(rows, invalid, events_after_as_of)
     measured = [row for row in rows if row["state"] == "measured"]
     clusters = _clusters(measured)
     independent = [cluster[0] for cluster in clusters]
@@ -416,7 +427,13 @@ def evaluate(
     if coverage["events_read"] == 0:
         status = "no_events"
     elif not rows:
-        status = "no_valid_events"
+        # Every row the cutoff excluded is a different answer from every row
+        # whose timestamp could not be read.
+        status = (
+            "no_events_before_as_of"
+            if coverage["events_after_as_of"]
+            else "no_valid_events"
+        )
     elif coverage["events_with_symbol"] == 0:
         status = "no_symbol_events"
     elif coverage["events_on_tape"] == 0:

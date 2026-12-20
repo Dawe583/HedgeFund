@@ -23,6 +23,8 @@ import {
   uniqueComparisonSymbols,
   uniqueMacroSeries,
   comparisonEvidenceNote,
+  isUnavailableMacro,
+  unavailableMacroNotice,
   type ComparisonSelection,
 } from "./terminalComparisonState";
 
@@ -100,6 +102,9 @@ export default function TerminalComparisonPanel() {
   };
   const unknownCount = data?.series.reduce((count, series) => count + series.unknown_times.length, 0) ?? 0;
   const baseInstrumentId = data?.comparison_set.base_instrument_id ?? null;
+  const unavailableMacros = data?.unavailable_macro_series ?? [];
+  const macroNotice = unavailableMacroNotice(unavailableMacros);
+  const macroCountNote = unavailableMacros.length ? ` · ${unavailableMacros.length} unavailable` : "";
 
   const add = () => {
     const next = uniqueComparisonSymbols([...selection.symbols, draft]);
@@ -131,7 +136,7 @@ export default function TerminalComparisonPanel() {
   return (
     <Panel
       title="Compare"
-      note={data ? `${data.series.length} instruments · ${data.macro_histories.length} macro · ${unknownCount} unknown point${unknownCount === 1 ? "" : "s"}` : "loading"}
+      note={data ? `${data.series.length} instruments · ${data.macro_histories.length} macro${macroCountNote} · ${unknownCount} unknown point${unknownCount === 1 ? "" : "s"}` : "loading"}
     >
       <div className="space-y-3 px-3 py-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -176,18 +181,25 @@ export default function TerminalComparisonPanel() {
             Macro
           </button>
           <div className="flex flex-wrap gap-1.5">
-            {selection.macros.map((series) => (
-              <span key={series} className="inline-flex items-center gap-1 rounded-sm border border-rule bg-surface px-2 py-1 text-xs text-ink-soft">
-                {series}
-                <button
-                  className="text-ink-faint hover:text-down"
-                  aria-label={`Remove ${series} from macro comparison`}
-                  onClick={() => removeMacro(series)}
+            {selection.macros.map((series) => {
+              const unavailable = isUnavailableMacro(series, unavailableMacros);
+              return (
+                <span
+                  key={series}
+                  className={`inline-flex items-center gap-1 rounded-sm border px-2 py-1 text-xs ${unavailable ? "border-warn bg-warn-tint text-warn" : "border-rule bg-surface text-ink-soft"}`}
                 >
-                  ×
-                </button>
-              </span>
-            ))}
+                  {series}
+                  {unavailable && <span className="text-[0.65rem] font-medium">unavailable</span>}
+                  <button
+                    className="text-ink-faint hover:text-down"
+                    aria-label={`Remove ${series} from macro comparison`}
+                    onClick={() => removeMacro(series)}
+                  >
+                    ×
+                  </button>
+                </span>
+              );
+            })}
           </div>
           <div className="flex flex-wrap gap-1.5">
             {selection.symbols.map((symbol) => (
@@ -209,6 +221,11 @@ export default function TerminalComparisonPanel() {
         <Body data={data} failed={failed} err={err}>
           {data && (
             <>
+              {macroNotice && (
+                <div className="border-l-2 border-warn bg-warn-tint px-3 py-2 text-xs text-warn" data-testid="macro-unavailable-notice">
+                  {macroNotice}
+                </div>
+              )}
               <div className="grid gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
                 <div className="h-48 min-w-0" data-testid="comparison-chart">
                   <ResponsiveContainer width="100%" height="100%">

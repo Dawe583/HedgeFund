@@ -101,6 +101,19 @@ export function comparisonChartRows(comparison: {
   });
 }
 
+export function isUnavailableMacro(
+  series: string,
+  unavailable: { query: string }[],
+): boolean {
+  return unavailable.some((item) => item.query === series);
+}
+
+export function unavailableMacroNotice(unavailable: { query: string; provider: string }[]): string | null {
+  if (!unavailable.length) return null;
+  const series = unavailable.map((item) => `${item.query} (${item.provider})`).join(", ");
+  return `Macro history unavailable: ${series}. Selections stay selected, market history remains shown, and no observations are substituted.`;
+}
+
 export function comparisonEvidenceNote(comparison: {
   instruments: { provider_symbols: { provider: string }[] }[];
   macro_histories?: { series: { provenance: { provider: string } } }[];

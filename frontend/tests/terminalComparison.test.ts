@@ -7,6 +7,8 @@ import {
   comparisonUrl,
   defaultComparisonSelection,
   normalizeComparisonSelection,
+  isUnavailableMacro,
+  unavailableMacroNotice,
   uniqueComparisonSymbols,
 } from "../src/components/terminalComparisonState.ts";
 
@@ -107,6 +109,20 @@ test("macro chart rows normalize each series without filling missing observation
     { time: "2026-12-02T00:00:00Z", "instrument:a": 1.02, "macro:fred:dgs10": null },
     { time: "2026-12-03T00:00:00Z", "instrument:a": 1.01, "macro:fred:dgs10": 0.5 },
   ]);
+});
+
+test("unavailable macro selections stay explicit without replacing market rows", () => {
+  const unavailable = [
+    { query: "DGS10", provider: "fred" },
+    { query: "DGS2", provider: "fred" },
+  ];
+  assert.equal(isUnavailableMacro("DGS10", unavailable), true);
+  assert.equal(isUnavailableMacro("SYNTHPOLICY", unavailable), false);
+  assert.equal(
+    unavailableMacroNotice(unavailable),
+    "Macro history unavailable: DGS10 (fred), DGS2 (fred). Selections stay selected, market history remains shown, and no observations are substituted.",
+  );
+  assert.equal(unavailableMacroNotice([]), null);
 });
 
 test("comparison evidence notes distinguish real replay evidence from synthetic examples", () => {

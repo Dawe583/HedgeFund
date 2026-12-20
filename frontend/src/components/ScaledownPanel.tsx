@@ -52,6 +52,7 @@ import {
 } from "../api/scaledown";
 import { apiError } from "./apiError";
 import { tone } from "./desk/common";
+import { NOTE_LIMIT } from "./scaledownNotes";
 import { btnClass, cardClass, inputClass, locale, statLabelClass } from "./ui";
 import { linkOf } from "./webSources";
 
@@ -112,10 +113,6 @@ const EXPERIMENT_LIMIT = 10;
 /* A search of the desk's notes returns ten at most: the tail of a keyword
    search is not what a reader on a 480px screen came for. */
 const MEMORY_LIMIT = 10;
-
-/* How many notes fit before the block stops being a glance. The rest stay in
-   the notes file, where a full read belongs. */
-const NOTE_LIMIT = 3;
 
 const whole = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
@@ -1469,6 +1466,7 @@ export function ScaledownView({
   const models = status?.models ?? [];
   const perModel = metrics?.per_model ?? [];
   const recent = tasks?.tasks.slice(0, TASK_LIMIT) ?? [];
+  // As many notes as the Dashboard's glance holds: one bound, not two.
   const notes = latestNotes(research?.notes ?? [], NOTE_LIMIT);
   const circuit = status?.circuit ?? null;
 

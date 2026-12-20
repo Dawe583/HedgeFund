@@ -24,6 +24,7 @@ import { BANNER_FORMATS } from "./components/bannerFormats";
 import { recognisedLine, waitingLine } from "./components/dividendQuestion";
 import Intel from "./components/Intel";
 import { ScaledownPanel } from "./components/ScaledownPanel";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { WorkspaceHeading } from "./components/Workspace";
 import type { Focus } from "./nav";
 import PwaStatus from "./components/PwaStatus";
@@ -504,6 +505,12 @@ export default function App() {
         </header>
 
         <main key={ledgerVersion} className={"px-3 sm:px-6 py-6 sm:py-8 " + measure + (tab === "fund" && reading === null ? " fund-wide" : "")}>
+          {/* One boundary per view, keyed by what the reader is looking at: a
+              panel that throws while drawing costs its own view and nothing
+              else, and moving to another tab — or to another analysis — starts
+              with a boundary that has not failed. The header, the tabs and the
+              chat are above this, so they keep working either way. */}
+          <ErrorBoundary key={reading !== null ? `analysis-${reading}` : tab}>
           {reading !== null ? (
             <Analysis
               runId={reading === "list" ? null : reading}
@@ -620,6 +627,7 @@ export default function App() {
               )}
             </>
           )}
+          </ErrorBoundary>
         </main>
       </div>
     </div>

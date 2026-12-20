@@ -161,6 +161,7 @@ const idle = {
   statusError: null,
   research: null,
   researchError: null,
+  onRetry: () => {},
 };
 
 test("the panel keeps the newest notes, newest first", () => {
@@ -183,6 +184,48 @@ test("a read in flight says so, and claims nothing yet", async () => {
   const [host] = await render(React.createElement(ScaledownNotesViewForTest, { ...idle, loading: true }));
   assert.match(host.textContent ?? "", /Loading/);
   assert.equal(host.querySelectorAll("dd").length, 0, "no flag is guessed while loading");
+});
+
+test("a read in flight is a status a screen reader is told about, not a quiet line", async () => {
+  const [host] = await render(React.createElement(ScaledownNotesViewForTest, { ...idle, loading: true }));
+  const status = host.querySelector('[role="status"]');
+  assert.ok(status, "the wait is announced");
+  assert.match(status.textContent ?? "", /Loading ScaleDown status and notes/);
+  assert.equal(host.querySelector('[role="alert"]'), null, "a wait is not a failure");
+  assert.equal(host.querySelectorAll("button").length, 0, "nothing is offered before the read answers");
+});
+
+test("a failed status or notes read is announced, and each offers Retry", async () => {
+  let retried = 0;
+  const [host] = await render(
+    React.createElement(ScaledownNotesViewForTest, {
+      ...idle,
+      statusError: "Status is down.",
+      researchError: "Research is down.",
+      onRetry: () => (retried += 1),
+    }),
+  );
+
+  const alerts = [...host.querySelectorAll('[role="alert"]')];
+  assert.equal(alerts.length, 2, "each failed read is announced where it failed");
+  assert.deepEqual(
+    alerts.map((alert) => alert.textContent),
+    ["Status is down.", "Research is down."],
+  );
+
+  const retries = [...host.querySelectorAll("button")].filter((b) => b.textContent === "Retry");
+  assert.equal(retries.length, 2, "each failed read can be asked again");
+  assert.match(
+    retries[0].getAttribute("aria-label") ?? "",
+    /^Retry the ScaleDown status read$/,
+    "two Retry buttons on one panel still say which read each one makes",
+  );
+  assert.match(retries[1].getAttribute("aria-label") ?? "", /research notes read$/);
+
+  await act(async () => {
+    retries[0].click();
+  });
+  assert.equal(retried, 1, "Retry re-reads rather than only saying it will");
 });
 
 test("status flags are words, never a colour alone", async () => {
@@ -230,6 +273,11 @@ test("the latest notes are a list of stamp, tool and text, newest first", async 
   assert.ok(
     text.indexOf("stamp-3") < text.indexOf("stamp-2"),
     "the newest note reads first",
+  );
+  assert.match(
+    text,
+    /Showing the newest 3 of 4 notes/,
+    "a glance that hides the rest of the file says so, in the one bound both panels share",
   );
   assert.ok(host.querySelectorAll("h3").length >= 2, "status and notes are headed");
 });
@@ -321,6 +369,35 @@ test("the eval headlines the route's latest run, and does not print it twice", (
   assert.equal(latestEvalRun(odd), newest);
   assert.equal(latestEvalRun({ runs: [], latest: null }), null);
   assert.deepEqual(evalHistory({ runs: [], latest: null }), []);
+});
+
+test("two eval runs at one stamp and model are two runs, and only the headline leaves", () => {
+  const at = "2026-01-02T10:00:00Z";
+  const twin = (score: number): ScaleDownEvalRun => ({ at, model: "sd_classify", score, cases: 120 });
+  const first = twin(0.25);
+  const second = twin(0.5);
+
+  // The route's `latest` is its own object, not the list's entry: it stands for
+  // ONE of the two, so one row leaves the history and the other still prints.
+  const copied = evalHistory({ runs: [first, second], latest: { ...second } });
+  assert.equal(copied.length, 1, "a second run at the same stamp and model is not a duplicate");
+  assert.equal(copied[0], second, "the first run matching the headline is the one it stands for");
+
+  // And when the route sends the list's own object, the twin beside it stays:
+  // the old rule dropped every run whose stamp and model matched the headline.
+  assert.deepEqual(
+    evalHistory({ runs: [first, second], latest: second }),
+    [first],
+    "the headlined object is dropped, not every run that matches it",
+  );
+
+  // Three runs at one stamp: the headline takes one row, two stay.
+  const third = twin(0.75);
+  assert.equal(evalHistory({ runs: [first, second, third], latest: third }).length, 2);
+
+  // A `latest` that is not in the list at all costs the list nothing.
+  const stranger = { at: "2026-01-03T10:00:00Z", model: "sd_other", score: 0.9, cases: 10 };
+  assert.equal(evalHistory({ runs: [first, second], latest: stranger }).length, 2);
 });
 
 test("an evidence line is text the route sent, and nothing is invented for the rest", () => {
@@ -742,6 +819,37 @@ test("the research block headlines the route's latest run and leaves it out of t
   assert.equal(latestResearchRun(odd), newest);
   assert.equal(latestResearchRun({ runs: [], latest: null }), null);
   assert.deepEqual(researchRunsBehind({ runs: [], latest: null }), []);
+});
+
+test("two research runs at one stamp and question are two runs, and only the headline leaves", () => {
+  const at = "2026-01-02T10:00:00Z";
+  const twin = (steps: number): ScaleDownResearchRun => ({
+    at,
+    question: "Does the basis hold?",
+    status: "done",
+    steps,
+    summary: "",
+  });
+  const first = twin(2);
+  const second = twin(4);
+
+  // The route's `latest` is a copy of the second run, not the list's own
+  // object: it stands for one of the two, so one row leaves and one stays.
+  const copied = researchRunsBehind({ runs: [first, second], latest: { ...second } });
+  assert.equal(copied.length, 1, "a second run of the same question is not a duplicate");
+  assert.equal(copied[0], second, "the first run matching the headline is the one it stands for");
+
+  // The route sending the list's own object leaves its twin in the history:
+  // the old rule dropped every run whose stamp and question matched.
+  assert.deepEqual(
+    researchRunsBehind({ runs: [first, second], latest: second }),
+    [first],
+    "the headlined object is dropped, not every run that matches it",
+  );
+
+  // Two runs of the same question are told apart by their step counts, and
+  // both of them are still there to be read.
+  assert.equal(researchRunsBehind({ runs: [first, second], latest: first })[0].steps, 4);
 });
 
 test("an alert's severity is a chip whose text is the backend's word, never the colour alone", async () => {

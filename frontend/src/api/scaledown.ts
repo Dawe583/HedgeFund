@@ -430,13 +430,31 @@ export function latestEvalRun(evaluation: ScaleDownEval | null | undefined): Sca
   return runs.length ? newestFirst(runs)[0] : null;
 }
 
+/** `runs` with the entry the headline stands for taken out: by reference when
+    the route sent the same object, else the first run that matches it (`same`).
+
+    Exactly ONE entry leaves. Two runs that share a stamp and a model — or a
+    stamp and a question — are two runs, and the second stays in the history
+    rather than vanishing along with the first. */
+function withoutHeadline<T>(
+  runs: readonly T[],
+  latest: T | null,
+  same: (run: T) => boolean,
+): T[] {
+  if (!latest) return [...runs];
+  const exact = runs.indexOf(latest);
+  const at = exact >= 0 ? exact : runs.findIndex(same);
+  if (at < 0) return [...runs];
+  return [...runs.slice(0, at), ...runs.slice(at + 1)];
+}
+
 /** Every run but the headlined one, newest first — so the block does not print
     the same run twice, once as the headline and once as history. */
 export function evalHistory(evaluation: ScaleDownEval | null | undefined): ScaleDownEvalRun[] {
   const latest = latestEvalRun(evaluation);
   const runs = newestFirst(evaluation?.runs ?? []);
   if (!latest) return runs;
-  return runs.filter((run) => run !== latest && !(run.at === latest.at && run.model === latest.model));
+  return withoutHeadline(runs, latest, (run) => run.at === latest.at && run.model === latest.model);
 }
 
 /* ------------------------------------------------ what the desk is watching
@@ -573,15 +591,19 @@ export function latestResearchRun(
 }
 
 /** Every run but the headlined one, newest first — so the block does not print
-    the same run twice, once as the headline and once as history. */
+    the same run twice, once as the headline and once as history. One entry
+    leaves: two runs of one question in the same second are two runs, and the
+    second stays in the history. */
 export function researchRunsBehind(
   research: ScaleDownResearchRuns | null | undefined,
 ): ScaleDownResearchRun[] {
   const latest = latestResearchRun(research);
   const runs = newestFirst(research?.runs ?? []);
   if (!latest) return runs;
-  return runs.filter(
-    (run) => run !== latest && !(run.at === latest.at && run.question === latest.question),
+  return withoutHeadline(
+    runs,
+    latest,
+    (run) => run.at === latest.at && run.question === latest.question,
   );
 }
 

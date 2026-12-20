@@ -19,7 +19,7 @@ export interface SceneMarketPoint { time: string; close: number | null; volume: 
 export interface SceneMarketBar { time: string; close: number; volume: number | null }
 export interface SceneMarketLink {
   scene: SceneRecord;
-  instrument: { instrument_id: string; canonical_symbol: string; display_name: string | null };
+  instrument: { instrument_id: string; canonical_symbol: string; display_name: string | null; provider_symbols: { provider: string; symbol: string; venue: string | null; confidence: number }[] };
   window_start: string; window_end: string;
   points: SceneMarketPoint[];
   unknown_times: string[];

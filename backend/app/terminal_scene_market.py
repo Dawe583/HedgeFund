@@ -70,6 +70,21 @@ def session_bars_around(bars: list[ComparisonBar], target: dt.date) -> tuple[Com
     return prior, following
 
 
+def format_lag(value: dt.timedelta) -> str:
+    seconds = int(value.total_seconds())
+    days, seconds = divmod(seconds, 86_400)
+    hours, seconds = divmod(seconds, 3_600)
+    minutes = seconds // 60
+    parts = []
+    if days:
+        parts.append(f"{days}d")
+    if hours:
+        parts.append(f"{hours}h")
+    if minutes or not parts:
+        parts.append(f"{minutes}m")
+    return " ".join(parts)
+
+
 def combined_provenance(
     scene: SceneRecord,
     series: TerminalBarSeries,
@@ -151,7 +166,7 @@ def build_scene_market_link(
         warnings.append("Scene catalog publication time is unknown.")
     elif scene.publication_time > scene.observation_time:
         lag = scene.publication_time - scene.observation_time
-        warnings.append(f"Catalog publication follows observation by {lag}; the scene was not public at observation time.")
+        warnings.append(f"Catalog publication follows observation by {format_lag(lag)}; the scene was not public at observation time.")
 
     return SceneMarketLink(
         scene=scene,

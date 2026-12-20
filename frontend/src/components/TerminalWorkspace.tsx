@@ -146,7 +146,7 @@ function SatellitePanel() {
             <span>Catalog published <b className="text-ink">{marketLink.scene.publication_time?.replace("T", " ").slice(0, 16) ?? "unknown"}{marketLink.scene.publication_time ? "Z" : ""}</b></span>
             <span>Prior/next session at observation <b className="text-ink">{sessionLabel(marketLink.timing.prior_session_bar_observation)} / {sessionLabel(marketLink.timing.next_session_bar_observation)}</b></span>
             <span>Prior/next session at publication <b className="text-ink">{sessionLabel(marketLink.timing.prior_session_bar_publication)} / {sessionLabel(marketLink.timing.next_session_bar_publication)}</b></span>
-            <span>Market source <b className="text-ink">{marketLink.provenance.provider}</b></span>
+            <span>Market source <b className="text-ink">{marketLink.instrument.provider_symbols[0]?.provider ?? marketLink.provenance.provider}</b></span>
             <span>First known here <b className="text-ink">{marketLink.provenance.first_known_time.slice(0, 10)}</b></span>
           </div>
           {marketLink.warnings.map((warning) => <p key={warning} className="mt-1 text-[0.65rem] text-ink-faint">{warning}</p>)}

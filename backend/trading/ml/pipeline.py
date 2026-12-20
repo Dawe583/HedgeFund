@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 TF_DAYS_PER_BAR = {"5m": 5 / 1440, "15m": 15 / 1440, "1h": 1 / 24, "4h": 4 / 24}
 
 TF_CONFIG: dict[str, dict] = {
+    # threshold = the timeframe's declared gate ceiling: walk_forward_train may
+    # lower the per-fold OOF threshold to the label base rate, never raise it.
     "1m": {"horizon": 3, "folds": 4, "min_bars": 5000, "threshold": 0.58},
     "1h": {"horizon": 4, "folds": 4, "min_bars": 1200, "threshold": 0.55},
     "4h": {"horizon": 6, "folds": 4, "min_bars": 800, "threshold": 0.55},
@@ -60,6 +62,7 @@ async def retrain_with_supervision(
     timeframe: str = "4h",
     horizon: int = 6,
     folds: int = 4,
+    threshold: float | None = None,
 ) -> dict:
     """Full cycle: dataset → WF training → promotion gate → PSI drift → supervisor insight."""
     from sqlalchemy import select
@@ -68,12 +71,14 @@ async def retrain_with_supervision(
 
     feats, n_bars = _load_feats(session_factory, symbol, timeframe)
     X, y = build_dataset(feats, horizon=horizon)
-    wf = walk_forward_train(X, y, n_folds=folds)
+    wf = walk_forward_train(X, y, n_folds=folds, threshold=threshold)
     if not wf["models"]:
         raise RuntimeError("walk-forward produced no models")
 
     acc = float(np.mean([f["accuracy"] for f in wf["folds"]]))
     prec = float(np.mean([f["precision_long"] for f in wf["folds"]]))
+    bal = float(np.mean([f["balanced_accuracy"] for f in wf["folds"]]))
+    long_rate = float(np.mean([f["long_rate"] for f in wf["folds"]]))
 
     # drift: last-quarter feature distribution vs training window (on trend_strength proxy)
     ts_col = feats[FEATURES[7]].dropna().to_numpy()  # vol_z index in FEATURES
@@ -102,13 +107,18 @@ async def retrain_with_supervision(
         session.close()
 
     folds_table = "\n".join(
-        f"fold {f['fold']}: acc={f['accuracy']:.4f} prec_long={f['precision_long']:.4f}"
+        f"fold {f['fold']}: acc={f['accuracy']:.4f} prec_long={f['precision_long']:.4f} "
+        f"bal_acc={f['balanced_accuracy']:.4f} long_rate={f['long_rate']:.4f} "
+        f"gate_thr={f['oof_threshold']:.4f}"
         for f in wf["folds"]
     )
     ctx = {
         "folds_table": folds_table,
         "mean_accuracy": round(acc, 4),
         "mean_precision": round(prec, 4),
+        "mean_balanced_accuracy": round(bal, 4),
+        "mean_long_rate": round(long_rate, 4),
+        "oof_threshold": wf["oof_threshold"],
         "psi": round(psi_val, 4),
         "promoted": promoted,
         "champions": ", ".join(champions),
@@ -130,6 +140,9 @@ async def retrain_with_supervision(
         "promoted": promoted,
         "accuracy": round(acc, 4),
         "precision_long": round(prec, 4),
+        "balanced_accuracy": round(bal, 4),
+        "long_rate": round(long_rate, 4),
+        "oof_threshold": wf["oof_threshold"],
         "psi": round(psi_val, 4),
         "insight_title": insight.title,
         "payload_bytes": len(serialize(wf["models"][-1])),
@@ -183,6 +196,7 @@ async def retrain_all_timeframes(
                 timeframe=tf,
                 horizon=cfg["horizon"],
                 folds=cfg["folds"],
+                threshold=cfg["threshold"],
             )
         except Exception:
             log.exception("retrain %s failed — continuing with other TFs", tf)

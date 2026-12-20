@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 
 import numpy as np
 import pandas as pd
@@ -47,6 +48,19 @@ def _sigmoid(z: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-np.clip(z, -30, 30)))
 
 
+def balanced_accuracy(y_true: np.ndarray, preds: np.ndarray) -> float:
+    """0.5*(TPR+TNR) — an all-majority predictor scores 0.50, not its accuracy.
+
+    A class absent from y_true contributes 0.0, so a degenerate window can
+    never look better than chance here.
+    """
+    pos = y_true > 0.5
+    hit = preds > 0.5
+    tpr = float(hit[pos].mean()) if pos.any() else 0.0
+    tnr = float((~hit[~pos]).mean()) if (~pos).any() else 0.0
+    return 0.5 * (tpr + tnr)
+
+
 class LogitModel:
     """Plain logistic regression, full-batch Adam, deterministic."""
 
@@ -61,8 +75,12 @@ class LogitModel:
     def _prep(self, X: np.ndarray, fit: bool) -> np.ndarray:
         Xf = np.where(np.isfinite(X), X, np.nan)
         if fit:
-            mean = np.nanmean(Xf, axis=0)
-            std = np.nanstd(Xf, axis=0)
+            # an all-NaN column has no mean to learn: impute 0, scale 1, and
+            # zero-fill it before nanmean/nanstd so they never warn per fold
+            valid = ~np.isnan(Xf).all(axis=0)
+            filled = np.where(valid, Xf, 0.0)
+            mean = np.where(valid, np.nanmean(filled, axis=0), 0.0)
+            std = np.where(valid, np.nanstd(filled, axis=0), 1.0)
             self.mean = np.where(np.isfinite(mean), mean, 0.0)
             self.std = np.where(np.isfinite(std), std, 1.0) + 1e-9
         return (np.where(np.isnan(Xf), self.mean, Xf) - self.mean) / self.std
@@ -121,8 +139,15 @@ def walk_forward_train(
     y: np.ndarray,
     n_folds: int = 4,
     embargo: int = 24,
+    threshold: float | None = None,
 ) -> dict:
-    """Causal WF: train on [0, k), test on [k+embargo, k+embargo+step)."""
+    """Causal WF: train on [0, k), test on [k+embargo, k+embargo+step).
+
+    Each fold's gate threshold is the OOF calibration-probability quantile that
+    matches the training label base rate (a ~0.385 base rate yields a reachable
+    gate, unlike a hardcoded 0.55). ``threshold`` caps it at the timeframe's
+    declared gate — the data may lower it, never raise it past the declared one.
+    """
     size = len(X) // (n_folds + 1)
     fold_metrics = []
     models = []
@@ -134,18 +159,39 @@ def walk_forward_train(
         m = LogitModel()
         m.fit(X[:cut], y[:cut])
         # calibration on the last 20% of the train window (still causal)
-        raw = m.predict_proba_raw(X[max(0, cut - size // 5) : cut])
-        m.fit_calibration(raw, y[max(0, cut - size // 5) : cut])
-        p = m.predict_proba(X[test_lo:test_hi])
-        preds = (p >= 0.5).astype(float)
-        acc = float((preds == y[test_lo:test_hi]).mean())
+        cal_lo = max(0, cut - size // 5)
+        raw = m.predict_proba_raw(X[cal_lo:cut])
+        m.fit_calibration(raw, y[cal_lo:cut])
+        base_rate = float(y[:cut].mean())
+        thr = (
+            float(np.quantile(m.predict_proba(X[cal_lo:cut]), 1 - base_rate))
+            if 0.0 < base_rate < 1.0
+            else 0.5
+        )
+        if threshold is not None:
+            thr = min(thr, threshold)
+        y_test = y[test_lo:test_hi]
+        preds = (m.predict_proba(X[test_lo:test_hi]) >= thr).astype(float)
+        acc = float((preds == y_test).mean())
         long_mask = preds == 1
-        prec = float(y[test_lo:test_hi][long_mask].mean()) if long_mask.any() else 0.0
+        prec = float(y_test[long_mask].mean()) if long_mask.any() else 0.0
         fold_metrics.append(
-            {"fold": k - 1, "accuracy": round(acc, 4), "precision_long": round(prec, 4)}
+            {
+                "fold": k - 1,
+                "accuracy": round(acc, 4),
+                "precision_long": round(prec, 4),
+                "balanced_accuracy": round(balanced_accuracy(y_test, preds), 4),
+                "long_rate": round(float(long_mask.mean()), 4),
+                "oof_threshold": round(thr, 4),
+            }
         )
         models.append(m)
-    return {"folds": fold_metrics, "models": models}
+    oof_threshold = (
+        round(float(np.mean([f["oof_threshold"] for f in fold_metrics])), 4)
+        if fold_metrics
+        else None
+    )
+    return {"folds": fold_metrics, "models": models, "oof_threshold": oof_threshold}
 
 
 def psi(expected: np.ndarray, actual: np.ndarray, bins: int = 10) -> float:
@@ -161,6 +207,16 @@ def psi(expected: np.ndarray, actual: np.ndarray, bins: int = 10) -> float:
 # ------------------------------------------------------------------ registry
 
 
+def _note_metric(notes: str | None, key: str) -> float | None:
+    """Read a metric the gate wrote into ModelVersion.notes — no schema change.
+
+    The gate appends its metrics last, so the last match wins over any
+    free-text prefix an operator put in the notes.
+    """
+    vals = re.findall(rf"\b{re.escape(key)}=([0-9]*\.?[0-9]+)", notes or "")
+    return float(vals[-1]) if vals else None
+
+
 def promote(
     session_factory,
     name: str,
@@ -170,14 +226,38 @@ def promote(
     *,
     psi_val: float | None = None,
 ) -> bool:
-    """Champion/challenger gate: challenger must beat champion accuracy.
+    """Champion/challenger gate: challenger must beat the champion's score.
+
+    The score is balanced accuracy when the folds carry it (an all-majority
+    model cannot win by accuracy inflation), compared against the champion's
+    own balanced accuracy parsed from its notes, or its oos_accuracy for
+    champions trained before balanced accuracy existed. A degenerate long_rate
+    (<5% or >95% of test bars predicted long) is rejected outright.
 
     The final fold's model weights are serialized into the ModelVersion row so
     a restarted worker can load the champion without retraining.
     """
-    acc = float(np.mean([f["accuracy"] for f in wf["folds"]]))
-    prec = float(np.mean([f["precision_long"] for f in wf["folds"]]))
+    folds = wf["folds"]
+    acc = float(np.mean([f["accuracy"] for f in folds]))
+    prec = float(np.mean([f["precision_long"] for f in folds]))
+    bal_vals = [f["balanced_accuracy"] for f in folds if "balanced_accuracy" in f]
+    bal = float(np.mean(bal_vals)) if bal_vals else None
+    lr_vals = [f["long_rate"] for f in folds if "long_rate" in f]
+    long_rate = float(np.mean(lr_vals)) if lr_vals else None
+    thr = wf.get("oof_threshold")
+    if thr is None:
+        thr_vals = [f["oof_threshold"] for f in folds if "oof_threshold" in f]
+        thr = float(np.mean(thr_vals)) if thr_vals else None
+    metrics = ""
+    if bal is not None:
+        metrics += f" bal_acc={bal:.4f}"
+    if long_rate is not None:
+        metrics += f" long_rate={long_rate:.4f}"
+    if thr is not None:
+        metrics += f" oof_thr={float(thr):.4f}"
+
     weights_blob = serialize(wf["models"][-1]) if wf.get("models") else None
+    degenerate = long_rate is not None and not 0.05 <= long_rate <= 0.95
     drifted = psi_val is not None and math.isfinite(psi_val) and psi_val > 0.25
 
     session = session_factory()
@@ -192,13 +272,24 @@ def promote(
             .first()
         )
 
-        if drifted or (champ is not None and acc <= champ.oos_accuracy):
-            version = (champ.version + 1) if champ is not None else 1
-            reason = (
-                f"drift PSI {psi_val:.4f} > 0.25"
-                if drifted
-                else f"below champion {champ.oos_accuracy:.4f}"
+        champ_bal = _note_metric(champ.notes, "bal_acc") if champ is not None else None
+        if bal is not None:
+            champ_score = champ_bal if champ_bal is not None else (
+                champ.oos_accuracy if champ is not None else None
             )
+            beaten = champ_score is None or bal > champ_score
+        else:
+            champ_score = champ.oos_accuracy if champ is not None else None
+            beaten = champ_score is None or acc > champ_score
+
+        if drifted or degenerate or not beaten:
+            version = (champ.version + 1) if champ is not None else 1
+            if drifted:
+                reason = f"drift PSI {psi_val:.4f} > 0.25"
+            elif degenerate:
+                reason = f"degenerate long_rate {long_rate:.4f} outside [0.05, 0.95]"
+            else:
+                reason = f"below champion {champ_score:.4f}"
             session.add(
                 ModelVersion(
                     name=champ.name if champ is not None else name,
@@ -207,7 +298,7 @@ def promote(
                     oos_accuracy=acc,
                     oos_precision_long=prec,
                     is_champion=False,
-                    notes=f"rejected {notes} — {reason}",
+                    notes=f"rejected {notes} — {reason}{metrics}",
                     weights_blob=weights_blob,
                 )
             )
@@ -226,12 +317,20 @@ def promote(
                 oos_accuracy=acc,
                 oos_precision_long=prec,
                 is_champion=True,
-                notes=f"promoted {notes}",
+                notes=f"promoted {notes}{metrics}",
                 weights_blob=weights_blob,
             )
         )
         session.commit()
-        log.info("model %s v%d PROMOTED acc=%.4f prec=%.4f", name, version, acc, prec)
+        log.info(
+            "model %s v%d PROMOTED acc=%.4f prec=%.4f bal=%s long_rate=%s",
+            name,
+            version,
+            acc,
+            prec,
+            f"{bal:.4f}" if bal is not None else "n/a",
+            f"{long_rate:.4f}" if long_rate is not None else "n/a",
+        )
         return True
     finally:
         session.close()

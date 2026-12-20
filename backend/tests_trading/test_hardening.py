@@ -143,6 +143,107 @@ def test_promote_rejects_material_drift(session_factory):
     assert promote(session_factory, "gate-BTCUSDT-4h", wf, 30, psi_val=0.30) is False
 
 
+def test_always_zero_model_scores_balanced_accuracy_at_chance_not_accuracy():
+    """The all-majority predictor: raw accuracy flatters it (0.625), balanced
+    accuracy pins it at 0.50 — the honest number the promotion gate needs."""
+    import numpy as np
+
+    from trading.ml.train import balanced_accuracy
+
+    y = np.array([1, 1, 1, 0, 0, 0, 0, 0], dtype=float)  # base rate 0.375
+    always_zero = np.zeros_like(y)
+    assert (always_zero == y).mean() == pytest.approx(0.625)
+    assert balanced_accuracy(y, always_zero) == pytest.approx(0.50)
+    assert balanced_accuracy(y, 1 - always_zero) == pytest.approx(0.50)
+
+
+@pytest.mark.parametrize("long_rate", [0.0, 0.02, 0.98, 1.0])
+def test_promote_rejects_degenerate_long_rate(session_factory, long_rate):
+    """An all-zero (or all-one) model can never win by betting the majority."""
+    from trading.ml.train import promote
+    from trading.models import ModelVersion
+
+    wf = {
+        "folds": [
+            {
+                "accuracy": 0.62,
+                "precision_long": 0.0,
+                "balanced_accuracy": 0.50,
+                "long_rate": long_rate,
+            }
+        ],
+        "models": [],
+    }
+    assert promote(session_factory, "gate-BTCUSDT-4h", wf, 30, psi_val=0.05) is False
+    with session_factory() as s:
+        notes = s.execute(select(ModelVersion.notes)).scalar_one()
+    assert "degenerate" in notes and "long_rate" in notes
+
+
+def test_promote_accepts_active_model_and_compares_champion_balanced_accuracy(session_factory):
+    """A live-gate challenger (bal 0.58, long_rate 0.38, PSI 0.05) is promoted;
+    the next challenger is judged on the champion's stored balanced accuracy,
+    not on its own inflated accuracy (0.90 vs a 0.57 balanced score)."""
+    from trading.ml.train import promote
+    from trading.models import ModelVersion
+
+    wf = {
+        "folds": [
+            {
+                "accuracy": 0.56,
+                "precision_long": 0.61,
+                "balanced_accuracy": 0.58,
+                "long_rate": 0.38,
+                "oof_threshold": 0.47,
+            }
+        ],
+        "models": [],
+    }
+    assert promote(session_factory, "gate-BTCUSDT-4h", wf, 30, psi_val=0.05) is True
+    with session_factory() as s:
+        champ = s.execute(
+            select(ModelVersion).where(ModelVersion.is_champion.is_(True))
+        ).scalar_one()
+    assert champ.oos_accuracy == pytest.approx(0.56)
+    assert "bal_acc=0.5800" in champ.notes
+    assert "long_rate=0.3800" in champ.notes
+
+    # bal 0.57 > champion's oos_accuracy 0.56 (would pass) but < its stored
+    # bal_acc 0.58 — the gate compares like with like, no migration needed
+    weaker = {
+        "folds": [
+            {
+                "accuracy": 0.90,
+                "precision_long": 0.90,
+                "balanced_accuracy": 0.57,
+                "long_rate": 0.38,
+            }
+        ],
+        "models": [],
+    }
+    assert promote(session_factory, "gate-BTCUSDT-4h", weaker, 30, psi_val=0.05) is False
+
+
+def test_logit_prep_all_nan_column_is_quiet_and_finite():
+    """An all-NaN feature column has no mean to learn: impute 0 and stay
+    finite without nanmean/nanstd RuntimeWarnings on every fold."""
+    import warnings
+
+    import numpy as np
+
+    from trading.ml.train import LogitModel
+
+    X = np.array([[1.0, np.nan], [2.0, np.nan], [np.nan, np.nan]])
+    m = LogitModel()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        m.fit(X, np.array([0.0, 1.0, 0.0]))
+        p = m.predict_proba(X)
+    assert np.isfinite(p).all()
+    assert m.mean[1] == 0.0
+    assert m.std[1] == pytest.approx(1.0)
+
+
 # ------------------------------------------------------------------ worker bits
 def test_stale_signal_guard_constant():
     from trading import paper

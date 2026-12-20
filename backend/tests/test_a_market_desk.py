@@ -126,6 +126,7 @@ def test_screener_filters(client, monkeypatch):
     r = client.get("/api/market/screener", params={"changeMin": 0})
     assert r.status_code == 200
     assert [r["symbol"] for r in r.json()] == ["A"]
+    assert r.json()[0]["terminalInstrumentId"] == "instrument:us-equity-nasdaq-a"
 
 
 def test_econ_calendar(client, monkeypatch):

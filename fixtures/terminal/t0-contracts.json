@@ -165,6 +165,162 @@
       }
     }
   ],
+  "bar_series": [
+    {
+      "schema_version": "terminal-v1",
+      "instrument_id": "instrument:synthetic-industrial",
+      "timeframe": "1d",
+      "bars": [
+        {
+          "time": "2026-12-01T21:00:00Z",
+          "close": 100,
+          "volume": 12500
+        },
+        {
+          "time": "2026-12-02T21:00:00Z",
+          "close": 98,
+          "volume": 14200
+        },
+        {
+          "time": "2026-12-03T21:00:00Z",
+          "close": 101,
+          "volume": 13800
+        },
+        {
+          "time": "2026-12-04T21:00:00Z",
+          "close": 97,
+          "volume": 15100
+        },
+        {
+          "time": "2026-12-05T21:00:00Z",
+          "close": 102,
+          "volume": 14600
+        }
+      ],
+      "provenance": {
+        "source": "synthetic-fixture",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/bar-series",
+          "parameters": {
+            "instrument": "instrument:synthetic-industrial",
+            "timeframe": "1d"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": null,
+        "publication_time": null,
+        "availability_time": "2026-12-05T21:01:00Z",
+        "ingestion_time": "2026-12-05T21:02:00Z",
+        "first_known_time": "2026-12-05T21:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-05T21:01:00Z"
+      }
+    },
+    {
+      "schema_version": "terminal-v1",
+      "instrument_id": "instrument:synthetic-index",
+      "timeframe": "1d",
+      "bars": [
+        {
+          "time": "2026-12-01T21:00:00Z",
+          "close": 200,
+          "volume": 2100000
+        },
+        {
+          "time": "2026-12-02T21:00:00Z",
+          "close": 199,
+          "volume": 1980000
+        },
+        {
+          "time": "2026-12-03T21:00:00Z",
+          "close": 202,
+          "volume": 2250000
+        },
+        {
+          "time": "2026-12-04T21:00:00Z",
+          "close": 201,
+          "volume": 2300000
+        },
+        {
+          "time": "2026-12-05T21:00:00Z",
+          "close": 203,
+          "volume": 2180000
+        }
+      ],
+      "provenance": {
+        "source": "synthetic-fixture",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/bar-series",
+          "parameters": {
+            "instrument": "instrument:synthetic-index",
+            "timeframe": "1d"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": null,
+        "publication_time": null,
+        "availability_time": "2026-12-05T21:01:00Z",
+        "ingestion_time": "2026-12-05T21:02:00Z",
+        "first_known_time": "2026-12-05T21:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-05T21:01:00Z"
+      }
+    },
+    {
+      "schema_version": "terminal-v1",
+      "instrument_id": "instrument:synthetic-gold",
+      "timeframe": "1d",
+      "bars": [
+        {
+          "time": "2026-12-01T21:00:00Z",
+          "close": 3000,
+          "volume": 8500
+        },
+        {
+          "time": "2026-12-02T21:00:00Z",
+          "close": 3010,
+          "volume": 8200
+        },
+        {
+          "time": "2026-12-04T21:00:00Z",
+          "close": 2990,
+          "volume": 9100
+        },
+        {
+          "time": "2026-12-05T21:00:00Z",
+          "close": 3020,
+          "volume": 8800
+        }
+      ],
+      "provenance": {
+        "source": "synthetic-fixture",
+        "provider": "public-ci",
+        "license": "synthetic-unrestricted",
+        "access_tier": "public",
+        "query": {
+          "endpoint": "fixture://terminal/t0/bar-series",
+          "parameters": {
+            "instrument": "instrument:synthetic-gold",
+            "timeframe": "1d"
+          }
+        },
+        "revision": "fixture-r1",
+        "observation_time": null,
+        "publication_time": null,
+        "availability_time": "2026-12-05T21:01:00Z",
+        "ingestion_time": "2026-12-05T21:02:00Z",
+        "first_known_time": "2026-12-05T21:02:00Z",
+        "market_close_time": null,
+        "revision_time": "2026-12-05T21:01:00Z"
+      }
+    }
+  ],
   "fundamental_facts": [
     {
       "schema_version": "terminal-v1",

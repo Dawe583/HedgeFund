@@ -746,27 +746,55 @@ def _tv_to_exchange(exchange: str | None) -> str:
     return "NASDAQ"
 
 
+def terminal_us_equity_instrument_id(symbol: str, exchange: str | None) -> str:
+    """The deterministic terminal identity for a scanner-verified US equity."""
+
+    def part(value: str) -> str:
+        escaped = value.lower().replace(".", "_dot_")
+        return re.sub(r"[^a-z0-9:_-]+", "-", escaped).strip("-")
+
+    return f"instrument:us-equity-{part(_tv_to_exchange(exchange))}-{part(symbol)}"
+
+
+TV_FUNDAMENTAL_COLUMNS = [
+    "open",
+    "price_earnings_ttm",
+    "earnings_per_share_basic_ttm",
+    "dividends_yield_current",
+    "beta_1_year",
+    "total_shares_outstanding",
+    "market_cap_basic",
+    "fundamental_currency_code",
+]
+
+
 def _fetch_tv_fundamentals(entries: list[dict]) -> dict[str, dict]:
     tickers = [f"{_tv_to_exchange(e.get('exchange'))}:{e['symbol']}" for e in entries]
     if not tickers:
         return {}
     json = _http_post_json(
         "https://scanner.tradingview.com/america/scan",
-        {"symbols": {"tickers": tickers}, "columns": ["open", "price_earnings_ttm", "earnings_per_share_basic_ttm", "dividends_yield_current", "beta_1_year", "total_shares_outstanding"]},
+        {"symbols": {"tickers": tickers}, "columns": TV_FUNDAMENTAL_COLUMNS},
         _TV_HEADERS,
     )
     out = {}
-    for row in (json or {}).get("data") or []:
-        sym = row["s"].split(":")[1]
-        o, pe, eps, dy, beta, shares = row["d"]
-        out[sym] = {
-            "open": _num(o),
-            "pe": _num(pe),
-            "eps": _num(eps),
-            "dividendYield": dy / 100 if dy is not None else None,
-            "beta": _num(beta),
-            "sharesOutstanding": _num(shares),
-        }
+    try:
+        for row in (json or {}).get("data") or []:
+            sym = row["s"].split(":")[1]
+            o, pe, eps, dy, beta, shares, market_cap, currency = row["d"]
+            out[sym] = {
+                "open": _num(o),
+                "pe": _num(pe),
+                "eps": _num(eps),
+                "dividendYield": dy / 100 if dy is not None else None,
+                "dividendYieldPercent": _num(dy),
+                "beta": _num(beta),
+                "sharesOutstanding": _num(shares),
+                "marketCap": _num(market_cap),
+                "fundamentalCurrency": currency if isinstance(currency, str) else None,
+            }
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise ProviderError("TradingView fundamentals changed shape") from exc
     return out
 
 

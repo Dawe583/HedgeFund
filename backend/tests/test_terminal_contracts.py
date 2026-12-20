@@ -165,6 +165,11 @@ def test_openapi_carries_the_terminal_models_for_generated_browser_types(client)
         "GeospatialObservation",
         "EvidenceLink",
         "TerminalFixturePack",
+        "TerminalBarSeries",
+        "InstrumentResolution",
+        "TerminalComparison",
+        "AlignedComparisonSeries",
+        "TerminalMarketReplayPack",
     ):
         assert name in schemas
 

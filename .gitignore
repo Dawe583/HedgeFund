@@ -73,3 +73,9 @@ graphify-out/
 # Worktrunk task worktrees (wt switch --create) live here by project config;
 # they are full checkouts, never part of the product tree.
 .worktrees/
+
+# Owner-supplied market/macro replay archives may have unknown redistribution
+# terms. Keep them local and configure them by path; never commit them.
+fixtures/terminal/*real-replay*.json
+fixtures/terminal/*macro-replay*.json
+fixtures/trading/*replay-tape*.json

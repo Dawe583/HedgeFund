@@ -178,48 +178,67 @@ def _research_db_path() -> Path:
     return Path(os.getenv("TRADING_RESEARCH_DB", str(_RESEARCH_DB))).expanduser()
 
 
-def _latest_mark(symbol: str) -> tuple[float, dt.datetime] | None:
-    """The freshest close the research candle store holds for `symbol`, and
-    the bar's open_time. Read-only sqlite, per-position single-row lookup —
-    absence of rows is missing evidence (None), never an invented price.
-    The kernel marks against this same tape at bar close, so the read side
-    reproduces the rails' own arithmetic instead of inventing a parallel one."""
+def _latest_mark(symbol: str, as_of: dt.datetime) -> tuple[float, dt.datetime] | None:
+    """The freshest close knowable at `as_of`, and that close's completion
+    time. Read-only sqlite; absence of rows is missing evidence (None), never
+    an invented price. The kernel marks against this same tape at bar close,
+    so the read side reproduces the rails' own arithmetic instead of inventing
+    a parallel one."""
     research_db = _research_db_path()
     if not research_db.exists():
         return None
     import sqlite3
 
+    from trading.kernel import TIMEFRAME_NS
+
+    if as_of.tzinfo is None:
+        as_of = as_of.replace(tzinfo=dt.UTC)
+    else:
+        as_of = as_of.astimezone(dt.UTC)
     try:
         conn = sqlite3.connect(f"file:{research_db.as_posix()}?mode=ro", uri=True, timeout=2)
         try:
-            row = conn.execute(
-                "SELECT close, open_time FROM candles WHERE symbol = ? "
-                "ORDER BY open_time DESC LIMIT 1",
-                (symbol,),
-            ).fetchone()
+            marks = []
+            for timeframe, interval_ns in TIMEFRAME_NS.items():
+                interval = dt.timedelta(microseconds=interval_ns // 1000)
+                cutoff = (as_of - interval).strftime("%Y-%m-%d %H:%M:%S.%f")
+                row = conn.execute(
+                    "SELECT close, open_time FROM candles WHERE symbol = ? AND timeframe = ? "
+                    "AND open_time <= ? "
+                    "ORDER BY open_time DESC LIMIT 1",
+                    (symbol, timeframe, cutoff),
+                ).fetchone()
+                if row is not None and row[0] is not None:
+                    close, opened = row
+                    if isinstance(opened, str):
+                        opened = dt.datetime.fromisoformat(opened)
+                    if opened.tzinfo is None:
+                        opened = opened.replace(tzinfo=dt.UTC)
+                    marks.append((opened + interval, float(close)))
         finally:
             conn.close()
     except (sqlite3.Error, OSError):
         return None
-    if row is None or row[0] is None:
+    if not marks:
         return None
-    marked_at = row[1]
-    if isinstance(marked_at, str):
-        marked_at = dt.datetime.fromisoformat(marked_at)
-    if marked_at.tzinfo is None:
-        marked_at = marked_at.replace(tzinfo=dt.UTC)
-    return float(row[0]), marked_at
+    close_time, price = max(marks, key=lambda item: item[0])
+    return price, close_time
 
 
-def _mark_fields(row: OpenPosition, paper_now: dt.datetime | None = None) -> tuple[float | None, dt.datetime | None, float | None]:
-    if paper_now is not None:
-        quote = _paper_mark(row.symbol, int(paper_now.timestamp()))
+def _mark_fields(
+    row: OpenPosition,
+    as_of: dt.datetime,
+    *,
+    hyperliquid: bool = False,
+) -> tuple[float | None, dt.datetime | None, float | None]:
+    if hyperliquid:
+        quote = _paper_mark(row.symbol, int(as_of.timestamp()))
         mark = (quote[0], dt.datetime.fromtimestamp(quote[1], dt.UTC)) if quote else None
         opened = _paper_utc(row.opened_at)
         if opened is None or (mark and mark[1] < opened):
             return None, None, None
     else:
-        mark = _latest_mark(row.symbol)
+        mark = _latest_mark(row.symbol, as_of)
     if mark is None:
         return None, None, None
     price, at = mark
@@ -782,7 +801,7 @@ def list_positions(db: Session | None = Depends(get_chart_book_db)) -> list[dict
         return []
     now = dt.datetime.now(dt.UTC)
     return [
-        _position_payload(r, now, _open_funding_pnl(db, r), _mark_fields(r, now if db.info.get("hyperliquid") else None))
+        _position_payload(r, now, _open_funding_pnl(db, r), _mark_fields(r, now, hyperliquid=db.info.get("hyperliquid")))
         for r in rows
     ]
 
@@ -818,7 +837,7 @@ def desk_summary(db: Session | None = Depends(get_chart_book_db)) -> dict:
     unmarked = 0
     marks: list[dt.datetime] = []
     for r in rows:
-        price, at, upnl = _mark_fields(r, now if paper else None)
+        price, at, upnl = _mark_fields(r, now, hyperliquid=paper)
         if upnl is None:
             unmarked += 1
         else:

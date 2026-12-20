@@ -2976,6 +2976,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/terminal/comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Terminal Comparison
+         * @description Align instruments and optional macro history without claiming causality.
+         */
+        get: operations["read_terminal_comparison_api_terminal_comparison_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/terminal/contracts/t0-fixture": {
         parameters: {
             query?: never;
@@ -2988,6 +3008,26 @@ export interface paths {
          * @description The synthetic public-CI fixture pack, exactly as committed.
          */
         get: operations["read_t0_fixture_api_terminal_contracts_t0_fixture_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/fundamentals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Terminal Fundamentals
+         * @description W08: a screener-selected US equity's provider facts with exact lineage.
+         */
+        get: operations["read_terminal_fundamentals_api_terminal_fundamentals_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3056,6 +3096,86 @@ export interface paths {
         };
         /** Read Scenes */
         get: operations["read_scenes_api_terminal_geospatial_scenes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/instruments/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Instrument Resolution
+         * @description Resolve one canonical, display or provider spelling without inventing matches.
+         */
+        get: operations["read_instrument_resolution_api_terminal_instruments_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/macro/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Macro History
+         * @description Read one or two chartable macro histories without filling missing observations.
+         */
+        get: operations["read_macro_history_api_terminal_macro_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/replay/hyperliquid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Real Replay
+         * @description The owner-supplied frozen Hyperliquid replay slice used by comparison reads.
+         */
+        get: operations["read_real_replay_api_terminal_replay_hyperliquid_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/terminal/replay/macro/fred": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Macro Replay
+         * @description The owner-supplied frozen FRED replay slice used by macro history reads.
+         */
+        get: operations["read_macro_replay_api_terminal_replay_macro_fred_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4148,6 +4268,40 @@ export interface components {
             available: boolean;
             /** Items */
             items: components["schemas"]["AlertItem"][];
+        };
+        /**
+         * AlignedComparisonPoint
+         * @description One union-calendar point. Null means unknown at that time, not zero.
+         */
+        AlignedComparisonPoint: {
+            /** Close */
+            close: number | null;
+            /** Normalized Close */
+            normalized_close: number | null;
+            /** Period Return */
+            period_return: number | null;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+            /** Volume */
+            volume: number | null;
+        };
+        /** AlignedComparisonSeries */
+        AlignedComparisonSeries: {
+            /** Instrument Id */
+            instrument_id: string;
+            metrics: components["schemas"]["ComparisonMetrics"];
+            /** Points */
+            points: components["schemas"]["AlignedComparisonPoint"][];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            /** Unknown Times */
+            unknown_times: string[];
         };
         /**
          * AllocationSlice
@@ -5500,6 +5654,32 @@ export interface components {
              */
             timeframe: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
         };
+        /**
+         * ComparisonBar
+         * @description One complete provider bar. Missing bars are absent, never zero-filled.
+         */
+        ComparisonBar: {
+            /** Close */
+            close: number;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+            /** Volume */
+            volume: number | null;
+        };
+        /** ComparisonMetrics */
+        ComparisonMetrics: {
+            /** Annualized Volatility */
+            annualized_volatility: number | null;
+            /** Average Volume */
+            average_volume: number | null;
+            /** Max Drawdown */
+            max_drawdown: number | null;
+            /** Total Return */
+            total_return: number | null;
+        };
         /** ComparisonSet */
         ComparisonSet: {
             alignment: components["schemas"]["ComparisonAlignment"];
@@ -6667,6 +6847,33 @@ export interface components {
             ter: number | null;
         };
         /**
+         * InstrumentResolution
+         * @description The result of resolving one user/provider spelling to the canonical identity.
+         */
+        InstrumentResolution: {
+            /** Candidate Instrument Ids */
+            candidate_instrument_ids: string[];
+            /** Confidence */
+            confidence: number;
+            instrument: components["schemas"]["Instrument"] | null;
+            matched_provider_symbol: components["schemas"]["ProviderSymbol"] | null;
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Query */
+            query: string;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "resolved" | "ambiguous" | "unknown";
+        };
+        /**
          * InstrumentSearch
          * @description `coverage` says how the match was made: 'all' means every word was
          *     found, 'partial' means the search had to loosen to find anything — a
@@ -7007,6 +7214,25 @@ export interface components {
              */
             yields?: components["schemas"]["YieldPoint"][];
         };
+        /**
+         * MacroHistory
+         * @description One chartable macro series over an explicitly requested time range.
+         */
+        MacroHistory: {
+            /** Observations */
+            observations: components["schemas"]["MacroObservation"][];
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Requested End Time */
+            requested_end_time: string | null;
+            /** Requested Start Time */
+            requested_start_time: string | null;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            series: components["schemas"]["MacroSeries"];
+        };
         /** MacroIndex */
         MacroIndex: {
             /** Changepercent */
@@ -7207,6 +7433,8 @@ export interface components {
             sector?: string;
             /** Symbol */
             symbol: string;
+            /** Terminalinstrumentid */
+            terminalInstrumentId?: string | null;
             /** Volume */
             volume?: number | null;
         };
@@ -9185,11 +9413,49 @@ export interface components {
             /** Known Countries */
             known_countries: components["schemas"]["TaxCountryDefault"][];
         };
+        /** TerminalBarSeries */
+        TerminalBarSeries: {
+            /** Bars */
+            bars: components["schemas"]["ComparisonBar"][];
+            /** Instrument Id */
+            instrument_id: string;
+            provenance: components["schemas"]["TerminalProvenance"];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            /**
+             * Timeframe
+             * @enum {string}
+             */
+            timeframe: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+        };
+        /** TerminalComparison */
+        TerminalComparison: {
+            comparison_set: components["schemas"]["ComparisonSet"];
+            /** Instruments */
+            instruments: components["schemas"]["Instrument"][];
+            /** Macro Histories */
+            macro_histories: components["schemas"]["MacroHistory"][];
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Resolutions */
+            resolutions: components["schemas"]["InstrumentResolution"][];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            /** Series */
+            series: components["schemas"]["AlignedComparisonSeries"][];
+        };
         /**
          * TerminalFixturePack
          * @description The public-CI synthetic fixture pack for cross-domain contract tests.
          */
         TerminalFixturePack: {
+            /** Bar Series */
+            bar_series: components["schemas"]["TerminalBarSeries"][];
             /** Comparison Sets */
             comparison_sets: components["schemas"]["ComparisonSet"][];
             /** Evidence Links */
@@ -9221,6 +9487,81 @@ export interface components {
              * @constant
              */
             synthetic: true;
+        };
+        /**
+         * TerminalFundamentals
+         * @description One resolved instrument's provider facts with explicit gaps.
+         */
+        TerminalFundamentals: {
+            /** Facts */
+            facts: components["schemas"]["FundamentalFact"][];
+            /** Missing Metrics */
+            missing_metrics: string[];
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Requested Metrics */
+            requested_metrics: string[];
+            resolution: components["schemas"]["InstrumentResolution"];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+        };
+        /**
+         * TerminalMacroReplayPack
+         * @description A frozen slice of real, keyless macro history for offline replay.
+         */
+        TerminalMacroReplayPack: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Macro Observations */
+            macro_observations: components["schemas"]["MacroObservation"][];
+            /** Macro Series */
+            macro_series: components["schemas"]["MacroSeries"][];
+            /** Replay Pack */
+            replay_pack: string;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            source_dataset: components["schemas"]["TerminalReplaySource"];
+            /**
+             * Synthetic
+             * @constant
+             */
+            synthetic: false;
+        };
+        /**
+         * TerminalMarketReplayPack
+         * @description A small frozen slice of real, sourced market history for offline replay.
+         */
+        TerminalMarketReplayPack: {
+            /** Bar Series */
+            bar_series: components["schemas"]["TerminalBarSeries"][];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Instruments */
+            instruments: components["schemas"]["Instrument"][];
+            /** Replay Pack */
+            replay_pack: string;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+            source_dataset: components["schemas"]["TerminalReplaySource"];
+            /**
+             * Synthetic
+             * @constant
+             */
+            synthetic: false;
         };
         /**
          * TerminalProvenance
@@ -9277,6 +9618,18 @@ export interface components {
             parameters: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * TerminalReplaySource
+         * @description The frozen upstream read whose extracted bars are replayed locally.
+         */
+        TerminalReplaySource: {
+            /** Name */
+            name: string;
+            /** Sha256 */
+            sha256: string;
+            /** Urls */
+            urls: string[];
         };
         /**
          * TradingAccountMapping
@@ -16532,6 +16885,41 @@ export interface operations {
             };
         };
     };
+    read_terminal_comparison_api_terminal_comparison_get: {
+        parameters: {
+            query: {
+                base?: string | null;
+                /** @description Comma-separated macro series IDs or provider spellings */
+                macro?: string | null;
+                /** @description Comma-separated canonical or provider spellings */
+                symbols: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalComparison"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_t0_fixture_api_terminal_contracts_t0_fixture_get: {
         parameters: {
             query?: never;
@@ -16548,6 +16936,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TerminalFixturePack"];
+                };
+            };
+        };
+    };
+    read_terminal_fundamentals_api_terminal_fundamentals_get: {
+        parameters: {
+            query: {
+                exchange?: string;
+                symbol: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalFundamentals"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -16669,6 +17089,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_instrument_resolution_api_terminal_instruments_resolve_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstrumentResolution"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_macro_history_api_terminal_macro_history_get: {
+        parameters: {
+            query: {
+                end_time?: string | null;
+                /** @description Comma-separated macro series IDs or provider spellings */
+                series: string;
+                start_time?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MacroHistory"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_real_replay_api_terminal_replay_hyperliquid_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalMarketReplayPack"];
+                };
+            };
+        };
+    };
+    read_macro_replay_api_terminal_replay_macro_fred_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalMacroReplayPack"];
                 };
             };
         };

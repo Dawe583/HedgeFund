@@ -9070,10 +9070,39 @@ export interface components {
             warnings?: string[];
         };
         /**
+         * SceneMarketAnalysis
+         * @description When the evidence entered this system and whether event analysis is ready.
+         */
+        SceneMarketAnalysis: {
+            /**
+             * Analysis Time
+             * Format: date-time
+             */
+            analysis_time: string;
+            /**
+             * Market Ingestion Time
+             * Format: date-time
+             */
+            market_ingestion_time: string;
+            /**
+             * Readiness
+             * @enum {string}
+             */
+            readiness: "ready" | "partial" | "unknown" | "unavailable";
+            /** Readiness Reason */
+            readiness_reason: string;
+            /**
+             * Scene Ingestion Time
+             * Format: date-time
+             */
+            scene_ingestion_time: string;
+        };
+        /**
          * SceneMarketLink
          * @description A descriptive juxtaposition of public scene timing and public market history.
          */
         SceneMarketLink: {
+            analysis: components["schemas"]["SceneMarketAnalysis"];
             /**
              * Coverage Status
              * @enum {string}
@@ -9081,7 +9110,7 @@ export interface components {
             coverage_status: "complete" | "partial" | "unavailable";
             instrument: components["schemas"]["Instrument"];
             /** Points */
-            points: components["schemas"]["AlignedComparisonPoint"][];
+            points: components["schemas"]["SceneMarketPoint"][];
             provenance: components["schemas"]["TerminalProvenance"];
             resolution: components["schemas"]["InstrumentResolution"];
             scene: components["schemas"]["SceneRecord"];
@@ -9102,17 +9131,44 @@ export interface components {
             window_start: string;
         };
         /**
+         * SceneMarketPoint
+         * @description One expected daily session, with the reason a missing close is missing.
+         */
+        SceneMarketPoint: {
+            /** Close */
+            close?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "complete" | "unfinished" | "unknown" | "unavailable";
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+            /** Volume */
+            volume?: number | null;
+        };
+        /**
          * SceneMarketTiming
-         * @description Session-level market bars around the distinct scene knowledge times.
+         * @description Date-nearest bars and the first daily bars usable after each scene time.
          *
          *     Daily bars describe a trading session, not a price known inside the scene's
-         *     observation minute.
+         *     observation minute. A first usable bar is the first bar whose session
+         *     completes after the event time; it is distinct from the nearest closes.
          */
         SceneMarketTiming: {
+            first_usable_completed_bar_observation?: components["schemas"]["ComparisonBar"] | null;
+            first_usable_completed_bar_publication?: components["schemas"]["ComparisonBar"] | null;
             next_session_bar_observation?: components["schemas"]["ComparisonBar"] | null;
             next_session_bar_publication?: components["schemas"]["ComparisonBar"] | null;
+            /** Observation First Bar Status */
+            observation_first_bar_status?: ("complete" | "unfinished" | "unknown" | "unavailable") | null;
             prior_session_bar_observation?: components["schemas"]["ComparisonBar"] | null;
             prior_session_bar_publication?: components["schemas"]["ComparisonBar"] | null;
+            /** Publication First Bar Status */
+            publication_first_bar_status?: ("complete" | "unfinished" | "unknown" | "unavailable") | null;
         };
         /** SceneRecord */
         SceneRecord: {

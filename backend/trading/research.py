@@ -12,14 +12,21 @@ Database layout (documented decision):
   Every test and every verification run must point --app-db at a throwaway
   file instead.
 
-The gate (design §7): a strategy is VALIDATED only when all of these hold —
+The gate (design §7, invariant #14): a strategy is VALIDATED only when all
+of these hold —
   1. trade count >= min_trades (default 30, else the statistics mean nothing)
-  2. Monte Carlo diagnostics are present (the order-permutation Sharpe
-     p-value is diagnostic, not a test for edge)
+  2. order-permutation Sharpe p-value < PERMUTATION_P_MAX (0.05), measured
+     and finite — a missing or unmeasured p-value is a failure, never a pass
   3. bootstrap Sharpe 95% CI lower bound > 0
   4. walk-forward consistency: majority of windows profitable
 Otherwise REJECTED, and the row says exactly which check failed. The seed is
 recorded; re-running with the same data and seed reproduces the verdict.
+
+Condition 2 is a veto again since the 2026-12-20 fail-closed reconciliation:
+the documented invariant requires it, so the code enforces it rather than
+loosening the invariant to match the code. The statistic's known false-
+negative shape (a steady edge whose permutation dispersion is structurally
+flat) is recorded, not hidden — docs/research/gate-policy-reconciliation-2026-12-20.md.
 """
 
 from __future__ import annotations
@@ -978,11 +985,12 @@ def validate_core(
 
     # Entries-null confirmation tier (stats repair, 2026-11-27): runs ONLY
     # on survivors — the cells the gate just validated. The hardened
-    # random-entries control answers the question the permutation veto never
-    # could: are the ENTRIES informative, or would random entries with
-    # matched count, direction mix, spacing, and holds do as well? It is a
-    # confirmation tier, not a veto: reported in the payload and the
-    # reasons, while the doctrine for vetoing on it is declared before use.
+    # random-entries control answers the question the permutation statistic
+    # cannot (ordering luck is not entry luck): are the ENTRIES informative,
+    # or would random entries with matched count, direction mix, spacing,
+    # and holds do as well? It is a confirmation tier, not a veto: reported
+    # in the payload and the reasons, while the doctrine for vetoing on it
+    # is declared before use.
     if verdict == "validated" and df is not None:
         try:
             from trading.validation.random_entries import random_entries_test
@@ -1096,18 +1104,22 @@ def gate_stats(records, equity, initial, seed, bars_per_year, min_trades, n_trad
     if n_trades < min_trades:
         reasons.append(f"trades {n_trades} < minimum {min_trades}")
     p_sharpe = mc.get("p_value_sharpe")
-    # Permutation-Sharpe veto removed entirely (stats repair, 2026-11-27).
-    # Measured calibration: per-trade Sharpe is permutation-invariant except
-    # through compounding/ruin — simulated dispersion is structurally ~zero
-    # for EVERY cell, so the veto was noise in both directions: it certified
-    # the voided devz-era F7 artifacts and rejected genuine consistency
-    # (permutation-methodology-2026-11-26.md). The statistic stays in the
-    # payload as a measurement; edge certification lives in the block
-    # bootstrap CI, the random-entries null, and phase B — the instruments
-    # that can actually see the difference. The drawdown path IS
-    # order-dependent: p_value_max_dd remains as tail-risk evidence.
+    # Invariant #14 (AGENTS.local.md) requires the permutation Sharpe p-value
+    # < PERMUTATION_P_MAX. The statistic measures ORDERING luck, never entry
+    # luck: simulated dispersion can be structurally ~zero for a steady edge,
+    # which flattens p and fails a genuinely good strategy
+    # (permutation-methodology-2026-11-26.md). That false-negative is a known
+    # cost, not a licence to loosen the gate — fail-closed: a missing,
+    # non-finite or >= threshold p-value rejects. Reconciliation:
+    # docs/research/gate-policy-reconciliation-2026-12-20.md.
     if "error" in mc:
         reasons.append(f"permutation test inconclusive: {mc['error']}")
+    elif p_sharpe is None or not math.isfinite(float(p_sharpe)):
+        reasons.append("permutation p-value missing — edge cannot be certified (fail-closed)")
+    elif float(p_sharpe) >= PERMUTATION_P_MAX:
+        reasons.append(
+            f"permutation p {p_sharpe} >= {PERMUTATION_P_MAX} (ordering indistinguishable from luck)"
+        )
     ci_lo = bs.get("ci_lower")
     if "error" in bs:
         reasons.append(f"bootstrap inconclusive: {bs['error']}")

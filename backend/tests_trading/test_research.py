@@ -34,7 +34,10 @@ from trading.validation.models import TradeRecord
 def test_gate_requires_finite_bootstrap_and_walk_forward_evidence(monkeypatch, bootstrap, windows, expected):
     from trading import research
 
-    monkeypatch.setattr(research, "monte_carlo_test", lambda *a, **kw: {"p_value_sharpe": 0.9})
+    # the permutation condition is held PASSING here (p=0.01) so this test
+    # measures only what its name says: finite bootstrap + walk-forward
+    # evidence. Its veto has dedicated fail-closed tests below.
+    monkeypatch.setattr(research, "monte_carlo_test", lambda *a, **kw: {"p_value_sharpe": 0.01})
     monkeypatch.setattr(research, "bootstrap_sharpe_ci", lambda *a, **kw: bootstrap)
     monkeypatch.setattr(research, "walk_forward_analysis", lambda *a, **kw: windows)
     result = research.gate_stats([], [], 15000, 42, 8760, 30, 30)
@@ -58,6 +61,97 @@ def test_gate_computes_probabilistic_sharpe(monkeypatch):
     assert measured["probabilistic_sharpe"] == 0.9179
     assert measured["skew"] == 0.048
     assert measured["kurtosis"] == 1.96
+
+
+# ------------------------------------------------ the four-condition gate
+#
+# Invariant #14 (AGENTS.local.md) requires ALL of: >= 30 trades, permutation
+# Sharpe p < 0.05, bootstrap Sharpe 95% CI lower > 0, walk-forward majority
+# profitable. The vectors below run the REAL statistics — no monkeypatched
+# verdicts — so relaxing any single condition fails here. Policy record:
+# docs/research/gate-policy-reconciliation-2026-12-20.md.
+
+
+def _gate_over(pnls, initial=1000.0, seed=42):
+    """gate_stats on a self-consistent fixture: the records and the equity
+    path are the same dollar sequence, so no condition is measured on a tape
+    the trades did not produce."""
+    from trading import research
+
+    records = _mktrades(pnls)
+    equity = pd.Series(
+        initial + np.cumsum([record.pnl for record in records]),
+        index=pd.DatetimeIndex([record.exit_time for record in records]),
+    )
+    return research.gate_stats(records, equity, initial, seed, 2190, 30, len(records))
+
+
+def test_gate_validates_only_when_all_four_conditions_hold():
+    # wins clustered first: the ordering beats its shuffles (p 0.0), the
+    # equity path is positive with a positive CI, 4/5 windows profit
+    gate = _gate_over([40.0] * 40 + [-30.0] * 10)
+    assert gate["n_trades"] >= 30
+    assert gate["p_sharpe"] < 0.05
+    assert gate["bs"]["ci_lower"] > 0
+    assert gate["wf_pos"] > gate["wf_total"] / 2
+    assert gate["verdict"] == "validated"
+    assert gate["reasons"] == []
+
+
+def test_gate_rejects_a_steady_edge_that_fails_the_permutation_veto():
+    # The documented false-negative shape (permutation-methodology-
+    # 2026-11-26.md): uniform small wins and losses leave every shuffle
+    # looking like the original, so p is flat-high while the CI and every
+    # walk-forward window are clearly positive. Invariant #14 still says
+    # REJECTED — the measured cost of a fail-closed gate, asserted so nobody
+    # "repairs" it by dropping the veto again.
+    gate = _gate_over([15.0, -10.0] * 20)
+    assert gate["n_trades"] >= 30
+    assert gate["bs"]["ci_lower"] > 0
+    assert gate["wf_pos"] > gate["wf_total"] / 2
+    assert gate["p_sharpe"] >= 0.05
+    assert gate["verdict"] == "rejected"
+    assert any("permutation p" in reason for reason in gate["reasons"])
+
+
+def test_gate_rejects_a_random_entry_null():
+    # Zero-mean random entries: the permutation p can look "significant"
+    # (0.009 on this seed) while the edge is nothing — the veto is a
+    # necessary condition, never a sufficient one. The null stays rejected.
+    rng = np.random.default_rng(7)
+    gate = _gate_over(list(np.round(rng.normal(0.0, 20.0, 60), 2)))
+    assert gate["n_trades"] == 60
+    assert gate["verdict"] == "rejected"
+    assert gate["reasons"], "a null must state which conditions failed"
+
+
+def test_gate_rejects_order_shuffled_winning_trades():
+    # The same winning trades interleaved at random: bootstrap and
+    # walk-forward still pass, so the permutation veto is the only condition
+    # that refuses this row — ordering luck is not edge.
+    rng = np.random.default_rng(2)
+    gate = _gate_over(list(rng.permutation(np.array([40.0] * 40 + [-30.0] * 10))))
+    assert gate["p_sharpe"] >= 0.05
+    assert gate["verdict"] == "rejected"
+    assert any("permutation p" in reason for reason in gate["reasons"])
+
+
+@pytest.mark.parametrize("p_value", [0.049, 0.05, 0.06, None])
+def test_gate_treats_permutation_p_as_fail_closed(monkeypatch, p_value):
+    # < 0.05 validates; the threshold itself and anything above it reject; a
+    # missing measurement cannot pass. Bootstrap and walk-forward are patched
+    # PASSING so the permutation condition is the only variable.
+    from trading import research
+
+    mc = {"p_value_sharpe": p_value}
+    monkeypatch.setattr(research, "monte_carlo_test", lambda *a, **kw: mc)
+    monkeypatch.setattr(research, "bootstrap_sharpe_ci", lambda *a, **kw: {"ci_lower": 0.1})
+    monkeypatch.setattr(
+        research, "walk_forward_analysis", lambda *a, **kw: {"n_windows": 3, "profitable_windows": 3}
+    )
+    gate = research.gate_stats([], [], 15000, 42, 8760, 30, 30)
+    assert gate["verdict"] == ("validated" if p_value == 0.049 else "rejected")
+    assert gate["p_sharpe"] == p_value
 
 
 def _synthetic_ohlcv(n=700, seed=11, freq="4h"):

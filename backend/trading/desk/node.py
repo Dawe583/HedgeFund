@@ -296,12 +296,17 @@ class DeskNode:
 
     def _make_hook(self, spec: DeskSpec):
         ledger = self.ledger
+        # the fill-time conversion interval is this spec's own: the hook is
+        # built per spec, so a 1h bot on a 4h-first roster still keys 1h bars
+        interval_ns = TIMEFRAME_NS[spec.timeframe]
 
         def hook(event: str, pos: dict) -> None:
             try:
                 if event == "entry":
                     pos.update(self._measure_fill(spec, pos, pos["entry_fill"], "entry"))
-                    pos["ledger_row_id"] = ledger.entry_opened(spec.bot, {"symbol": spec.symbol}, pos)
+                    pos["ledger_row_id"] = ledger.entry_opened(
+                        spec.bot, {"symbol": spec.symbol}, pos, interval_ns
+                    )
                     budget = self.states[spec.bot].desk_budget
                     if hasattr(budget, "committed"):
                         budget.committed()
@@ -310,7 +315,7 @@ class DeskNode:
                         self._clear_open_funding(spec)
                 elif event == "close":
                     pos.update(self._measure_fill(spec, pos, pos["exit_fill"], "exit"))
-                    ledger.position_closed(spec.bot, {"symbol": spec.symbol}, pos)
+                    ledger.position_closed(spec.bot, {"symbol": spec.symbol}, pos, interval_ns)
                     ledger.equity_point(self._realized_total())
             except Exception:
                 log.exception("provenance write failed for %s — desk state and DB now diverge", spec.bot)
@@ -832,14 +837,12 @@ class DeskNode:
         from nautilus_trader.config import LoggingConfig, TradingNodeConfig
         from nautilus_trader.live.node import TradingNode
 
-        # one ledger per desk; interval comes from the specs (single-TF desks
-        # dominate slice 1; mixed TFs key the conversion per spec at write time)
-        # empty rosters are first-class (slice 4: zero validated strategies is
-        # the gate working, and the desk that boots empty must boot); the
-        # interval default only matters to fill-time conversion, which no
-        # strategyless desk ever performs
-        interval_ns = TIMEFRAME_NS[self.specs[0].timeframe] if self.specs else TIMEFRAME_NS["4h"]
-        self.ledger = DeskLedger(self.session_factory, interval_ns)
+        # one ledger per desk; the bar interval is handed to every write by
+        # the spec that produced the fill, so a mixed-TF roster keys each row
+        # on its own bot's bars. Empty rosters are first-class (slice 4: zero
+        # validated strategies is the gate working, and the desk that boots
+        # empty must boot) — and now need no placeholder interval at all.
+        self.ledger = DeskLedger(self.session_factory)
 
         exec_clients = exec_config or {
             self.venue: SandboxExecutionClientConfig(

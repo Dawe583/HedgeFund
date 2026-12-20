@@ -187,6 +187,19 @@ def test_seed_refuses_invalid_history_rows():
     assert _keys(frame) == [T0, T0 + 2 * STEP]
     assert frame._last_open_ns == int((T0 + 2 * STEP).value)
     assert _ohlcv_finite(frame)
+    # a refused history row leaves the same hole an unrecovered stream bar
+    # does — the desk's missed-bars budget must see it, or the seed path is
+    # the one entry path that loses bars silently
+    assert frame.missed_bars == 1
+
+
+def test_seed_counts_every_refused_row_and_no_duplicate():
+    frame = IncrementalFrame(H4)
+    frame.seed([_candle(0), _candle(1, low=float("inf")), _candle(2, volume=-1.0), _candle(3)])
+    frame.seed([_candle(3)])  # already present: a duplicate is not a hole
+
+    assert _keys(frame) == [T0, T0 + 3 * STEP]
+    assert frame.missed_bars == 2
 
 
 def test_backfill_that_returns_an_invalid_row_stays_counted_as_missed():

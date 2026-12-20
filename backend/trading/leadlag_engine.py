@@ -15,6 +15,7 @@ import hashlib
 import math
 import time
 from dataclasses import dataclass
+from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
 
@@ -161,8 +162,11 @@ def align_hourly_tapes(
     if set(frames) != set(ASSETS) or set(funding) != set(ASSETS):
         raise LeadLagValidationError("lead-lag tapes need exactly BTC, ETH and SOL")
     first = frames[ASSETS[0]]
-    if (not isinstance(first.index, pd.DatetimeIndex) or str(first.index.tz) != "UTC"
-            or first.index.empty or first.index.hasnans or first.index[0] != first.index[0].floor("h")):
+    # UTC is an offset, not a label: Etc/UTC and datetime.timezone.utc key the
+    # same instants as "UTC", while a nonzero offset (Europe/Prague) does not
+    if (not isinstance(first.index, pd.DatetimeIndex) or first.index.empty or first.index.hasnans
+            or first.index[0].utcoffset() != timedelta(0)
+            or first.index[0] != first.index[0].floor("h")):
         raise LeadLagValidationError("lead-lag tapes need timezone-aware UTC hourly indexes")
     if (first.index.to_series().diff().dropna() != pd.Timedelta("1h")).any():
         raise LeadLagValidationError("lead-lag hourly tape is not consecutive")

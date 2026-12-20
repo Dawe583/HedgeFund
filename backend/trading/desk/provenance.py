@@ -13,7 +13,9 @@ Two rules the whole desk obeys:
 
 Timestamps: entry/exit times come from the FILL's ts_event (kernel fact),
 converted with the bar-interval convention — a fill stamped at a bar close
-belongs to that bar's open key. `signal_time` is the frame timestamp of the
+belongs to that bar's open key. The interval is the CALLING SPEC's own: a
+desk mixing 1h and 4h bots keys each row on the bars that produced it, never
+on the roster's first timeframe. `signal_time` is the frame timestamp of the
 signal bar; it is what restart rebuilds the timeout counting from, because
 bar indices are meaningless across processes.
 """
@@ -42,22 +44,23 @@ def frame_time_at(df, pos: int) -> dt.datetime:
 
 class DeskLedger:
     """Writes position lifecycle events into the shared trading tables.
-    One instance per desk (not per strategy) — SQLite serializes anyway."""
+    One instance per desk (not per strategy) — SQLite serializes anyway.
+    The bar interval is a per-call argument because one desk can run several
+    timeframes at once."""
 
-    def __init__(self, session_factory, interval_ns: int):
+    def __init__(self, session_factory):
         self._sf = session_factory
-        self._interval_ns = interval_ns
 
-    def fill_time(self, ts_event_ns: int) -> dt.datetime:
+    def fill_time(self, ts_event_ns: int, interval_ns: int) -> dt.datetime:
         # kernel fills are stamped at the CLOSE of the filling bar (plus
         # chain latency on a live clock — measured ~200ms in the smoke). The
         # bar-open key is the frame's indexing convention everywhere else:
         # floor(ts - interval) lands on the open for both the exact close
         # stamp and the few-hundred-ms-late live one, where plain subtraction
         # would key the row mid-bar.
-        return _utc_from_ns((ts_event_ns - self._interval_ns) // self._interval_ns * self._interval_ns)
+        return _utc_from_ns((ts_event_ns - interval_ns) // interval_ns * interval_ns)
 
-    def entry_opened(self, bot: str, spec: dict, pos: dict) -> int:
+    def entry_opened(self, bot: str, spec: dict, pos: dict, interval_ns: int) -> int:
         """INSERT the open position the moment its entry fills. Returns the
         row id so the close path updates instead of searching."""
         fill = pos["entry_fill"]
@@ -71,7 +74,7 @@ class DeskLedger:
                 entry_price=fill["price"],
                 stop_loss=pos["stop_loss"],
                 take_profit=pos["take_profit"],
-                opened_at=self.fill_time(fill["ts_event"]),
+                opened_at=self.fill_time(fill["ts_event"], interval_ns),
                 signal_time=pos.get("signal_time"),
                 confidence=pos["confidence"],
                 gate_source="kernel",
@@ -87,7 +90,7 @@ class DeskLedger:
         finally:
             session.close()
 
-    def position_closed(self, bot: str, spec: dict, pos: dict) -> None:
+    def position_closed(self, bot: str, spec: dict, pos: dict, interval_ns: int) -> None:
         """Write the completed trade and remove the open row — atomically in
         one transaction, so the DB never shows a position that is both open
         and traded."""
@@ -115,8 +118,8 @@ class DeskLedger:
                 qty=pos["qty"],
                 entry_price=pos["entry_price_net"],
                 exit_price=pos["exit_price_net"],
-                entry_time=self.fill_time(entry["ts_event"]),
-                exit_time=self.fill_time(exit_["ts_event"]),
+                entry_time=self.fill_time(entry["ts_event"], interval_ns),
+                exit_time=self.fill_time(exit_["ts_event"], interval_ns),
                 pnl=pos["pnl"],
                 fees=pos["fees"],
                 confidence=pos["confidence"],

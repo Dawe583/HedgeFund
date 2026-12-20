@@ -178,6 +178,73 @@ def test_feed_health_uses_each_timeframe_unless_overridden(session_factory, time
     assert [fast.timeout_s, slow.timeout_s] == ([120.0, 5_400.0] if timeout_override is None else [600.0, 600.0])
 
 
+def _utc(ts) -> pd.Timestamp:
+    """DB timestamps return naive from SQLite's DateTime column — the tests
+    compare instants, so localize the way the desk reads them back."""
+    ts = pd.Timestamp(ts)
+    return ts if ts.tzinfo is not None else ts.tz_localize("UTC")
+
+
+def test_mixed_timeframe_desk_keys_each_fill_on_its_own_bar_interval(session_factory):
+    """Mixed-TF desk provenance keys per SPEC, not per desk. The ledger used
+    to inherit specs[0]'s interval for the whole desk: with a 4h bot first, a
+    1h fill stamped at the close of the 04:00 bar (05:00) landed on 00:00 —
+    two bars early, and the trade's entry/exit times with it. The 4h bot's
+    own keying must survive the fix unchanged."""
+    specs = [
+        DeskSpec(bot="slow", symbol="ETHUSDT", timeframe="4h", strategy_cls=AlwaysLong),
+        DeskSpec(bot="fast", symbol="BTCUSDT", timeframe="1h", strategy_cls=AlwaysLong),
+    ]
+    desk = DeskNode(specs=specs, session_factory=session_factory, seed_history=lambda *_: [])
+    desk.build()
+
+    def pos(entry_ts: pd.Timestamp, exit_ts: pd.Timestamp) -> dict:
+        return {
+            "side": "long", "qty": 1.0,
+            "entry_fill": {"ts_event": int(entry_ts.value), "price": 100.0, "role": "entry"},
+            "exit_fill": {"ts_event": int(exit_ts.value), "price": 101.0, "role": "signal_exit"},
+            "stop_loss": 90.0, "take_profit": 120.0, "confidence": 0.9,
+            "entry_price_net": 100.0, "exit_price_net": 101.0, "pnl": 0.9, "fees": 0.1,
+            "signal_time": None,
+        }
+
+    # every fill stamps its bar's CLOSE: 05:00 closes the 1h bar opening
+    # 04:00, 08:00 closes the 4h bar opening 04:00
+    fast = pos(pd.Timestamp("2026-01-01 05:00", tz="UTC"), pd.Timestamp("2026-01-01 06:00", tz="UTC"))
+    slow = pos(pd.Timestamp("2026-01-01 08:00", tz="UTC"), pd.Timestamp("2026-01-01 12:00", tz="UTC"))
+    desk.states["fast"].on_position_event("entry", fast)
+    desk.states["slow"].on_position_event("entry", slow)
+
+    session = session_factory()
+    try:
+        opened = {row.bot: _utc(row.opened_at) for row in session.execute(sa.select(OpenPosition)).scalars()}
+    finally:
+        session.close()
+    assert opened == {
+        "fast": pd.Timestamp("2026-01-01 04:00", tz="UTC"),
+        "slow": pd.Timestamp("2026-01-01 04:00", tz="UTC"),
+    }
+
+    desk.states["fast"].on_position_event("close", fast)
+    desk.states["slow"].on_position_event("close", slow)
+
+    session = session_factory()
+    try:
+        trades = {t.bot: t for t in session.execute(sa.select(Trade)).scalars()}
+        assert {bot: _utc(t.entry_time) for bot, t in trades.items()} == {
+            "fast": pd.Timestamp("2026-01-01 04:00", tz="UTC"),
+            "slow": pd.Timestamp("2026-01-01 04:00", tz="UTC"),
+        }
+        assert {bot: _utc(t.exit_time) for bot, t in trades.items()} == {
+            "fast": pd.Timestamp("2026-01-01 05:00", tz="UTC"),
+            "slow": pd.Timestamp("2026-01-01 08:00", tz="UTC"),
+        }
+        remaining = list(session.execute(sa.select(OpenPosition)).scalars())
+    finally:
+        session.close()
+    assert remaining == [], "each close must consume its own open row"
+
+
 def test_replay_flows_through_real_engine_into_provenance(session_factory):
     """End-to-end: replayed bars -> harness strategy -> sandbox fills ->
     ledger rows. Asserts the full data path exists, not any particular trade

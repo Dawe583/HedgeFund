@@ -19,7 +19,10 @@ stream. NaN is not a degraded input here: it flows through every EMA, rvol
 and vol_z built on it, and the strategy reads those as decision inputs. A
 refused live bar leaves its slot unowned, so the next bar's gap check
 recovers it from REST; an unrecoverable one counts as missed, exactly like a
-bar the stream never delivered.
+bar the stream never delivered. A refused history or backfill row is the same
+hole and is counted on its own path — `missed_bars` therefore means "bars
+absent from the frame", however they went missing, and no entry path loses a
+bar silently.
 """
 
 import logging
@@ -74,7 +77,7 @@ class IncrementalFrame:
         self._flow_writer = flow_writer
         self._flow_event_writer = flow_event_writer
         self._flow_buckets: dict[int, dict] = {}
-        self.missed_bars = 0  # closed bars never recovered — the soak's failure metric
+        self.missed_bars = 0  # bars absent from the frame — the soak's failure metric
         self.backfilled_bars = 0  # closed bars the stream missed but REST recovered
 
     @staticmethod
@@ -229,7 +232,10 @@ class IncrementalFrame:
         (`frame.iloc[:i+1]` is global bar i) holds only while the key array
         ascends, so a history source handing bars out of order is reordered
         here instead of silently misaligning every later signal. Keys at or
-        below the last committed one are refused for the same reason."""
+        below the last committed one are refused for the same reason. An
+        invalid row leaves the hole the live and backfill paths already count
+        as missed; the seed path must count it too or history loses bars
+        silently."""
         existing = set(self._index)
         for r in sorted(rows, key=lambda row: self._key_ns(row["open_time"])):
             key = self._key_ns(r["open_time"])
@@ -237,6 +243,8 @@ class IncrementalFrame:
                 continue
             row = self._base_row(r)
             if row is None:
+                # refused, never recovered: the same hole a stream gap leaves
+                self.missed_bars += 1
                 log.error("seed bar refused — not a valid price series at %s",
                           pd.Timestamp(key, unit="ns", tz="UTC"))
                 continue

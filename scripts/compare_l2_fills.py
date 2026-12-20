@@ -2,33 +2,41 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = ["hftbacktest==2.4.4", "nautilus-trader==1.231.0"]
 # ///
-"""Compare simulated BTCUSDT perpetual fills on one recorded L2/trade window."""
+"""Compare simulated BTCUSDT perpetual fills on one recorded L2/trade window.
+
+Each report carries the measured cost beside the modeled one:
+`trading.costs.fill_cost_breakdown` is applied to every two-sided quote the
+tape reconstructs, and its `measured_half_spread_bps` and signed
+`spread_gap_bps` are reported as a mean and median over the window. A missing
+or crossed quote stays None — never 0 — because "execution was free" is a
+claim and an absent book is an absence.
+
+This diagnostic charges no fee and assumes no slippage of its own; `--fee-bps`
+and `--modeled-slip-bps` declare a different assumption, and the gap is
+measured minus declared. Neither number claims what the venue charges.
+"""
 
 import argparse
 import csv
 import gzip
 import hashlib
 import json
+import statistics
+import sys
 from dataclasses import dataclass
 from decimal import Decimal
 from importlib.metadata import version
 from itertools import groupby
 from pathlib import Path
 
-import hftbacktest as hft
 import numpy as np
-from hftbacktest.order import EXPIRED, FILLED, GTX, IOC, LIMIT, NEW, PARTIALLY_FILLED
-from nautilus_trader.backtest.engine import BacktestEngine
-from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-from nautilus_trader.model.data import BookOrder, OrderBookDelta, OrderBookDeltas, TradeTick
-from nautilus_trader.model.enums import (
-    AccountType, AggressorSide, BookAction, BookType, OmsType, OrderSide, OrderStatus, RecordFlag, TimeInForce,
-)
-from nautilus_trader.model.identifiers import TradeId
-from nautilus_trader.model.instruments import CryptoPerpetual
-from nautilus_trader.model.objects import Money
-from nautilus_trader.test_kit.providers import TestInstrumentProvider
-from nautilus_trader.trading.strategy import Strategy
+
+ROOT = Path(__file__).resolve().parents[1]
+BACKEND = ROOT / "backend"
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+from trading.costs import fill_cost_breakdown  # noqa: E402  (needs the backend path above)
 
 TICK = Decimal("0.1")
 SUPPORTED_TICKS = (TICK, Decimal("0.01"))
@@ -80,6 +88,10 @@ def _read(path: Path, *, trades: bool, first: int | None, duration_ms: int, tick
 
 
 def _hft_fill(events, ticks, lots, resting, tick):
+    # Replay engines are imported per call so the cost helpers stay importable without them.
+    import hftbacktest as hft
+    from hftbacktest.order import EXPIRED, FILLED, GTX, IOC, LIMIT, NEW, PARTIALLY_FILLED
+
     tape = np.zeros(len(events), dtype=hft.event_dtype)
     event_types = {"snapshot": hft.DEPTH_SNAPSHOT_EVENT, "depth": hft.DEPTH_EVENT, "trade": hft.TRADE_EVENT}
     for i, row in enumerate(events):
@@ -119,6 +131,18 @@ def _hft_fill(events, ticks, lots, resting, tick):
 
 
 def _nautilus_fill(events, ticks, lots, resting, tick):
+    from nautilus_trader.backtest.engine import BacktestEngine
+    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
+    from nautilus_trader.model.data import BookOrder, OrderBookDelta, OrderBookDeltas, TradeTick
+    from nautilus_trader.model.enums import (
+        AccountType, AggressorSide, BookAction, BookType, OmsType, OrderSide, OrderStatus, RecordFlag, TimeInForce,
+    )
+    from nautilus_trader.model.identifiers import TradeId
+    from nautilus_trader.model.instruments import CryptoPerpetual
+    from nautilus_trader.model.objects import Money
+    from nautilus_trader.test_kit.providers import TestInstrumentProvider
+    from nautilus_trader.trading.strategy import Strategy
+
     instrument = TestInstrumentProvider.btcusdt_perp_binance()
     spec = CryptoPerpetual.to_dict(instrument)
     spec.update(price_increment=str(tick), price_precision=-tick.as_tuple().exponent)
@@ -199,7 +223,65 @@ def _result(lots, average):
     return {"filled_lots": lots, "average_price_usdt": round(average, 8) if lots else None}
 
 
-def compare(events: list[Event], *, lots: int, tick: Decimal = TICK) -> dict:
+def _mean_median(values: list[float]) -> dict:
+    if not values:
+        # No honest quote to average: absent, never a zero that reads as free.
+        return {"mean": None, "median": None}
+    return {"mean": round(statistics.fmean(values), 6), "median": round(statistics.median(values), 6)}
+
+
+def cost_report(events: list[Event], tick: Decimal, *, fee_bps: float = 0.0, modeled_slip_bps: float = 0.0) -> dict:
+    """Measured spread beside the modeled one, over every quote the tape holds.
+
+    One `fill_cost_breakdown` per book state (after each snapshot/depth row,
+    trades do not move the book), then the mean and median of its
+    `measured_half_spread_bps` and signed `spread_gap_bps`. Both probes face
+    the initial snapshot quote, the first two-sided state in this series.
+
+    A one-sided, crossed or non-finite quote contributes nothing but is still
+    counted, so `quotes_unmeasured` states the absence instead of a zero.
+
+    shortcut: quotes are sampled per book update, not per fill; the engines
+    report no fill timestamp, so the book at each fill cannot be located.
+    """
+    book: dict[str, dict[int, int]] = {"bid": {}, "ask": {}}
+    best: dict[str, int | None] = {"bid": None, "ask": None}
+    breakdowns = []
+    for row in events:
+        if row.kind == "trade":
+            continue
+        side = row.side
+        if row.lots:
+            book[side][row.ticks] = row.lots
+            if best[side] is None or (row.ticks > best[side] if side == "bid" else row.ticks < best[side]):
+                best[side] = row.ticks
+        else:
+            book[side].pop(row.ticks, None)
+            if row.ticks == best[side]:
+                best[side] = (max if side == "bid" else min)(book[side], default=None)
+        bid, ask = best["bid"], best["ask"]
+        breakdowns.append(fill_cost_breakdown(
+            fee_bps, modeled_slip_bps,
+            None if bid is None else float(bid * tick),
+            None if ask is None else float(ask * tick),
+        ))
+    measured = [row["measured_half_spread_bps"] for row in breakdowns if row["measured_half_spread_bps"] is not None]
+    gaps = [row["spread_gap_bps"] for row in breakdowns if row["spread_gap_bps"] is not None]
+    return {
+        "fee_bps": float(fee_bps),
+        "modeled_slip_bps": float(modeled_slip_bps),
+        "quotes": len(breakdowns),
+        "quotes_measured": len(measured),
+        "quotes_unmeasured": len(breakdowns) - len(measured),
+        "measured_half_spread_bps": _mean_median(measured),
+        "spread_gap_bps": _mean_median(gaps),
+    }
+
+
+def compare(
+    events: list[Event], *, lots: int, tick: Decimal = TICK,
+    fee_bps: float = 0.0, modeled_slip_bps: float = 0.0,
+) -> dict:
     if tick not in SUPPORTED_TICKS:
         raise ValueError("expected a declared price tick of 0.1 or 0.01 USDT")
     tick = tick.normalize()
@@ -238,6 +320,7 @@ def compare(events: list[Event], *, lots: int, tick: Decimal = TICK) -> dict:
         "initial_bid_lots": book["bid"][bid], "initial_ask_lots": book["ask"][ask],
         "hftbacktest_version": version("hftbacktest"), "nautilus_version": version("nautilus-trader"),
     }
+    report["costs"] = cost_report(events, tick, fee_bps=fee_bps, modeled_slip_bps=modeled_slip_bps)
     events = [row for row in events if row.kind != "snapshot" or row.lots]
     for name, price, resting in (("marketable", ask, False), ("resting", bid, True)):
         report[name] = {
@@ -256,6 +339,10 @@ def main():
     parser.add_argument("--lots", type=int, required=True, help="one lot is 0.001 BTC")
     parser.add_argument("--tick-size", type=Decimal, choices=SUPPORTED_TICKS, default=TICK,
                         help="venue price tick in USDT for the capture (default: %(default)s)")
+    parser.add_argument("--fee-bps", type=float, default=0.0,
+                        help="declared one-way fee in bps; the diagnostic charges none (default: %(default)s)")
+    parser.add_argument("--modeled-slip-bps", type=float, default=0.0,
+                        help="declared one-way slippage assumption in bps (default: %(default)s)")
     args = parser.parse_args()
     try:
         if not 1 <= args.duration_ms <= 60_000:
@@ -266,7 +353,10 @@ def main():
         trades = _read(args.trades, trades=True, first=depth[0].ns, duration_ms=args.duration_ms, tick=args.tick_size)
         # shortcut: trade precedes depth on receiver-time ties; use source sequence metadata when available.
         events = sorted(depth + trades, key=lambda event: (event.ns, KIND_ORDER[event.kind]))
-        print(json.dumps(compare(events, lots=args.lots, tick=args.tick_size), indent=2, allow_nan=False))
+        print(json.dumps(compare(
+            events, lots=args.lots, tick=args.tick_size,
+            fee_bps=args.fee_bps, modeled_slip_bps=args.modeled_slip_bps,
+        ), indent=2, allow_nan=False))
     except (KeyError, ArithmeticError, ValueError, OSError, EOFError) as exc:
         parser.error(str(exc))
 

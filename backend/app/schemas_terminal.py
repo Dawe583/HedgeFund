@@ -331,6 +331,16 @@ class MacroHistory(TerminalContractModel):
         return self
 
 
+class MacroSeriesUnavailable(TerminalContractModel):
+    """A requested macro series whose provider could not be read for this comparison."""
+
+    schema_version: TerminalSchemaVersion
+    query: str = Field(min_length=1)
+    provider: str = Field(min_length=1)
+    detail: str = Field(min_length=1)
+    provenance: TerminalProvenance
+
+
 class TerminalMacroReplayPack(TerminalContractModel):
     """A frozen slice of real, keyless macro history for offline replay."""
 
@@ -361,6 +371,7 @@ class TerminalComparison(TerminalContractModel):
     series: list[AlignedComparisonSeries] = Field(min_length=2, max_length=5)
     provenance: TerminalProvenance
     macro_histories: list[MacroHistory] = Field(default_factory=list, max_length=2)
+    unavailable_macro_series: list[MacroSeriesUnavailable] = Field(default_factory=list, max_length=2)
 
 
 class PlaceIdentifier(TerminalContractModel):

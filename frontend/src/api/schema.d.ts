@@ -7320,6 +7320,24 @@ export interface components {
             units: string;
         };
         /**
+         * MacroSeriesUnavailable
+         * @description A requested macro series whose provider could not be read for this comparison.
+         */
+        MacroSeriesUnavailable: {
+            /** Detail */
+            detail: string;
+            provenance: components["schemas"]["TerminalProvenance"];
+            /** Provider */
+            provider: string;
+            /** Query */
+            query: string;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "terminal-v1";
+        };
+        /**
          * MandateCreateRequest
          * @description POST /api/trading/mandates body. The full cap set is echoed by the
          *     human in the request — every cap is a REQUIRED field, never defaulted
@@ -9495,6 +9513,8 @@ export interface components {
             schema_version: "terminal-v1";
             /** Series */
             series: components["schemas"]["AlignedComparisonSeries"][];
+            /** Unavailable Macro Series */
+            unavailable_macro_series: components["schemas"]["MacroSeriesUnavailable"][];
         };
         /**
          * TerminalFixturePack

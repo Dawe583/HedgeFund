@@ -72,7 +72,8 @@ function SatellitePanel() {
   useEffect(() => { getPlaces().then(setPlaces).catch(() => setError("The AOI registry is unavailable.")); }, []);
   useEffect(() => { setScenes([]); setSelected(null); setComparison(null); setError(null); }, [targetKey]);
   useEffect(() => { void load(); }, [load]);
-  const compare = () => compareScenes(placeId, beforeDate, afterDate, searchedPlace?.bbox, searchedPlace?.name).then((result) => { setComparison(result); setError(null); }).catch(() => setError("Comparison is unavailable."));
+  const [allowNearest, setAllowNearest] = useState(false);
+  const compare = () => compareScenes(placeId, beforeDate, afterDate, searchedPlace?.bbox, searchedPlace?.name, allowNearest).then((result) => { setComparison(result); setError(null); }).catch(() => setError("Comparison is unavailable."));
   const runSearch = () => {
     setSearchMessage(null);
     geocodePlaces(searchText).then((result) => {
@@ -103,6 +104,7 @@ function SatellitePanel() {
       <input aria-label="Comparison start date" className={inputClass + " py-1 text-xs"} type="date" value={beforeDate} onChange={(e) => setBeforeDate(e.target.value)} />
       <input aria-label="Comparison end date" className={inputClass + " py-1 text-xs"} type="date" value={afterDate} onChange={(e) => setAfterDate(e.target.value)} />
       <button className={btnClass + " px-2 py-1 text-xs"} onClick={compare}>Compare</button>
+      <label className="flex items-center gap-1 text-ink-soft" title="When no usable scene exists on an exact date, show the nearest observation instead of leaving the date empty"><input type="checkbox" checked={allowNearest} onChange={(e) => setAllowNearest(e.target.checked)} />Nearest if none exact</label>
     </div>
     <div className="grid gap-3 p-3 lg:grid-cols-[1fr_1.5fr]">
       <div className="space-y-2">

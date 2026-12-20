@@ -27,8 +27,8 @@ export function geocodePlaces(query: string) {
 export function getScenes(placeId: string, dateFrom: string, dateTo: string, bbox?: [number, number, number, number], name?: string) {
   return api.get<SceneCatalogue>("/api/terminal/geospatial/scenes", { params: { place_id: placeId, date_from: dateFrom, date_to: dateTo, ...(bbox ? { bbox: bbox.join(","), name } : {}) } }).then((r) => r.data);
 }
-export function compareScenes(placeId: string, before: string, after: string, bbox?: [number, number, number, number], name?: string) {
-  return api.get<SceneCompare>("/api/terminal/geospatial/compare", { params: { place_id: placeId, before, after, ...(bbox ? { bbox: bbox.join(","), name } : {}) } }).then((r) => r.data);
+export function compareScenes(placeId: string, before: string, after: string, bbox?: [number, number, number, number], name?: string, allowNearest = false) {
+  return api.get<SceneCompare>("/api/terminal/geospatial/compare", { params: { place_id: placeId, before, after, allow_nearest: allowNearest, ...(bbox ? { bbox: bbox.join(","), name } : {}) } }).then((r) => r.data);
 }
 export function sceneImage(itemId: string, assetKey = "visual", bbox: [number, number, number, number] = [4.3, 51.8, 4.6, 52.0]) {
   return `/api/terminal/geospatial/render?item_id=${encodeURIComponent(itemId)}&asset_key=${assetKey}&bbox=${bbox.join(",")}`;

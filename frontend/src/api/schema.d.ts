@@ -17023,6 +17023,7 @@ export interface operations {
         parameters: {
             query: {
                 after: string;
+                allow_nearest?: boolean;
                 bbox?: string | null;
                 before: string;
                 name?: string | null;

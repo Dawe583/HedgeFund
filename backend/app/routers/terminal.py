@@ -597,10 +597,11 @@ def compare_scene_dates(
     after: date = Query(...),
     bbox: str | None = Query(None),
     name: str | None = Query(None),
+    allow_nearest: bool = Query(False),
 ) -> SceneCompare:
     if before > after:
         raise HTTPException(status_code=422, detail="before must not be later than after")
-    return compare_scenes_for_aoi(_resolve_geosearch_aoi(place_id, bbox, name), before, after)
+    return compare_scenes_for_aoi(_resolve_geosearch_aoi(place_id, bbox, name), before, after, allow_nearest)
 
 
 @router.get("/api/terminal/geospatial/render")

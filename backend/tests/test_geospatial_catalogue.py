@@ -74,7 +74,7 @@ def test_scene_unavailable_states_are_explicit(monkeypatch):
     assert "License evidence is missing." in scene.unavailable_reasons
 
 
-def test_compare_widens_to_nearest_dates_and_marks_misalignment(monkeypatch):
+def test_compare_without_exact_dates_stays_empty_unless_opted_in(monkeypatch):
     captured = []
     features = [
         feature("S2A_OLD", "2026-10-31T10:00:00Z"),
@@ -84,26 +84,52 @@ def test_compare_widens_to_nearest_dates_and_marks_misalignment(monkeypatch):
 
     result = compare_scenes("rotterdam-port", dt.date(2026, 11, 1), dt.date(2026, 12, 14))
 
-    assert result.before is not None and result.before.item_id == "S2A_OLD"
-    assert result.after is not None and result.after.item_id == "S2A_NEW"
+    assert result.before is None and result.after is None
     assert captured[0]["datetime"].startswith("2026-10-02")
     assert captured[0]["datetime"].endswith("2027-01-13T23:59:59Z")
-    assert "nearest available observations" in json.dumps(result.warnings)
+    assert "left empty rather than substituted" in json.dumps(result.warnings)
+    assert "No Sentinel-2 observation exists on 2026-11-01" in json.dumps(result.warnings)
+
+    opted = compare_scenes("rotterdam-port", dt.date(2026, 11, 1), dt.date(2026, 12, 14), allow_nearest=True)
+
+    assert opted.before is not None and opted.before.item_id == "S2A_OLD"
+    assert opted.after is not None and opted.after.item_id == "S2A_NEW"
+    assert "nearest-date substitution is enabled" in json.dumps(opted.warnings)
 
 
-def test_compare_prefers_usable_low_cloud_scene_near_requested_date(monkeypatch):
+def test_compare_uses_exact_date_scene_when_usable(monkeypatch):
     features = [
-        feature("S2_EXACT_CLOUDY_BEFORE", "2026-10-31T10:00:00Z", 96.0),
+        feature("S2_EXACT_BEFORE", "2026-11-01T10:00:00Z", 30.0),
+        feature("S2_NEAR_BEFORE", "2026-11-02T10:00:00Z", 1.0),
+        feature("S2_EXACT_AFTER", "2026-12-15T10:00:00Z", 20.0),
+    ]
+    patch_search(monkeypatch, features, [])
+
+    result = compare_scenes("rotterdam-port", dt.date(2026, 11, 1), dt.date(2026, 12, 15))
+
+    assert result.before is not None and result.before.item_id == "S2_EXACT_BEFORE"
+    assert result.after is not None and result.after.item_id == "S2_EXACT_AFTER"
+
+
+def test_compare_rejects_cloudy_exact_scene_instead_of_substituting(monkeypatch):
+    features = [
+        feature("S2_EXACT_CLOUDY_BEFORE", "2026-11-01T10:00:00Z", 96.0),
         feature("S2_CLEAR_BEFORE", "2026-11-05T10:00:00Z", 3.0),
-        feature("S2_EXACT_CLOUDY_AFTER", "2026-12-15T10:00:00Z", 99.0),
+        feature("S2_EXACT_CLOUDY_AFTER", "2026-12-15T10:00:00Z", 87.0),
         feature("S2_CLEAR_AFTER", "2026-11-27T10:00:00Z", 4.0),
     ]
     patch_search(monkeypatch, features, [])
 
     result = compare_scenes("rotterdam-port", dt.date(2026, 11, 1), dt.date(2026, 12, 15))
 
-    assert result.before is not None and result.before.item_id == "S2_CLEAR_BEFORE"
-    assert result.after is not None and result.after.item_id == "S2_CLEAR_AFTER"
+    assert result.before is None and result.after is None
+    assert "rejected for cloud cover" in json.dumps(result.warnings)
+
+    opted = compare_scenes("rotterdam-port", dt.date(2026, 11, 1), dt.date(2026, 12, 15), allow_nearest=True)
+
+    assert opted.before is not None and opted.before.item_id == "S2_CLEAR_BEFORE"
+    assert opted.after is not None and opted.after.item_id == "S2_CLEAR_AFTER"
+    assert "cloud-rejected" in json.dumps(opted.warnings)
 
 
 def test_live_scene_read_does_not_backdate_terminal_knowledge(monkeypatch):
@@ -193,7 +219,7 @@ def test_compare_for_transient_aoi(monkeypatch):
     patch_search(monkeypatch, features, captured)
     aoi = bbox_aoi("place:searched", "Prague", "public-place", (14.2, 49.9, 14.7, 50.2), "", "")
 
-    result = compare_scenes_for_aoi(aoi, dt.date(2026, 11, 1), dt.date(2026, 12, 15))
+    result = compare_scenes_for_aoi(aoi, dt.date(2026, 11, 1), dt.date(2026, 12, 15), allow_nearest=True)
 
     assert result.before is not None and result.after is not None
     assert result.before.observation_time < result.after.observation_time

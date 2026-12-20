@@ -47,10 +47,19 @@ def _clamped_bbox(south: float, north: float, west: float, east: float) -> tuple
     return (lon_mid - lon_half, lat_mid - lat_half, lon_mid + lon_half, lat_mid + lat_half)
 
 
+_cache: dict[str, tuple[float, GeocodeResult]] = {}
+_CACHE_TTL_S = 600
+
+
 def search_places(query: str, limit: int = 5) -> GeocodeResult:
     query = query.strip()
     if len(query) < 2:
         return GeocodeResult(query=query, results=[], unavailable_reason="Type at least two characters to search.")
+    import time
+
+    cached = _cache.get(query.lower())
+    if cached and time.monotonic() - cached[0] < _CACHE_TTL_S:
+        return cached[1]
     try:
         response = httpx.get(
             NOMINATIM,
@@ -79,7 +88,18 @@ def search_places(query: str, limit: int = 5) -> GeocodeResult:
                     bbox=_clamped_bbox(south, north, west, east),
                 )
             )
-        reason = None if matches else "No public place matches this search."
-        return GeocodeResult(query=query, results=matches, unavailable_reason=reason)
+        deduped: list[PlaceMatch] = []
+        seen: set[str] = set()
+        for match in matches:
+            if match.display_name in seen:
+                continue
+            seen.add(match.display_name)
+            deduped.append(match)
+        reason = None if deduped else "No public place matches this search."
+        result = GeocodeResult(query=query, results=deduped, unavailable_reason=reason)
+        if len(_cache) > 200:
+            _cache.clear()
+        _cache[query.lower()] = (time.monotonic(), result)
+        return result
     except (httpx.HTTPError, ValueError) as exc:
         return GeocodeResult(query=query, results=[], unavailable_reason=f"Place search unavailable: {type(exc).__name__}.")

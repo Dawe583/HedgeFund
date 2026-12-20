@@ -79,7 +79,22 @@ def test_geocode_provider_failure_is_reported(monkeypatch):
         raise httpx.ConnectError("down")
 
     monkeypatch.setattr("app.geospatial.geocode.httpx.get", failing_get)
+    from app.geospatial import geocode
+    geocode._cache.clear()
 
     result = search_places("rotterdam")
     assert result.results == []
     assert "unavailable" in result.unavailable_reason.lower()
+
+
+def test_geocode_dedupes_identical_display_names(monkeypatch):
+    patch_nominatim(monkeypatch, [
+        nominatim_item("Rotterdam", ["51.86", "51.99", "4.37", "4.60"]),
+        nominatim_item("Rotterdam", ["51.86", "51.99", "4.37", "4.60"], place_type="administrative"),
+    ])
+    from app.geospatial import geocode
+    geocode._cache.clear()
+
+    result = search_places("rotterdam dedupe test")
+
+    assert len(result.results) == 1

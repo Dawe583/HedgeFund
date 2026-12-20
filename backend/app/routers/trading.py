@@ -201,11 +201,11 @@ def _latest_mark(symbol: str, as_of: dt.datetime) -> tuple[float, dt.datetime] |
             marks = []
             for timeframe, interval_ns in TIMEFRAME_NS.items():
                 interval = dt.timedelta(microseconds=interval_ns // 1000)
-                cutoff = (as_of - interval).isoformat()
+                cutoff = (as_of - interval).strftime("%Y-%m-%d %H:%M:%S.%f")
                 row = conn.execute(
                     "SELECT close, open_time FROM candles WHERE symbol = ? AND timeframe = ? "
-                    "AND datetime(open_time) <= datetime(?) "
-                    "ORDER BY datetime(open_time) DESC LIMIT 1",
+                    "AND open_time <= ? "
+                    "ORDER BY open_time DESC LIMIT 1",
                     (symbol, timeframe, cutoff),
                 ).fetchone()
                 if row is not None and row[0] is not None:

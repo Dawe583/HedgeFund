@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  feedSummary,
   fmtCi,
   fmtFolds,
   fmtP,
@@ -47,6 +48,21 @@ test("ordinary p-values print to two decimals", () => {
 
 test("a p-value of exactly zero never claims more than zero", () => {
   assert.equal(fmtP(0), "0");
+});
+
+test("feedSummary marks expired quote_alive_until and feed_stale without inventing freshness", () => {
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  const summary = feedSummary(
+    [
+      { bot: "a", running: true, feed_stale: false, quote_alive_until: "2026-12-20T12:05:00Z" },
+      { bot: "b", running: true, feed_stale: false, quote_alive_until: "2026-12-20T11:59:00Z" },
+      { bot: "c", running: true, feed_stale: true, quote_alive_until: "2026-12-20T12:05:00Z" },
+      { bot: "d", running: true },
+    ],
+    now,
+  );
+  assert.deepEqual(summary, { total: 4, fresh: 1, stale: 2, unknown: 1 });
+  assert.deepEqual(feedSummary(null, now), { total: 0, fresh: 0, stale: 0, unknown: 0 });
 });
 
 test("the Sharpe interval prints both ends, signed, as one interval", () => {

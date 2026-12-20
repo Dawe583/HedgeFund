@@ -135,6 +135,29 @@ export function fmtTicks(dev: number | null | undefined): string {
   return (v > 0 ? "+" : "") + v.toFixed(1);
 }
 
+/** Per-bot feed health summary against the reader's ticking clock. A bot is
+    stale when `feed_stale` is true OR its exported `quote_alive_until` expiry
+    has already passed — a frozen snapshot must never read as a live wire. */
+export type FeedSummary = { total: number; fresh: number; stale: number; unknown: number };
+
+export function feedSummary(
+  bots: TradingStatus["bots"] | null | undefined,
+  now: number,
+): FeedSummary {
+  const list = bots ?? [];
+  let fresh = 0;
+  let stale = 0;
+  let unknown = 0;
+  for (const bot of list) {
+    const expiry = bot.quote_alive_until ? new Date(bot.quote_alive_until).getTime() : null;
+    const quoteExpired = expiry !== null && (Number.isNaN(expiry) || expiry <= now);
+    if (bot.feed_stale === true || quoteExpired) stale += 1;
+    else if (bot.feed_stale === false || (expiry !== null && expiry > now)) fresh += 1;
+    else unknown += 1;
+  }
+  return { total: list.length, fresh, stale, unknown };
+}
+
 /** Per-bot divergence budget lookup the blotter/trades strips color against.
     Maps bot -> max dev ticks the version declared; absent means no snapshot
     exists and nothing colors — an unknown budget is never a zero budget. */

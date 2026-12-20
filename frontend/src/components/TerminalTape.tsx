@@ -1,6 +1,7 @@
 import type { TradingPosition, TradingRailsStatus, TradingSignalsToday, TradingStatus, TradingValidationQueue } from "../api/trading";
 import { useEffect, useState } from "react";
 import { fmtAge } from "./tradingAge";
+import { feedSummary } from "./tradingStatus";
 import { locale } from "./ui";
 
 const usd = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -34,17 +35,28 @@ export function TerminalTape({
     return () => window.clearInterval(id);
   }, []);
   const running = status?.engine_state === "running";
+  const feeds = feedSummary(status?.bots, now);
   const tickAge =
     status?.last_tick_at != null
       ? fmtAge(Math.max(0, (now - new Date(status.last_tick_at).getTime()) / 1000))
       : null;
   const gross = positions?.reduce((sum, p) => sum + Math.abs(p.qty * p.entry_price), 0) ?? null;
   const longs = positions?.filter((p) => p.side.toLowerCase().startsWith("l") || p.side.toLowerCase() === "buy").length ?? 0;
+  const engineValue =
+    status == null
+      ? "—"
+      : !running
+        ? "Offline"
+        : feeds.stale > 0
+          ? `Running · ${feeds.stale}/${feeds.total} stale`
+          : `Running${tickAge ? ` · ${tickAge}` : ""}`;
+  const engineTone: Cell["tone"] =
+    status == null ? "muted" : !running || feeds.stale > 0 ? "warn" : "up";
   const cells: Cell[] = [
     {
       label: "Engine",
-      value: status == null ? "—" : running ? `Running${tickAge ? ` · ${tickAge}` : ""}` : "Offline",
-      tone: status == null ? "muted" : running ? "up" : "warn",
+      value: engineValue,
+      tone: engineTone,
     },
     { label: "Venue", value: status?.venue === "hyperliquid" ? "Hyperliquid paper" : "Control paper" },
     {

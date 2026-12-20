@@ -49,6 +49,16 @@ def test_macro_history_rejects_unknown_series_and_bad_range(client):
     assert bad_range.status_code == 422
 
 
+def test_macro_history_rejects_naive_time_filters(client):
+    response = client.get(
+        "/api/terminal/macro/history",
+        params={"series": "SYNTHPOLICY", "start_time": "2026-10-01T00:00:00"},
+    )
+
+    assert response.status_code == 422
+    assert "timezone offset" in response.json()["detail"]
+
+
 def test_owner_macro_replay_is_optional_and_loads_local_data(client, tmp_path, monkeypatch):
     monkeypatch.delenv("TERMINAL_MACRO_REPLAY_PATH", raising=False)
     missing = client.get("/api/terminal/replay/macro/fred")

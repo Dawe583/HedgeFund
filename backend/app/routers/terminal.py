@@ -611,6 +611,10 @@ async def read_macro_history(
     end_time: dt.datetime | None = Query(default=None),
 ) -> list[MacroHistory]:
     """Read one or two chartable macro histories without filling missing observations."""
+    if start_time is not None and start_time.tzinfo is None:
+        raise HTTPException(status_code=422, detail="start_time must include a timezone offset")
+    if end_time is not None and end_time.tzinfo is None:
+        raise HTTPException(status_code=422, detail="end_time must include a timezone offset")
     if start_time is not None and end_time is not None and end_time < start_time:
         raise HTTPException(status_code=422, detail="end_time must not precede start_time")
     spellings = split_spellings(series)

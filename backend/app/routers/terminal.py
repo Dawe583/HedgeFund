@@ -305,7 +305,8 @@ def comparison_metrics(points: list[AlignedComparisonPoint]) -> ComparisonMetric
 
     total_return = valid[-1].close / valid[0].close - 1.0 if valid[0].close else None
     returns = consecutive_returns(points)
-    volatility = statistics.stdev(returns) * math.sqrt(252) if len(returns) >= 2 else None
+    sessions_per_year = 365 if any(point.time.weekday() >= 5 for point in valid) else 252
+    volatility = statistics.stdev(returns) * math.sqrt(sessions_per_year) if len(returns) >= 2 else None
 
     peak = valid[0].close
     max_drawdown = 0.0

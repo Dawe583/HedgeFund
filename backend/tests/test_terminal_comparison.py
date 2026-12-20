@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+import statistics
 from pathlib import Path
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "fixtures" / "terminal" / "t0-contracts.json"
@@ -142,6 +144,9 @@ def test_mixed_calendar_comparison_keeps_each_series_session_returns(client, tmp
         returns = [point["period_return"] for point in series[instrument_id]["points"] if point["period_return"] is not None]
         assert len(returns) == 4
         assert series[instrument_id]["metrics"]["annualized_volatility"] is not None
+    owner_returns = [point["period_return"] for point in series["instrument:owner-index"]["points"] if point["period_return"] is not None]
+    expected_owner_volatility = statistics.stdev(owner_returns) * math.sqrt(365)
+    assert abs(series["instrument:owner-index"]["metrics"]["annualized_volatility"] - expected_owner_volatility) < 1e-12
 
 
 def test_fixture_pack_carries_sorted_complete_input_bars(client):

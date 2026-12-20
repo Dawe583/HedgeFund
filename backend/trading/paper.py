@@ -156,6 +156,7 @@ class PaperEngine:
         self._tasks: dict[str, asyncio.Task] = {}
         self._champion = None  # cached deserialized champion gate
         self._champion_tf: str | None = None  # parsed from ModelVersion.name gate-<SYM>-<TF>
+        self._champion_notes: str | None = None  # carries the causal oof_thr=<f> gate
         self._champion_checked_at = 0.0
         bot_stats = self._build_bot_stats()
         self.agents = build_agents(bot_stats=bot_stats)
@@ -259,16 +260,18 @@ class PaperEngine:
         if now - self._champion_checked_at < 60:
             return
         self._champion_checked_at = now
-        from trading.ml.predict import load_champion, champion_timeframe
+        from trading.ml.predict import load_champion, champion_notes, champion_timeframe
 
         session = self.session_factory()
         try:
             self._champion = load_champion(session)
             self._champion_tf = champion_timeframe(session)
+            self._champion_notes = champion_notes(session)
         except Exception:
             log.exception("champion load failed")
             self._champion = None
             self._champion_tf = None
+            self._champion_notes = None
         finally:
             session.close()
 
@@ -643,8 +646,13 @@ class PaperEngine:
         # A champion trained on 4h must NEVER gate 1m signals (distribution +
         # horizon + long-only mismatch). Bypass = log + counter, not silent.
         self._refresh_champion()
+        from trading.ml.predict import champion_threshold
+
         bot_gate = spec.get("ml_gate_threshold", self.s.ml_gate_threshold)
-        if self._champion is not None and bot_gate is not None:
+        # The champion's causal oof_thr (train.py notes) lowers this bot's
+        # declared gate, never raises it; no note = the declared gate, as before.
+        gate_thr = champion_threshold(self._champion_notes, bot_gate)
+        if self._champion is not None and gate_thr is not None:
             champ_tf = self._champion_tf
             bot_tf = spec.get("timeframe")
             if champ_tf is not None and champ_tf != bot_tf:
@@ -665,8 +673,8 @@ class PaperEngine:
                         [float(feats[c].iloc[sig_bar]) for c in FEATURES], dtype=float
                     ).reshape(1, -1)
                     p = float(self._champion.predict_proba(x)[0])
-                    if p < bot_gate:
-                        log.info("ML gate veto: %s p=%.3f < %.3f", bot, p, bot_gate)
+                    if p < gate_thr:
+                        log.info("ML gate veto: %s p=%.3f < %.3f", bot, p, gate_thr)
                         self._bump_veto(session, bot, "ml_gate")
                         save_insight(
                             self.session_factory,
@@ -674,7 +682,7 @@ class PaperEngine:
                                 agent="ml_gate",
                                 title=f"ML gate veto ({bot})",
                                 body=f"champion probability {p:.3f} below threshold "
-                                f"{bot_gate:.2f} — entry skipped.",
+                                f"{gate_thr:.2f} — entry skipped.",
                                 severity="info",
                                 tags=["ml", "veto", bot],
                                 meta={"source": "champion", "p": round(p, 4)},

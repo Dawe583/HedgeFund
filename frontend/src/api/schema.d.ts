@@ -3170,7 +3170,7 @@ export interface paths {
         };
         /**
          * Read Real Replay
-         * @description The owner-supplied frozen Hyperliquid replay slice used by comparison reads.
+         * @description The locally cached public Hyperliquid replay slice used by comparison reads.
          */
         get: operations["read_real_replay_api_terminal_replay_hyperliquid_get"];
         put?: never;
@@ -3190,7 +3190,7 @@ export interface paths {
         };
         /**
          * Read Macro Replay
-         * @description The owner-supplied frozen FRED replay slice used by macro history reads.
+         * @description The locally cached keyless FRED replay slice used by macro history reads.
          */
         get: operations["read_macro_replay_api_terminal_replay_macro_fred_get"];
         put?: never;

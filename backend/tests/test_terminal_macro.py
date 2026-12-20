@@ -61,10 +61,10 @@ def test_macro_history_rejects_naive_time_filters(client):
 
 
 def test_owner_macro_replay_is_optional_and_loads_local_data(client, tmp_path, monkeypatch):
-    monkeypatch.delenv("TERMINAL_MACRO_REPLAY_PATH", raising=False)
+    monkeypatch.setenv("TERMINAL_MACRO_REPLAY_PATH", str(tmp_path / "absent-macro-replay.json"))
     missing = client.get("/api/terminal/replay/macro/fred")
     assert missing.status_code == 503
-    assert "owner-supplied local data" in missing.json()["detail"]
+    assert "automatic public replay builds are disabled" in missing.json()["detail"]
 
     _market_path, macro_path = write_owner_replays(tmp_path)
     monkeypatch.setenv("TERMINAL_MACRO_REPLAY_PATH", str(macro_path))
@@ -157,3 +157,50 @@ def test_comparison_rejects_unknown_or_extra_macro_series(client):
     )
     assert too_many.status_code == 422
     assert "at most two" in too_many.json()["detail"]
+
+
+def test_missing_macro_replay_autobuilds_public_cache(client, tmp_path, monkeypatch):
+    from app.routers import terminal
+    from terminal_owner_replay import owner_macro_payload
+
+    macro_path = tmp_path / "auto-macro-replay.json"
+    monkeypatch.setenv("TERMINAL_MACRO_REPLAY_PATH", str(macro_path))
+    monkeypatch.setenv("TERMINAL_REPLAY_AUTOBUILD", "1")
+
+    def build(path):
+        path.write_text(json.dumps(owner_macro_payload()), encoding="utf-8")
+
+    monkeypatch.setattr(terminal, "build_macro_replay_cache", build)
+    response = client.get("/api/terminal/replay/macro/fred")
+
+    assert response.status_code == 200
+    assert response.json()["synthetic"] is False
+    assert response.json()["replay_pack"] == "owner-macro-test"
+    history = client.get("/api/terminal/macro/history", params={"series": "OWNERPOLICY"})
+    assert history.status_code == 200
+    assert history.json()[0]["provenance"]["query"]["parameters"]["macro_replay"] == "owner-macro-test"
+
+
+def test_public_macro_replay_outage_is_not_an_invalid_selection(client, tmp_path, monkeypatch):
+    from app.routers import terminal
+
+    monkeypatch.setenv("TERMINAL_MACRO_REPLAY_PATH", str(tmp_path / "offline-macro-replay.json"))
+    monkeypatch.setenv("TERMINAL_REPLAY_AUTOBUILD", "1")
+
+    def fail(path):
+        raise ValueError("fred offline")
+
+    monkeypatch.setattr(terminal, "build_macro_replay_cache", fail)
+
+    history = client.get("/api/terminal/macro/history", params={"series": "DGS10"})
+    comparison = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "macro": "DGS10"},
+    )
+    synthetic = client.get("/api/terminal/macro/history", params={"series": "SYNTHPOLICY"})
+
+    assert history.status_code == 503
+    assert "fred offline" in history.json()["detail"]
+    assert comparison.status_code == 503
+    assert "fred offline" in comparison.json()["detail"]
+    assert synthetic.status_code == 200

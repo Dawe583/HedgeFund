@@ -1,0 +1,85 @@
+"""Public place search via OpenStreetMap Nominatim (free, no key, attribution required)."""
+from __future__ import annotations
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field
+
+NOMINATIM = "https://nominatim.openstreetmap.org/search"
+USER_AGENT = "HedgeFundTerminal/1.0 (public satellite viewer)"
+MAX_SPAN_DEG = 1.0
+PUBLIC_PLACE_TYPES = {
+    "city",
+    "town",
+    "village",
+    "hamlet",
+    "suburb",
+    "island",
+    "administrative",
+    "county",
+    "state",
+    "municipality",
+}
+
+
+class GeocodeModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PlaceMatch(GeocodeModel):
+    name: str
+    display_name: str
+    place_type: str
+    bbox: tuple[float, float, float, float]
+    licence: str = "Data © OpenStreetMap contributors, ODbL 1.0"
+
+
+class GeocodeResult(GeocodeModel):
+    query: str
+    results: list[PlaceMatch] = Field(default_factory=list)
+    unavailable_reason: str | None = None
+
+
+def _clamped_bbox(south: float, north: float, west: float, east: float) -> tuple[float, float, float, float]:
+    lat_mid = (south + north) / 2
+    lon_mid = (west + east) / 2
+    lat_half = min((north - south) / 2, MAX_SPAN_DEG / 2)
+    lon_half = min((east - west) / 2, MAX_SPAN_DEG / 2)
+    return (lon_mid - lon_half, lat_mid - lat_half, lon_mid + lon_half, lat_mid + lat_half)
+
+
+def search_places(query: str, limit: int = 5) -> GeocodeResult:
+    query = query.strip()
+    if len(query) < 2:
+        return GeocodeResult(query=query, results=[], unavailable_reason="Type at least two characters to search.")
+    try:
+        response = httpx.get(
+            NOMINATIM,
+            params={"q": query, "format": "jsonv2", "limit": min(max(limit, 1), 10)},
+            headers={"User-Agent": USER_AGENT},
+            timeout=15,
+        )
+        response.raise_for_status()
+        matches: list[PlaceMatch] = []
+        for item in response.json():
+            place_type = str(item.get("type") or item.get("category") or "")
+            if place_type not in PUBLIC_PLACE_TYPES and item.get("addresstype") not in PUBLIC_PLACE_TYPES:
+                continue
+            box = item.get("boundingbox")
+            if not (isinstance(box, list) and len(box) == 4):
+                continue
+            try:
+                south, north, west, east = (float(value) for value in box)
+            except (TypeError, ValueError):
+                continue
+            matches.append(
+                PlaceMatch(
+                    name=str(item.get("name") or item.get("display_name", "").split(",")[0]),
+                    display_name=str(item.get("display_name", "")),
+                    place_type=place_type,
+                    bbox=_clamped_bbox(south, north, west, east),
+                )
+            )
+        reason = None if matches else "No public place matches this search."
+        return GeocodeResult(query=query, results=matches, unavailable_reason=reason)
+    except (httpx.HTTPError, ValueError) as exc:
+        return GeocodeResult(query=query, results=[], unavailable_reason=f"Place search unavailable: {type(exc).__name__}.")

@@ -1,7 +1,7 @@
 import datetime as dt
 import json
 
-from app.geospatial.catalogue import compare_scenes, search_scenes
+from app.geospatial.catalogue import bbox_aoi, compare_scenes, compare_scenes_for_aoi, search_scenes, search_scenes_for_aoi
 
 
 def feature(item_id: str, observed: str, cloud: float = 10.0, *, license_link: bool = True):
@@ -170,3 +170,30 @@ def test_registry_has_versioned_geometry_for_each_initial_aoi_kind():
         assert len(aoi.geometry["coordinates"][0]) == 5
         assert get_aoi(key).place_id == aoi.place_id
         assert get_aoi(aoi.place_id).place_id == aoi.place_id
+
+
+def test_scenes_for_transient_aoi_use_given_bbox(monkeypatch):
+    captured = []
+    patch_search(monkeypatch, [feature("S2A_CUSTOM", "2026-12-01T10:00:00Z", 5.0)], captured)
+    aoi = bbox_aoi("place:searched", "Prague", "public-place", (14.2, 49.9, 14.7, 50.2), "", "")
+
+    result = search_scenes_for_aoi(aoi, dt.date(2026, 12, 1), dt.date(2026, 12, 2))
+
+    assert result.place.name == "Prague"
+    assert result.scenes[0].place_id == "place:searched"
+    assert captured[0]["bbox"] == [14.2, 49.9, 14.7, 50.2]
+
+
+def test_compare_for_transient_aoi(monkeypatch):
+    captured = []
+    features = [
+        feature("S2A_EARLY", "2026-11-02T10:00:00Z", 5.0),
+        feature("S2A_LATE", "2026-12-14T10:00:00Z", 8.0),
+    ]
+    patch_search(monkeypatch, features, captured)
+    aoi = bbox_aoi("place:searched", "Prague", "public-place", (14.2, 49.9, 14.7, 50.2), "", "")
+
+    result = compare_scenes_for_aoi(aoi, dt.date(2026, 11, 1), dt.date(2026, 12, 15))
+
+    assert result.before is not None and result.after is not None
+    assert result.before.observation_time < result.after.observation_time

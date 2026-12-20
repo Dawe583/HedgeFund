@@ -171,7 +171,10 @@ def _scene(feature: dict[str, Any], aoi: AOI, query: dict[str, Any]) -> SceneRec
 
 
 def search_scenes(place_id: str, date_from: dt.date, date_to: dt.date, limit: int = 24, max_pages: int = 1) -> SceneCatalogue:
-    aoi = get_aoi(place_id)
+    return search_scenes_for_aoi(get_aoi(place_id), date_from, date_to, limit, max_pages)
+
+
+def search_scenes_for_aoi(aoi: AOI, date_from: dt.date, date_to: dt.date, limit: int = 24, max_pages: int = 1) -> SceneCatalogue:
     query: dict[str, Any] = {
         "collections": ["sentinel-2-l2a"],
         "bbox": list(aoi.bbox),
@@ -208,10 +211,14 @@ def search_scenes(place_id: str, date_from: dt.date, date_to: dt.date, limit: in
 
 
 def compare_scenes(place_id: str, before: dt.date, after: dt.date) -> SceneCompare:
+    return compare_scenes_for_aoi(get_aoi(place_id), before, after)
+
+
+def compare_scenes_for_aoi(aoi: AOI, before: dt.date, after: dt.date) -> SceneCompare:
     if before > after:
         raise ValueError("before date must not be later than after date")
-    catalogue = search_scenes(
-        place_id,
+    catalogue = search_scenes_for_aoi(
+        aoi,
         before - dt.timedelta(days=30),
         after + dt.timedelta(days=30),
         limit=200,

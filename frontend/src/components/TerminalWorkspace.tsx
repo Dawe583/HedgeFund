@@ -60,6 +60,7 @@ function SatellitePanel() {
   const bbox = place?.bbox ?? [4.3, 51.8, 4.6, 52.0] as [number, number, number, number];
   const load = useCallback(() => getScenes(placeId, from, to).then((result) => { setScenes(result.scenes); setSelected([...result.scenes].sort((a, b) => (a.cloud_fraction ?? 1) - (b.cloud_fraction ?? 1))[0] ?? null); setError(result.unavailable_reason); }).catch(() => setError("Earth Search is unavailable.")), [placeId, from, to]);
   useEffect(() => { getPlaces().then(setPlaces).catch(() => setError("The AOI registry is unavailable.")); }, []);
+  useEffect(() => { setSelected(null); setComparison(null); }, [placeId]);
   useEffect(() => { void load(); }, [load]);
   const compare = () => compareScenes(placeId, beforeDate, afterDate).then(setComparison).catch(() => setError("Comparison is unavailable."));
   return <Panel title="Satellite evidence" note="Sentinel-2 · Earth Search v1">

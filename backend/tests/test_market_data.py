@@ -48,3 +48,20 @@ def test_collector_uses_the_exact_trading_universe_and_calendar_contract(tmp_pat
     assert "/api/market/history/%5EGSPC?range=1M" not in paths
     assert paths[-1] == "/api/market/allocation"
     assert any("xyz%3ANVDA" in path for path in paths)
+
+
+def test_latest_hits_ts_index_without_temp_btree_sort(tmp_path, monkeypatch):
+    import sqlite3
+
+    db = tmp_path / "market_data.db"
+    monkeypatch.setattr(market_data, "DB_PATH", db)
+    market_data.init_db()
+    con = sqlite3.connect(db)
+    for sql, args in (
+        ("SELECT ts, kind, symbol, payload FROM snapshots WHERE kind = ? ORDER BY ts DESC, id DESC LIMIT 1", ("quotes",)),
+        ("SELECT ts, kind, symbol, payload FROM snapshots WHERE kind = ? AND symbol = ? ORDER BY ts DESC, id DESC LIMIT 1", ("history", "xyz:SP500")),
+    ):
+        plan = " ".join(str(row) for row in con.execute("EXPLAIN QUERY PLAN " + sql, args))
+        assert "USE TEMP B-TREE" not in plan
+    con.close()
+

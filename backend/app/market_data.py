@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -73,14 +74,14 @@ def latest(kind: str | None = None, symbol: str | None = None, limit: int = 50) 
         where.append("symbol = ?")
         args.append(symbol)
     clause = (" WHERE " + " AND ".join(where)) if where else ""
+    order = "ts DESC, id DESC" if where else "id DESC"
     args.append(max(1, min(limit, 500)))
     try:
-        con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
-        rows = con.execute(
-            f"SELECT ts, kind, symbol, payload FROM snapshots{clause} ORDER BY id DESC LIMIT ?",
-            args,
-        ).fetchall()
-        con.close()
+        with closing(sqlite3.connect(f"{DB_PATH.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as con:
+            rows = con.execute(
+                f"SELECT ts, kind, symbol, payload FROM snapshots{clause} ORDER BY {order} LIMIT ?",
+                args,
+            ).fetchall()
     except sqlite3.Error:
         return []
     out = []
@@ -102,7 +103,8 @@ def allocation() -> dict:
     """A transparent, paper-only target-weight proposal from the collector's
     own snapshots. It is analysis, not an order: the desk's validation gate
     still owns execution."""
-    quotes = _latest_one("quotes") or []
+    quote_rows = latest("quotes", limit=1)
+    quotes = quote_rows[0]["payload"] if quote_rows and quote_rows[0]["payload"] else []
     funding = {row.get("symbol"): row for row in (_latest_one("funding") or [])}
     targets = []
     for quote in quotes:
@@ -144,7 +146,7 @@ def allocation() -> dict:
         out.append({**row, "weight": round(weight, 4)})
     invested = sum(row["weight"] for row in out)
     return {
-        "as_of": latest("quotes", limit=1)[0]["ts"] if latest("quotes", limit=1) else None,
+        "as_of": quote_rows[0]["ts"] if quote_rows else None,
         "paper_only": True,
         "execution": "proposal_only — a validated strategy must place orders",
         "targets": out,

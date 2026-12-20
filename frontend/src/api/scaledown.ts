@@ -337,6 +337,12 @@ export async function getScaleDownEval(): Promise<ScaleDownEval> {
     contributes nothing — an evidence list that invented an entry would be
     worse than a short one. */
 export function evidenceLines(raw: unknown): string[] {
+  if (typeof raw === "string") {
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
   if (!Array.isArray(raw)) return [];
   const lines: string[] = [];
   for (const item of raw) {
@@ -503,8 +509,15 @@ export interface ScaleDownResearchRun {
   at: string;
   question: string;
   status: string;
-  steps: number | null;
+  steps: number | unknown[] | null;
   summary: string;
+}
+
+/** Step count from either a recorded integer or the backend's list of step dicts. */
+export function researchStepCount(steps: ScaleDownResearchRun["steps"] | undefined): number | null {
+  if (typeof steps === "number" && Number.isFinite(steps)) return steps;
+  if (Array.isArray(steps)) return steps.length;
+  return null;
 }
 
 /** GET /api/scaledown/research-runs — the runs, and the newest of them. Read
@@ -756,6 +769,14 @@ export async function getScaleDownExperiments(limit = 10): Promise<ScaleDownExpe
       .filter((run): run is ScaleDownExperimentRun => run !== null),
     latest: experimentRun(body.latest),
   };
+}
+
+// POST /api/scaledown/research-run — plan, read, critique one question, and
+// persist the run in scaledown_ops.db. Read-only tools only; no order path.
+export async function runResearch(question: string): Promise<ScaleDownResearchRun> {
+  return (
+    await api.post<ScaleDownResearchRun>("/api/scaledown/research-run", { question: question.trim() })
+  ).data;
 }
 
 // POST /api/scaledown/experiment — score one more variant. Bounded on purpose:

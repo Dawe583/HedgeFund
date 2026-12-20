@@ -23,7 +23,9 @@ import {
   latestResearchRun,
   newestFirst,
   researchRunsBehind,
+  researchStepCount,
   runExperiment,
+  runResearch,
   runScenario,
   scoreFraction,
   searchScaleDownMemory,
@@ -161,14 +163,20 @@ function duration(seconds: number | null | undefined): string {
   return `${whole.format(seconds)} s`;
 }
 
-/** A call's time of day in the reader's clock; a stamp that is not a date is
-    shown as nothing rather than as "Invalid Date". */
+/** A stamp in the reader's clock, including day/month once older than today
+    so stale digests and briefs cannot masquerade as fresh runs. */
 function clock(iso: string | null | undefined): string {
   if (!iso) return "—";
   const at = new Date(iso);
-  return Number.isNaN(at.getTime())
-    ? "—"
-    : at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  if (Number.isNaN(at.getTime())) return "—";
+  const now = new Date();
+  const sameDay =
+    at.getFullYear() === now.getFullYear() &&
+    at.getMonth() === now.getMonth() &&
+    at.getDate() === now.getDate();
+  return sameDay
+    ? at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
+    : at.toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 /** The breaker's state as a reader reads it: the backend's word, with its
@@ -275,7 +283,11 @@ export interface Feed<T> {
 /** The error line a section prints instead of its content, or null when the
     read answered — `??` lets every section read as one expression. */
 function feedError(error: string | null): ReactNode {
-  return error ? <p className="text-sm text-down">{error}</p> : null;
+  return error ? (
+    <p role="alert" className="text-sm text-down">
+      {error}
+    </p>
+  ) : null;
 }
 
 /** A section's body: the error its read failed with, else its rows, else the
@@ -629,7 +641,7 @@ function ResearchRunRows({ research }: { research: ScaleDownResearchRuns }) {
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <span className="tnum text-xs text-ink-faint">{clock(latest.at)}</span>
         <Chip label={latest.status || "—"} tone={statusTone(latest.status)} />
-        <span className="tnum text-xs text-ink-soft">{plural(latest.steps, "step")}</span>
+        <span className="tnum text-xs text-ink-soft">{plural(researchStepCount(latest.steps), "step")}</span>
       </div>
       <p className="mt-1 break-words text-sm text-ink">{latest.question || "—"}</p>
       {latest.summary && (
@@ -650,13 +662,78 @@ function ResearchRunRows({ research }: { research: ScaleDownResearchRuns }) {
               <span className="tnum text-xs text-ink-soft">
                 <span className={statusTone(run.status)}>{run.status || "—"}</span>
                 <span aria-hidden="true"> · </span>
-                {plural(run.steps, "step")}
+                {plural(researchStepCount(run.steps), "step")}
               </span>
             </li>
           ))}
         </ul>
       )}
     </>
+  );
+}
+
+/** One bounded plan->read->critique research run. Read-only tools only; no order path. */
+function ScaledownResearchForm({ enabled, onRan }: { enabled: boolean | null; onRan: () => void }) {
+  const id = useId();
+  const [question, setQuestion] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const off = enabled === false;
+  const blank = question.trim().length === 0;
+
+  async function submit() {
+    const asked = question.trim();
+    if (!asked || off || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await runResearch(asked);
+      setQuestion("");
+      onRan();
+    } catch (failure) {
+      setError(apiError(failure, "The research run failed."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+      className="space-y-2 border-b border-hair pb-3"
+    >
+      <label htmlFor={id} className="sr-only">
+        Research question
+      </label>
+      <div className="flex items-center gap-x-2">
+        <input
+          id={id}
+          type="text"
+          value={question}
+          onChange={(event) => setQuestion(event.target.value)}
+          disabled={off}
+          autoComplete="off"
+          placeholder="e.g. Does BTC funding support carry?"
+          className={inputClass + " min-w-0 flex-1"}
+        />
+        <button type="submit" disabled={off || busy || blank} className={btnClass + " shrink-0"}>
+          {busy ? "Running…" : "Run"}
+        </button>
+      </div>
+      {off && (
+        <p className="text-xs text-warn">
+          Model access is off, so the research loop cannot start a new run.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-down">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }
 
@@ -1448,7 +1525,7 @@ export function ScaledownView({
           on the fifth figure; two at 320, where three would squeeze "1,580 ms"
           into its neighbour. */}
       {metricsError ? (
-        <p className="text-sm text-down">{metricsError}</p>
+        <p role="alert" className="text-sm text-down">{metricsError}</p>
       ) : (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 min-[400px]:grid-cols-3 sm:grid-cols-3 lg:grid-cols-5">
           <Figure label="Calls" value={count(metrics?.calls)} />
@@ -1462,8 +1539,8 @@ export function ScaledownView({
             value={hitRate == null ? "—" : share.format(hitRate)}
             note={hitRate == null ? undefined : `${count(metrics?.cache_hits)} of ${count(metrics?.calls)}`}
           />
-          <Figure label="p50" value={millis(metrics?.latency_ms.p50)} />
-          <Figure label="p95" value={millis(metrics?.latency_ms.p95)} />
+          <Figure label="p50" value={millis(metrics?.latency_ms?.p50)} />
+          <Figure label="p95" value={millis(metrics?.latency_ms?.p95)} />
         </dl>
       )}
 
@@ -1576,9 +1653,12 @@ export function ScaledownView({
             ) : undefined
           }
         >
-          {feedBody(researchRuns, (data) => (
-            <ResearchRunRows research={data} />
-          ))}
+          <div className="space-y-3">
+            <ScaledownResearchForm enabled={status?.enabled ?? null} onRan={onReload} />
+            {feedBody(researchRuns, (data) => (
+              <ResearchRunRows research={data} />
+            ))}
+          </div>
         </Block>
 
         <Block
@@ -1648,7 +1728,7 @@ export function ScaledownView({
 
         <Block title="Status">
           {statusError ? (
-            <p className="text-sm text-down">{statusError}</p>
+            <p role="alert" className="text-sm text-down">{statusError}</p>
           ) : status == null ? (
             <p className="text-sm text-ink-soft">The backend reported no status.</p>
           ) : (
@@ -1660,18 +1740,18 @@ export function ScaledownView({
               />
               <Fact
                 label="Answer cache"
-                value={`${count(status.cache.entries)} of ${count(status.cache.max_entries)}`}
+                value={`${count(status.cache?.entries)} of ${count(status.cache?.max_entries)}`}
               />
-              <Fact label="Cache lifetime" value={duration(status.cache.ttl_s)} />
+              <Fact label="Cache lifetime" value={duration(status.cache?.ttl_s)} />
               <Fact
                 label="Rate limit"
-                value={`${count(status.rate_limit.requests_per_minute)} / min`}
+                value={`${count(status.rate_limit?.requests_per_minute)} / min`}
               />
               <Fact
                 label="This minute"
-                value={`${count(status.rate_limit.used_this_window)} used · ${count(status.rate_limit.in_flight)} in flight`}
+                value={`${count(status.rate_limit?.used_this_window)} used · ${count(status.rate_limit?.in_flight)} in flight`}
               />
-              <Fact label="Concurrent cap" value={count(status.rate_limit.max_concurrent)} />
+              <Fact label="Concurrent cap" value={count(status.rate_limit?.max_concurrent)} />
               <Fact
                 label="Circuit"
                 value={
@@ -1717,7 +1797,7 @@ export function ScaledownView({
                   <li key={row.model} className="py-1.5 first:pt-0 last:pb-0">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                       <p className="break-words text-sm font-medium text-ink">{row.model}</p>
-                      <p className="tnum text-xs text-ink-soft">p50 {millis(row.latency_ms.p50)}</p>
+                      <p className="tnum text-xs text-ink-soft">p50 {millis(row.latency_ms?.p50)}</p>
                     </div>
                     <p className="tnum text-xs text-ink-soft">
                       {plural(row.calls, "call")}

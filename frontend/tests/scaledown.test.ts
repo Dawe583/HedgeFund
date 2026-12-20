@@ -31,6 +31,7 @@ import {
   latestResearchRun,
   newestFirst,
   researchRunsBehind,
+  researchStepCount,
   runScenario,
   scoreFraction,
   searchScaleDownMemory,
@@ -327,8 +328,18 @@ test("an evidence line is text the route sent, and nothing is invented for the r
     evidenceLines(["BTC 4h close", "   ", { title: "note 3" }, { text: "note 4", title: "unused" }, 7, null]),
     ["BTC 4h close", "note 3", "note 4"],
   );
+  assert.deepEqual(evidenceLines("line 1\n\n  line 2  "), ["line 1", "line 2"]);
+  assert.deepEqual(evidenceLines("   \n  "), []);
   assert.deepEqual(evidenceLines(undefined), []);
-  assert.deepEqual(evidenceLines("not a list"), []);
+  assert.deepEqual(evidenceLines(42), []);
+});
+
+test("research step count reads both recorded integers and backend step lists", () => {
+  assert.equal(researchStepCount(3), 3);
+  assert.equal(researchStepCount([{ step: "plan" }, { step: "read" }, { step: "critique" }]), 3);
+  assert.equal(researchStepCount([]), 0);
+  assert.equal(researchStepCount(null), null);
+  assert.equal(researchStepCount(undefined), null);
 });
 
 /** Stand a fake `fetch` up for the length of one call, and put the real one

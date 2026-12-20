@@ -704,15 +704,21 @@ def _make_strategy_class():
                         self.submit_order(order)
             # the bar that closed is pushed into the frame source BEFORE any
             # evaluation — ordering is structural, never subscription luck
-            self._frame_source.on_bar_close(bar)
+            accepted = self._frame_source.on_bar_close(bar)
+            if accepted is False:
+                return
             if self._state.on_bar_processed is not None:
                 self._state.on_bar_processed()
             # close of the just-closed bar, kept for bracket anchoring — in
             # the backtest this equals the frame row's close because bars
             # derive from the frame; in paper it is the live close. One
             # definition, both contexts.
-            self._last_close = float(bar.close)
-            self._last_bar_volume = float(bar.volume)
+            bar_close = float(bar.close)
+            bar_volume = float(bar.volume)
+            if not math.isfinite(bar_close) or bar_close <= 0:
+                return
+            self._last_close = bar_close
+            self._last_bar_volume = bar_volume if math.isfinite(bar_volume) and bar_volume >= 0 else 0.0
             # bar-close epoch seconds: test/replay bars stamp ts_event at the
             # open and ts_init at the close, binance kline bars stamp both at
             # the close — max() is the close in every context, one clock for
@@ -1214,14 +1220,11 @@ def _make_strategy_class():
                 "child_order_ids": [],
             }
             self._state.order_meta[str(entry_order.client_order_id)] = {**meta, "role": "entry"}
-            self.submit_order(entry_order)
-            # exposure enters the book at SUBMISSION, repriced at fill: two
-            # entries in flight at once must each see the other's committed
-            # notional, or simultaneous signals both pass a cap that only
-            # one of them can afford. The fill handler overwrites with the
-            # fill fact.
+            # Record exposure and pending position BEFORE submit_order so a
+            # synchronous denial sees the state it must roll back.
             self._state.exposure_book.add(str(self.instrument_id), str(entry_order.client_order_id), notional)
             self._open_pos = pos
+            self.submit_order(entry_order)
             # the sizing chain the signal row carries (design D10's three
             # stages, made visible): risk budget in, raw quantity out, the
             # caps it passed — the drill-down trade → intent → sizing reads
@@ -1263,14 +1266,8 @@ def _make_strategy_class():
                 "confidence": pos["confidence"],
                 "role": reason,
             }
-            self.submit_order(order)
             pos["exit_order_id"] = str(order.client_order_id)
-            # the resting protective orders must not survive the close —
-            # tracked cancels, see _cancel_resting
-            for oid in pos["child_order_ids"]:
-                cached = self.cache.order(self.client_order_id_of(oid))
-                if cached is not None and cached.is_open:
-                    self._cancel_resting(cached)
+            self.submit_order(order)
 
         def _cancel_resting(self, order) -> None:
             """Cancel a resting order with quiescence evidence: the id is
@@ -1519,11 +1516,8 @@ def _make_strategy_class():
                     leg.update(status=status, ts_event=int(event.ts_event))
 
         def _cancel_sibling_protective(self, pos: dict, filled_role: str) -> None:
-            """After a protective leg fills, its sibling must not survive —
-            kernel brackets do this via OCO; standalone rearm pairs do it
-            here. Same discipline as _close_market's cancel path."""
-            if filled_role not in ("stop", "take_profit"):
-                return
+            """After any exit fills, cancel surviving protective legs so a
+            failed market exit never leaves the position naked."""
             for oid in pos.get("child_order_ids", []):
                 cached = self.cache.order(self.client_order_id_of(oid))
                 if cached is not None and cached.is_open:
@@ -1681,6 +1675,15 @@ def _make_strategy_class():
                     self._abandon_rearm(decision, inputs)
                 else:
                     self._report_order_failure(decision, inputs)
+            elif role == "entry":
+                if pos is not None and pos.get("entry_order_id") == oid and pos.get("entry_fill") is None:
+                    self._state.exposure_book.remove(str(self.instrument_id), oid)
+                    self._open_pos = None
+                self._report_order_failure(decision, inputs)
+            elif role in ("signal_exit", "timeout", "restart_unrecoverable", "kill_flatten"):
+                if pos is not None and pos.get("exit_order_id") == oid:
+                    pos["exit_order_id"] = None
+                self._report_order_failure(decision, inputs)
             elif role in ("stop", "take_profit") and pos is not None and oid in pos["child_order_ids"]:
                 inputs["level"] = pos.get("stop_loss" if role == "stop" else "take_profit")
                 pos["protective_failed"] = self._report_order_failure(decision, inputs)

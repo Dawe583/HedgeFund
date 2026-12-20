@@ -434,3 +434,45 @@ def test_a_failure_for_an_unknown_order_stays_inert():
     assert _failures(state) == []
     assert strat._open_pos is None
     assert "O-20250101-000000-001-000-9" in state.adjudicated_order_ids
+
+
+def test_rejected_entry_clears_open_pos_and_exposure_book():
+    strat, state, _venue, _bars, _frame = _harness()
+    oid = "O-ENTRY-1"
+    state.exposure_book.add(str(strat.instrument_id), oid, 500.0)
+    state.order_meta[oid] = {"role": "entry", "side": "long", "qty": 5.0}
+    strat._open_pos = {"entry_order_id": oid, "entry_fill": None, "child_order_ids": []}
+
+    strat.on_order_rejected(_rejected(oid))
+
+    assert strat._open_pos is None
+    assert state.exposure_book.gross_notional() == 0.0
+    [failure] = _failures(state)
+    assert failure["inputs"]["role"] == "entry"
+
+
+def test_failed_exit_clears_exit_order_id_for_retry():
+    strat, state, _venue, _bars, _frame = _harness()
+    oid = "O-EXIT-1"
+    state.order_meta[oid] = {"role": "kill_flatten", "side": "long", "qty": 5.0}
+    strat._open_pos = {"entry_order_id": "O-E", "entry_fill": {"price": 100.0}, "exit_order_id": oid, "child_order_ids": []}
+
+    strat.on_order_rejected(_rejected(oid))
+
+    assert strat._open_pos is not None
+    assert strat._open_pos["exit_order_id"] is None
+    [failure] = _failures(state)
+    assert failure["inputs"]["role"] == "kill_flatten"
+
+
+def test_refused_frame_bar_skips_last_close_and_evaluation():
+    strat, state, _venue, bars, _frame = _harness()
+    strat._frame_source.on_bar_close = lambda _bar: False
+    strat._last_close = 123.0
+    called = []
+    state.on_bar_processed = lambda: called.append(True)
+
+    strat._on_bar(bars[0])
+
+    assert strat._last_close == 123.0
+    assert called == []

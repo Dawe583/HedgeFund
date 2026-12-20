@@ -364,10 +364,10 @@ class IncrementalFrame:
             # would freeze the corruption as frame truth for that key.
             log.error("bar refused — not a valid price series at %s",
                       pd.Timestamp(open_ns, unit="ns", tz="UTC"))
-            return
+            return False
         if self._last_open_ns is not None:
             if open_ns <= self._last_open_ns:
-                return  # duplicate or out-of-order delivery — never append twice
+                return False  # duplicate or out-of-order delivery — never append twice
             self._check_gap(open_ns, self._last_open_ns)
         self._last_open_ns = open_ns
         ts = pd.Timestamp(open_ns, unit="ns", tz="UTC")
@@ -408,6 +408,7 @@ class IncrementalFrame:
             if key <= open_ns:
                 del self._flow_buckets[key]
         self._rebuild()
+        return True
 
     def frame_upto(self, count: int) -> pd.DataFrame:
         return self._frame.iloc[:count]

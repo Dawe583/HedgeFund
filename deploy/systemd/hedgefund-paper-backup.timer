@@ -2,7 +2,7 @@
 Description=Snapshot HedgeFund paper books hourly
 
 [Timer]
-OnBootSec=5min
+OnBootSec=17min
 OnUnitActiveSec=1h
 
 [Install]

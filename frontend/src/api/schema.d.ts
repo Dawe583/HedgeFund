@@ -3070,6 +3070,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/terminal/geospatial/market-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Link Scene To Market
+         * @description Join a verified public catalog scene to sourced market bars, leaving gaps unknown.
+         */
+        get: operations["link_scene_to_market_api_terminal_geospatial_market_link_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/terminal/geospatial/places": {
         parameters: {
             query?: never;
@@ -9048,6 +9068,107 @@ export interface components {
             unavailable_reason?: string | null;
             /** Warnings */
             warnings?: string[];
+        };
+        /**
+         * SceneMarketAnalysis
+         * @description When the evidence entered this system and whether event analysis is ready.
+         */
+        SceneMarketAnalysis: {
+            /**
+             * Analysis Time
+             * Format: date-time
+             */
+            analysis_time: string;
+            /**
+             * Market Ingestion Time
+             * Format: date-time
+             */
+            market_ingestion_time: string;
+            /**
+             * Readiness
+             * @enum {string}
+             */
+            readiness: "ready" | "partial" | "unknown" | "unavailable";
+            /** Readiness Reason */
+            readiness_reason: string;
+            /**
+             * Scene Ingestion Time
+             * Format: date-time
+             */
+            scene_ingestion_time: string;
+        };
+        /**
+         * SceneMarketLink
+         * @description A descriptive juxtaposition of public scene timing and public market history.
+         */
+        SceneMarketLink: {
+            analysis: components["schemas"]["SceneMarketAnalysis"];
+            /**
+             * Coverage Status
+             * @enum {string}
+             */
+            coverage_status: "complete" | "partial" | "unavailable";
+            instrument: components["schemas"]["Instrument"];
+            /** Points */
+            points: components["schemas"]["SceneMarketPoint"][];
+            provenance: components["schemas"]["TerminalProvenance"];
+            resolution: components["schemas"]["InstrumentResolution"];
+            scene: components["schemas"]["SceneRecord"];
+            timing: components["schemas"]["SceneMarketTiming"];
+            /** Unknown Times */
+            unknown_times?: string[];
+            /** Warnings */
+            warnings?: string[];
+            /**
+             * Window End
+             * Format: date-time
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
+        };
+        /**
+         * SceneMarketPoint
+         * @description One expected daily session, with the reason a missing close is missing.
+         */
+        SceneMarketPoint: {
+            /** Close */
+            close?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "complete" | "unfinished" | "unknown" | "unavailable";
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+            /** Volume */
+            volume?: number | null;
+        };
+        /**
+         * SceneMarketTiming
+         * @description Date-nearest bars and the first daily bars usable after each scene time.
+         *
+         *     Daily bars describe a trading session, not a price known inside the scene's
+         *     observation minute. A first usable bar is the first bar whose session
+         *     completes after the event time; it is distinct from the nearest closes.
+         */
+        SceneMarketTiming: {
+            first_usable_completed_bar_observation?: components["schemas"]["ComparisonBar"] | null;
+            first_usable_completed_bar_publication?: components["schemas"]["ComparisonBar"] | null;
+            next_session_bar_observation?: components["schemas"]["ComparisonBar"] | null;
+            next_session_bar_publication?: components["schemas"]["ComparisonBar"] | null;
+            /** Observation First Bar Status */
+            observation_first_bar_status?: ("complete" | "unfinished" | "unknown" | "unavailable") | null;
+            prior_session_bar_observation?: components["schemas"]["ComparisonBar"] | null;
+            prior_session_bar_publication?: components["schemas"]["ComparisonBar"] | null;
+            /** Publication First Bar Status */
+            publication_first_bar_status?: ("complete" | "unfinished" | "unknown" | "unavailable") | null;
         };
         /** SceneRecord */
         SceneRecord: {
@@ -17073,6 +17194,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GeocodeResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_scene_to_market_api_terminal_geospatial_market_link_get: {
+        parameters: {
+            query: {
+                bbox?: string | null;
+                date_from: string;
+                date_to: string;
+                item_id: string;
+                name?: string | null;
+                place_id?: string;
+                symbol: string;
+                window_days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneMarketLink"];
                 };
             };
             /** @description Validation Error */

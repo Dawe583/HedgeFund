@@ -10,7 +10,7 @@ import { Responsive, WidthProvider, type Layouts } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
 import { getQuotes, searchSymbols, type Quote, type SearchHit } from "../api/market";
-import { compareScenes, geocodePlaces, getPlaces, getScenes, sceneImage, type GeoPlace, type PlaceMatch, type SceneRecord } from "../api/geospatial";
+import { compareScenes, geocodePlaces, getPlaces, getSceneMarketLink, getScenes, sceneImage, type GeoPlace, type PlaceMatch, type SceneMarketLink, type SceneRecord } from "../api/geospatial";
 import { btnClass, inputClass } from "./ui";
 import { Body, Panel } from "./desk/Panel";
 import {
@@ -62,6 +62,8 @@ function SatellitePanel() {
   const [scenes, setScenes] = useState<SceneRecord[]>([]);
   const [selected, setSelected] = useState<SceneRecord | null>(null);
   const [comparison, setComparison] = useState<{ before: SceneRecord | null; after: SceneRecord | null; warnings: string[] } | null>(null);
+  const [marketSymbol, setMarketSymbol] = useState("xyz:SP500");
+  const [marketLink, setMarketLink] = useState<SceneMarketLink | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [overlay, setOverlay] = useState("visual");
   const place = places.find((item) => item.place_id === placeId) ?? null;
@@ -70,10 +72,14 @@ function SatellitePanel() {
   const targetKey = searchedPlace ? `search:${searchedPlace.display_name}` : placeId;
   const load = useCallback(() => getScenes(placeId, from, to, searchedPlace?.bbox, searchedPlace?.name).then((result) => { setScenes(result.scenes); setSelected([...result.scenes].sort((a, b) => (a.cloud_fraction ?? 1) - (b.cloud_fraction ?? 1))[0] ?? null); setError(result.unavailable_reason); }).catch(() => setError("Earth Search is unavailable.")), [placeId, searchedPlace, from, to]);
   useEffect(() => { getPlaces().then(setPlaces).catch(() => setError("The AOI registry is unavailable.")); }, []);
-  useEffect(() => { setScenes([]); setSelected(null); setComparison(null); setError(null); }, [targetKey]);
+  useEffect(() => { setScenes([]); setSelected(null); setComparison(null); setMarketLink(null); setError(null); }, [targetKey]);
   useEffect(() => { void load(); }, [load]);
   const [allowNearest, setAllowNearest] = useState(false);
   const compare = () => compareScenes(placeId, beforeDate, afterDate, searchedPlace?.bbox, searchedPlace?.name, allowNearest).then((result) => { setComparison(result); setError(null); }).catch(() => setError("Comparison is unavailable."));
+  const linkMarket = () => {
+    if (!selected) return;
+    getSceneMarketLink(selected.item_id, marketSymbol, placeId, from, to, searchedPlace?.bbox, searchedPlace?.name).then((result) => { setMarketLink(result); setError(null); }).catch(() => setError("Scene-market linkage is unavailable."));
+  };
   const runSearch = () => {
     setSearchMessage(null);
     geocodePlaces(searchText).then((result) => {
@@ -90,6 +96,15 @@ function SatellitePanel() {
     setSearchedPlace(null);
     setPlaceId(nextId);
   };
+  const knownMarketCloses = marketLink?.points.map((point) => point.close).filter((value): value is number => typeof value === "number") ?? [];
+  const lowClose = knownMarketCloses.length ? Math.min(...knownMarketCloses) : 0;
+  const closeRange = knownMarketCloses.length ? Math.max(...knownMarketCloses) - lowClose : 0;
+  const sessionLabel = (bar: { time: string; close: number } | null) => bar ? `${bar.time.slice(0, 10)} · ${bar.close.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : "unknown";
+  const dateTimeLabel = (value: string | null | undefined) => value ? `${value.replace("T", " ").slice(0, 16)}Z` : "unknown";
+  const completedBarLabel = (bar: { time: string; close: number } | null, status: string | null | undefined) => bar ? `${sessionLabel(bar)} close · completes ${dateTimeLabel(new Date(new Date(bar.time).getTime() + 86_400_000).toISOString())}` : `${status ?? "unknown"}`;
+  const unfinishedSessions = marketLink?.points.filter((point) => point.status === "unfinished").map((point) => point.time.slice(0, 10)) ?? [];
+  const unknownSessions = marketLink?.points.filter((point) => point.status === "unknown").map((point) => point.time.slice(0, 10)) ?? [];
+  const unavailableSessions = marketLink?.points.filter((point) => point.status === "unavailable").map((point) => point.time.slice(0, 10)) ?? [];
   return <Panel title="Satellite evidence" note="Sentinel-2 · Earth Search v1 · Geocoding © OpenStreetMap contributors">
     <div className="flex flex-wrap gap-2 border-b border-hair px-3 py-2 text-xs">
       <label>Place <select aria-label="Satellite place" className={inputClass + " ml-1 py-1 text-xs"} value={searchedPlace ? "" : placeId} onChange={(e) => pickRegistryPlace(e.target.value)}>{searchedPlace && <option value="">{searchedPlace.name}</option>}{places.map((item) => <option key={item.place_id} value={item.place_id}>{item.name}</option>)}</select></label>
@@ -105,16 +120,57 @@ function SatellitePanel() {
       <input aria-label="Comparison end date" className={inputClass + " py-1 text-xs"} type="date" value={afterDate} onChange={(e) => setAfterDate(e.target.value)} />
       <button className={btnClass + " px-2 py-1 text-xs"} onClick={compare}>Compare</button>
       <label className="flex items-center gap-1 text-ink-soft" title="When no usable scene exists on an exact date, show the nearest observation instead of leaving the date empty"><input type="checkbox" checked={allowNearest} onChange={(e) => setAllowNearest(e.target.checked)} />Nearest if none exact</label>
+      <span className="flex items-center gap-1 border-l border-hair pl-2">
+        <label>Market <input aria-label="Scene market instrument" className={inputClass + " ml-1 w-24 py-1 text-xs"} value={marketSymbol} onChange={(e) => { setMarketSymbol(e.target.value); setMarketLink(null); }} /></label>
+        <button className={btnClass + " px-2 py-1 text-xs"} disabled={!selected} onClick={linkMarket}>Link scene</button>
+      </span>
     </div>
     <div className="grid gap-3 p-3 lg:grid-cols-[1fr_1.5fr]">
       <div className="space-y-2">
         <p className="text-xs text-ink-soft">{placeLabel} · public 10 m COG imagery</p>
         {searchResults && <div className="border border-hair">{searchResults.map((match) => <button key={match.display_name} className="block w-full border-b border-hair px-2 py-1 text-left text-xs hover:bg-tint" onClick={() => pickSearchResult(match)}><span className="font-medium">{match.name}</span><span className="ml-1 text-ink-faint">{match.display_name}</span></button>)}{!searchResults.length && <p className="p-2 text-xs text-ink-faint">No matches.</p>}</div>}
         {searchMessage && <p className="text-xs text-warn">{searchMessage}</p>}
-        <label className="block text-xs">Overlay <select className={inputClass + " ml-1 py-1 text-xs"} value={overlay} onChange={(e) => setOverlay(e.target.value)}><option value="visual">True color</option><option value="scl">Scene classification</option></select></label>{error && <p className="text-xs text-warn">{error}</p>}<div className="max-h-28 overflow-auto border border-hair">{scenes.map((scene) => <button key={scene.item_id} className={`block w-full border-b border-hair px-2 py-2 text-left text-xs hover:bg-tint ${selected?.item_id === scene.item_id ? "bg-olive-tint" : ""}`} onClick={() => setSelected(scene)}><span className="font-medium">{scene.observation_time.slice(0, 10)}</span><span className="ml-2 text-ink-faint">{scene.item_id} · {scene.cloud_fraction == null ? "cloud n/a" : `${Math.round(scene.cloud_fraction * 100)}% cloud`}</span></button>)}{!scenes.length && !error && <p className="p-3 text-xs text-ink-faint">Loading scenes…</p>}</div>
+        <label className="block text-xs">Overlay <select className={inputClass + " ml-1 py-1 text-xs"} value={overlay} onChange={(e) => setOverlay(e.target.value)}><option value="visual">True color</option><option value="scl">Scene classification</option></select></label>{error && <p className="text-xs text-warn">{error}</p>}<div className="max-h-28 overflow-auto border border-hair">{scenes.map((scene) => <button key={scene.item_id} className={`block w-full border-b border-hair px-2 py-2 text-left text-xs hover:bg-tint ${selected?.item_id === scene.item_id ? "bg-olive-tint" : ""}`} onClick={() => { setSelected(scene); setMarketLink(null); }}><span className="font-medium">{scene.observation_time.slice(0, 10)}</span><span className="ml-2 text-ink-faint">{scene.item_id} · {scene.cloud_fraction == null ? "cloud n/a" : `${Math.round(scene.cloud_fraction * 100)}% cloud`}</span></button>)}{!scenes.length && !error && <p className="p-3 text-xs text-ink-faint">Loading scenes…</p>}</div>
         {comparison?.warnings.map((warning) => <p key={warning} className="text-xs text-warn">{warning}</p>)}
       </div>
-      <div>{selected ? <><img className="h-44 w-full border border-rule bg-ink object-cover" src={sceneImage(selected.item_id, overlay, bbox)} alt={`Sentinel-2 ${placeLabel} scene from ${selected.observation_time.slice(0, 10)}`} /><div className="mt-2 grid grid-cols-2 gap-x-3 text-[0.68rem] text-ink-soft"><span>Observed <b className="text-ink">{selected.observation_time.replace("T", " ").slice(0, 16)}Z</b></span><span>Resolution <b className="text-ink">{selected.native_resolution_m} m</b></span><span>Published <b className="text-ink">{selected.publication_time?.slice(0, 10) ?? "unknown"}</b></span><span>Access <b className="text-ink">{selected.access_tier}</b></span></div>{selected.unavailable_reasons.length > 0 && <div className="mt-1 text-[0.68rem] text-warn">{selected.unavailable_reasons.join(" ")}</div>}</> : <p className="p-3 text-xs text-ink-faint">Select a dated scene to view imagery.</p>}{comparison && (comparison.before || comparison.after) && <div className="mt-3 grid grid-cols-2 gap-2">{comparison.before && <figure><img className="h-20 w-full object-cover" src={sceneImage(comparison.before.item_id, "visual", bbox)} alt="Earlier dated scene" /><figcaption className="text-[0.65rem] text-ink-faint">{comparison.before.observation_time.slice(0, 10)}</figcaption></figure>}{comparison.after && <figure><img className="h-20 w-full object-cover" src={sceneImage(comparison.after.item_id, "visual", bbox)} alt="Later dated scene" /><figcaption className="text-[0.65rem] text-ink-faint">{comparison.after.observation_time.slice(0, 10)}</figcaption></figure>}</div>}</div>
+      <div>
+        {selected ? <><img className="h-44 w-full border border-rule bg-ink object-cover" src={sceneImage(selected.item_id, overlay, bbox)} alt={`Sentinel-2 ${placeLabel} scene from ${selected.observation_time.slice(0, 10)}`} /><div className="mt-2 grid grid-cols-2 gap-x-3 text-[0.68rem] text-ink-soft"><span className="col-span-2">Selected scene <b className="text-ink">{selected.item_id}</b></span><span>Observed <b className="text-ink">{selected.observation_time.replace("T", " ").slice(0, 16)}Z</b></span><span>Resolution <b className="text-ink">{selected.native_resolution_m} m</b></span><span>Published <b className="text-ink">{selected.publication_time?.slice(0, 10) ?? "unknown"}</b></span><span>Access <b className="text-ink">{selected.access_tier}</b></span></div>{selected.unavailable_reasons.length > 0 && <div className="mt-1 text-[0.68rem] text-warn">{selected.unavailable_reasons.join(" ")}</div>}</> : <p className="p-3 text-xs text-ink-faint">Select a dated scene to view imagery.</p>}
+        {marketLink && <section className="mt-3 border border-rule bg-tint p-2" data-testid="scene-market-link">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-xs font-medium">{marketLink.instrument.canonical_symbol} sourced market history for {marketLink.scene.item_id}</h3>
+            <span className="text-[0.65rem] text-ink-faint">{marketLink.coverage_status} coverage · {marketLink.unknown_times.length} not completed/known</span>
+          </div>
+          <div className="mt-2 flex h-16 items-end gap-1 border-b border-hair pb-1" aria-label="Market closes around the selected scene observation date">
+            {marketLink.points.map((point) => {
+              const height = point.close == null ? 4 : 12 + (closeRange ? ((point.close - lowClose) / closeRange) * 44 : 22);
+              const isObservationDay = point.time.slice(0, 10) === marketLink.scene.observation_time.slice(0, 10);
+              return <div key={point.time} title={`${point.time.slice(0, 10)} · ${point.close == null ? point.status : point.close.toLocaleString()}${isObservationDay ? " · selected observation day" : ""}`} className={`w-full rounded-sm ${point.close == null ? "border border-dashed border-ink-faint" : "bg-olive"} ${isObservationDay ? "border-2 border-warn" : ""}`} style={{ height }} />;
+            })}
+          </div>
+          <div className="mt-1 flex justify-between text-[0.6rem] text-ink-faint"><span>{marketLink.window_start.slice(0, 10)}</span><span className="font-medium text-warn">selected observation {marketLink.scene.observation_time.slice(0, 10)}</span><span>{marketLink.window_end.slice(0, 10)}</span></div>
+          <div className="mt-2 grid gap-x-3 gap-y-1 text-[0.65rem] text-ink-soft sm:grid-cols-2">
+            <span>Observed <b className="text-ink">{marketLink.scene.observation_time.replace("T", " ").slice(0, 16)}Z</b></span>
+            <span>Catalog published <b className="text-ink">{marketLink.scene.publication_time?.replace("T", " ").slice(0, 16) ?? "unknown"}{marketLink.scene.publication_time ? "Z" : ""}</b></span>
+            <span>Nearest daily closes at observation <b className="text-ink">{sessionLabel(marketLink.timing.prior_session_bar_observation)} / {sessionLabel(marketLink.timing.next_session_bar_observation)}</b></span>
+            <span>Nearest daily closes at publication <b className="text-ink">{sessionLabel(marketLink.timing.prior_session_bar_publication)} / {sessionLabel(marketLink.timing.next_session_bar_publication)}</b></span>
+            <span>First completed bar usable after observation <b className="text-ink">{completedBarLabel(marketLink.timing.first_usable_completed_bar_observation, marketLink.timing.observation_first_bar_status)}</b></span>
+            <span>First completed bar usable after publication <b className="text-ink">{completedBarLabel(marketLink.timing.first_usable_completed_bar_publication, marketLink.timing.publication_first_bar_status)}</b></span>
+            <span>Scene ingested here <b className="text-ink">{dateTimeLabel(marketLink.analysis.scene_ingestion_time)}</b></span>
+            <span>Market history ingested <b className="text-ink">{dateTimeLabel(marketLink.analysis.market_ingestion_time)}</b></span>
+            <span>Analysis readiness <b className="text-ink">{marketLink.analysis.readiness}</b></span>
+            <span>First known here <b className="text-ink">{dateTimeLabel(marketLink.provenance.first_known_time)}</b></span>
+            <span>Market source <b className="text-ink">{marketLink.instrument.provider_symbols[0]?.provider ?? marketLink.provenance.provider}</b></span>
+            <span className="sm:col-span-2">Readiness basis <b className="text-ink">{marketLink.analysis.readiness_reason}</b></span>
+          </div>
+          <div className="mt-1 space-y-0.5 text-[0.65rem] text-ink-soft">
+            {unfinishedSessions.length > 0 && <p>Unfinished daily sessions, not completed closes: <b>{unfinishedSessions.join(", ")}</b></p>}
+            {unknownSessions.length > 0 && <p>Unknown market coverage: <b>{unknownSessions.join(", ")}</b></p>}
+            {unavailableSessions.length > 0 && <p>Unavailable outside sourced history: <b>{unavailableSessions.join(", ")}</b></p>}
+          </div>
+          {marketLink.warnings.map((warning) => <p key={warning} className="mt-1 text-[0.65rem] text-ink-faint">{warning}</p>)}
+        </section>}
+        {comparison && (comparison.before || comparison.after) && <div className="mt-3 grid grid-cols-2 gap-2">{comparison.before && <figure><img className="h-20 w-full object-cover" src={sceneImage(comparison.before.item_id, "visual", bbox)} alt="Earlier dated scene" /><figcaption className="text-[0.65rem] text-ink-faint">{comparison.before.observation_time.slice(0, 10)}</figcaption></figure>}{comparison.after && <figure><img className="h-20 w-full object-cover" src={sceneImage(comparison.after.item_id, "visual", bbox)} alt="Later dated scene" /><figcaption className="text-[0.65rem] text-ink-faint">{comparison.after.observation_time.slice(0, 10)}</figcaption></figure>}</div>}
+      </div>
     </div>
   </Panel>;
 }

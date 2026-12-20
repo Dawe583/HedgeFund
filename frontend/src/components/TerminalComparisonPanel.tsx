@@ -230,7 +230,7 @@ export default function TerminalComparisonPanel() {
                           dataKey={series.instrument_id}
                           stroke={COLORS[index % COLORS.length]}
                           strokeWidth={series.instrument_id === baseInstrumentId ? 2.5 : 1.7}
-                          dot={false}
+                          dot={{ r: 2 }}
                           connectNulls={false}
                           isAnimationActive={false}
                         />
@@ -243,7 +243,7 @@ export default function TerminalComparisonPanel() {
                           stroke={COLORS[(data.series.length + index) % COLORS.length]}
                           strokeWidth={1.5}
                           strokeDasharray="5 3"
-                          dot={false}
+                          dot={{ r: 2 }}
                           connectNulls={false}
                           isAnimationActive={false}
                         />

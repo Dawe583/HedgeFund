@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 
 from terminal_owner_replay import write_owner_replays
@@ -110,6 +111,36 @@ def test_owner_comparison_overlays_macro_without_causality(client, tmp_path, mon
     )
     assert payload["provenance"]["query"]["parameters"]["market_replay"] == "owner-market-test"
     assert payload["provenance"]["query"]["parameters"]["macro_replay"] == "owner-macro-test"
+
+
+def test_comparison_macro_filter_uses_actual_final_market_time(client, tmp_path, monkeypatch):
+    _market_path, macro_path = write_owner_replays(tmp_path)
+    payload = json.loads(macro_path.read_text(encoding="utf-8"))
+    point = payload["macro_observations"][0]
+    observed = dt.datetime(2026, 12, 5, 12, tzinfo=dt.timezone.utc)
+    point["observation_time"] = observed.isoformat().replace("+00:00", "Z")
+    for key, offset in {
+        "observation_time": dt.timedelta(),
+        "publication_time": dt.timedelta(hours=1),
+        "availability_time": dt.timedelta(hours=1, minutes=1),
+        "ingestion_time": dt.timedelta(hours=1, minutes=2),
+        "first_known_time": dt.timedelta(hours=1, minutes=2),
+        "revision_time": dt.timedelta(hours=1),
+    }.items():
+        point["provenance"][key] = (observed + offset).isoformat().replace("+00:00", "Z")
+    macro_path.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setenv("TERMINAL_MACRO_REPLAY_PATH", str(macro_path))
+
+    response = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "macro": "OWNERPOLICY"},
+    )
+
+    assert response.status_code == 200
+    history = response.json()["macro_histories"][0]
+    assert history["requested_end_time"] == "2026-12-05T21:00:00Z"
+    assert len(history["observations"]) == 3
+    assert history["observations"][-1]["observation_time"] == "2026-12-05T12:00:00Z"
 
 
 def test_comparison_rejects_unknown_or_extra_macro_series(client):

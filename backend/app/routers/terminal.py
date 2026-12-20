@@ -701,7 +701,8 @@ async def read_terminal_comparison(
     if missing_series:
         raise HTTPException(status_code=422, detail=f"No bar series for: {', '.join(missing_series)}")
 
-    times = sorted({comparison_day(bar.time) for instrument_id in resolved_ids for bar in bar_series[instrument_id].bars})
+    bar_times = sorted({bar.time for instrument_id in resolved_ids for bar in bar_series[instrument_id].bars})
+    times = sorted({comparison_day(time) for time in bar_times})
     calendars = {instrument.instrument_id: instrument.calendar for instrument in instruments}
     aligned = [align_series(bar_series[instrument_id], times, calendars[instrument_id]) for instrument_id in resolved_ids]
 
@@ -721,13 +722,13 @@ async def read_terminal_comparison(
         macro_endpoint = "terminal://t1/comparison-macro"
         macro_parameters = {
             "series": macro,
-            "start_time": times[0].isoformat(),
-            "end_time": times[-1].isoformat(),
+            "start_time": bar_times[0].isoformat(),
+            "end_time": bar_times[-1].isoformat(),
             "fixture_pack": "terminal-t0-v1",
             "macro_replay": replay_pack_name(load_macro_replay()),
         }
         macro_histories = [
-            build_macro_history(item, macro_observations, times[0], times[-1], macro_endpoint, macro_parameters)
+            build_macro_history(item, macro_observations, bar_times[0], bar_times[-1], macro_endpoint, macro_parameters)
             for item in resolved_macro
         ]
 

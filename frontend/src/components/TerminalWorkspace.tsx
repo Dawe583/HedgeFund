@@ -41,6 +41,7 @@ import {
 
 const ResponsiveGrid = WidthProvider(Responsive);
 const LAYOUT_KEY = "aurelio-terminal-layout-v2";
+const PREVIOUS_LAYOUT_KEY = "aurelio-terminal-layout-v1";
 const WATCHLIST_KEY = "aurelio-terminal-watchlist-v1";
 const DEFAULT_WATCHLIST = ["AAPL", "MSFT", "NVDA", "BTC-USD", "ETH-USD"];
 
@@ -109,7 +110,7 @@ const DEFAULT_LAYOUT: Layouts = {
 
 function readLayout(): Layouts {
   try {
-    const raw = localStorage.getItem(LAYOUT_KEY);
+    const raw = localStorage.getItem(LAYOUT_KEY) ?? localStorage.getItem(PREVIOUS_LAYOUT_KEY);
     const parsed = raw ? (JSON.parse(raw) as Layouts) : null;
     if (parsed?.lg?.length) {
       // A saved layout predating a new panel must not hide it forever: keep

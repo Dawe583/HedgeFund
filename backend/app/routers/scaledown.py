@@ -28,12 +28,14 @@ null: an unconfigured desk answers "nothing", not an error page.
 The P3 routes are the same three habits one step further: `/portfolio-brief`
 and `/risk-brief` summarize facts `scaledown.tools` already reads, `/scenario`
 is arithmetic over the positions on record, and `/experiment` scores the eval
-loop's own golden cases under one prompt variant. None of them can reach an
-order, and each answers honestly with no key: no summary, zeros, or `disabled`.
+loop's own golden cases under one prompt variant. `/briefs` and `/scenarios`
+read those rows back. None of them can reach an order, and each answers
+honestly with no key: no summary, zeros, or `disabled`.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import re
@@ -258,7 +260,9 @@ def _ops(sql: str, params: tuple = ()) -> list[tuple]:
     if not OPS_DB.exists():
         return []
     try:
-        con = sqlite3.connect(f"file:{OPS_DB}?mode=ro", uri=True)
+        # `as_uri` percent-encodes the path: a `#` or a `?` in a directory name
+        # is a path SQLite opens, not a URI fragment it silently drops.
+        con = sqlite3.connect(f"{pathlib.Path(OPS_DB).resolve().as_uri()}?mode=ro", uri=True)
         try:
             return con.execute(sql, params).fetchall()
         finally:
@@ -387,10 +391,11 @@ def research_run(request: ResearchRunRequest) -> dict:
 
 # --- P3: briefs, scenarios and the prompt lab --------------------------------
 #
-# Two reads, two posts. The briefs are written from the same read-only registry
+# Five reads, two posts. The briefs are written from the same read-only registry
 # `/ask` answers from; the scenario is arithmetic over positions on record; the
 # experiment scores the eval loop's own golden cases under one prompt. None of
 # them can place an order, and `scenario` holds no writer of a position at all.
+# `/briefs` and `/scenarios` read the rows those routes keep, newest first.
 
 
 @router.get("/portfolio-brief")
@@ -403,6 +408,32 @@ def portfolio_brief() -> dict:
 def risk_brief() -> dict:
     """The declared rails, the killswitch and the last rail firings, briefly."""
     return analyst.risk_brief()
+
+
+def _json(raw, default):
+    """A stored JSON column as what it held; unreadable text reads as the default."""
+    try:
+        return json.loads(raw) if raw is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
+@router.get("/briefs")
+def briefs(
+    kind: str | None = Query(None, max_length=20),
+    limit: int = Query(20, ge=1, le=50),
+) -> dict:
+    """The briefs the analyst kept, newest first, optionally of one kind."""
+    rows = _ops(
+        "select created_at, kind, summary, evidence, model from briefs"
+        + (" where kind = ?" if kind else "")
+        + " order by id desc limit ?",
+        (kind, limit) if kind else (limit,),
+    )
+    return {"items": [
+        {"at": at, "kind": brief_kind, "summary": summary, "evidence": evidence, "model": model}
+        for at, brief_kind, summary, evidence, model in rows
+    ]}
 
 
 class ScenarioRequest(BaseModel):
@@ -436,6 +467,26 @@ class ScenarioRequest(BaseModel):
 def scenario(request: ScenarioRequest) -> dict:
     """What a shock would be worth, per position and in total. Writes no order."""
     return scaledown_scenario.run(request.shock_pct, request.symbols)
+
+
+@router.get("/scenarios")
+def scenarios(limit: int = Query(20, ge=1, le=50)) -> dict:
+    """The scenario runs the simulator kept, newest first."""
+    rows = _ops(
+        "select created_at, shock_pct, symbols, total_pnl, positions, assumptions"
+        " from scenarios order by id desc limit ?", (limit,)
+    )
+    return {"items": [
+        {
+            "at": at,
+            "shock_pct": shock_pct,
+            "symbols": _json(symbols, None),
+            "total_pnl": total_pnl,
+            "positions": _json(positions, []),
+            "assumptions": _json(assumptions, []),
+        }
+        for at, shock_pct, symbols, total_pnl, positions, assumptions in rows
+    ]}
 
 
 @router.get("/experiments")

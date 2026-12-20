@@ -1,7 +1,9 @@
 # ScaleDown P1 — research automation
 
-Branch: `scaledown-p1-research` (base `b9f5c81`).
-Status: implemented, tested, not merged or deployed.
+Branch: `scaledown-p1-research` — 0 commits ahead of `main` (merged).
+Status: implemented, tested, merged into `main`. The digest, events,
+postmortem and eval rows are exposed read-only through `/api/scaledown/*`
+(see "Known limits").
 
 Four paper-research CLIs on top of the P0 gateway. Every one goes through
 `scaledown_client` (so the gateway's cache, call log, budget and rails see the
@@ -144,8 +146,8 @@ sudo systemctl enable --now hedgefund-scaledown-digest.service \
                             hedgefund-scaledown-events.service
 ```
 
-`scaledown_postmortem` and `scaledown_eval` ship without units: the first is
-meant to run after trading sessions, the second on demand.
+`scaledown_postmortem` ships as `deploy/hedgefund-scaledown-postmortem.service`
+(hourly cadence); `scaledown_eval` runs on demand.
 
 ## Known limits
 
@@ -156,5 +158,8 @@ meant to run after trading sessions, the second on demand.
   event, capped at 12 events.
 - The digest's readers are `trading.scaledown_research`'s, so it reports the
   same stores that loop reads (`backend/data/research.db`, `backend/data.db`).
-- No digest/events/postmortem/eval rows are exposed through the API yet; that
-  was out of P1's scope and would touch `app/routers/`.
+- The digest, events, postmortem and eval rows are exposed read-only through
+  `GET /api/scaledown/digest`, `/api/scaledown/events`,
+  `/api/scaledown/postmortems` and `/api/scaledown/eval`
+  (`backend/app/routers/scaledown.py`). They read `scaledown_ops.db` through
+  `mode=ro` and answer an empty list before the loops have written anything.

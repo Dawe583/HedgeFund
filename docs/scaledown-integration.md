@@ -1,7 +1,15 @@
 # ScaleDown integration — handoff
 
-Branch: `scaledown-integration` (based on `main` at `6544950`).
-Date: 2026-12-02. Owner: Dawe. Status: implemented, not merged.
+Branches: all ten `scaledown-*` branches (`scaledown-integration`, `-p0`,
+`-p1`, `-p1-core`, `-p1-research`, `-p1-ui`, `-p2-backend`, `-p2-ui`,
+`-p3-backend`, `-p3-ui`) are 0 commits ahead of `main` — every one of them is
+merged, and no work is left on a branch.
+Date: 2026-12-02, status refreshed 2026-12-20. Owner: Dawe.
+Status: merged into `main` and live. The P1 automation's rows are exposed
+read-only through `/api/scaledown/digest`, `/api/scaledown/events`,
+`/api/scaledown/postmortems` and `/api/scaledown/eval`; the P3 briefs and
+scenarios read back through `/api/scaledown/briefs` and
+`/api/scaledown/scenarios`.
 
 ## What this branch adds
 

@@ -30,6 +30,7 @@ from sqlalchemy import create_engine
 from app import models
 from app.database import SessionLocal
 from app.main import app
+from app.routers import scaledown as scaledown_router
 from scaledown import analyst
 from scaledown import gateway as gateway_mod
 from scaledown import prompt_lab
@@ -613,6 +614,110 @@ def test_the_experiments_are_bounded(client, monkeypatch):
     assert client.get("/api/scaledown/experiments", params={"limit": 101}).status_code == 422
 
 
+# --- Reading the P3 rows back: the briefs and the scenarios ------------------
+
+
+@pytest.fixture()
+def ops_route(ops_db, monkeypatch):
+    """The router reads the same file the three modules write, read-only."""
+    monkeypatch.setattr(scaledown_router, "OPS_DB", ops_db)
+    return ops_db
+
+
+def test_the_briefs_route_reads_the_persisted_rows(ops_route, enabled, monkeypatch):
+    _answering(monkeypatch, answer="A short brief.")
+    analyst.portfolio_brief()
+    analyst.risk_brief()
+
+    items = scaledown_router.briefs(kind=None, limit=20)["items"]
+
+    assert [item["kind"] for item in items] == ["risk", "portfolio"], "newest first"
+    assert set(items[0]) == {"at", "kind", "summary", "evidence", "model"}
+    assert items[0]["summary"] == "A short brief."
+    assert items[0]["evidence"], "the row keeps what the sentence was written from"
+
+
+def test_the_briefs_route_filters_by_kind(ops_route, enabled, monkeypatch):
+    _answering(monkeypatch)
+    analyst.portfolio_brief()
+    analyst.risk_brief()
+
+    assert [item["kind"] for item in scaledown_router.briefs(kind="risk", limit=20)["items"]] == [
+        "risk"
+    ]
+    assert scaledown_router.briefs(kind="nope", limit=20)["items"] == []
+
+
+def test_the_scenarios_route_reads_the_persisted_runs(ops_route, tmp_path, monkeypatch):
+    _no_desk(tmp_path, monkeypatch)
+    scenario.run(-0.25, ["BTCUSDT"])
+
+    items = scaledown_router.scenarios(limit=20)["items"]
+
+    assert len(items) == 1
+    assert set(items[0]) == {
+        "at",
+        "shock_pct",
+        "symbols",
+        "total_pnl",
+        "positions",
+        "assumptions",
+    }
+    assert items[0]["shock_pct"] == -0.25
+    assert items[0]["symbols"] == ["BTCUSDT"], "the filter is stored as it was given"
+    assert items[0]["positions"] == []
+    assert items[0]["assumptions"], "the assumptions come back as a list"
+
+
+def test_a_scenario_row_with_broken_json_is_an_empty_reading(ops_route):
+    with closing(sqlite3.connect(ops_route)) as conn, conn:
+        conn.execute(
+            "create table scenarios(id integer primary key, created_at text not null,"
+            " shock_pct real not null, symbols text, total_pnl real not null,"
+            " positions text not null, assumptions text not null)"
+        )
+        conn.execute(
+            "insert into scenarios(created_at, shock_pct, symbols, total_pnl, positions,"
+            " assumptions) values ('2026-12-06T00:00:00', -0.1, null, 0.0, 'not json', '[]')"
+        )
+
+    item = scaledown_router.scenarios(limit=20)["items"][0]
+
+    assert item["positions"] == []
+    assert item["symbols"] is None
+
+
+def test_the_p3_reads_are_bounded_and_never_create_a_file(client, tmp_path, monkeypatch):
+    path = tmp_path / "missing" / "scaledown_ops.db"
+    monkeypatch.setattr(scaledown_router, "OPS_DB", path)
+
+    for route in ("/api/scaledown/briefs", "/api/scaledown/scenarios"):
+        assert client.get(route).json() == {"items": []}, route
+        assert client.get(route, params={"limit": 0}).status_code == 422, route
+        assert client.get(route, params={"limit": 51}).status_code == 422, route
+        assert client.get(route, params={"limit": 50}).status_code == 200, route
+    assert not path.exists(), "a read never creates the store"
+
+
+def test_a_store_path_with_a_hash_is_opened_as_a_uri(client, tmp_path, monkeypatch):
+    """`#` is a URI fragment: the path is percent-encoded or the read is lost."""
+    path = tmp_path / "ops#1" / "scaledown_ops.db"
+    path.parent.mkdir()
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "create table briefs(id integer primary key, created_at text not null,"
+            " kind text not null, summary text not null, evidence text not null,"
+            " model text not null)"
+        )
+        conn.execute(
+            "insert into briefs(created_at, kind, summary, evidence, model)"
+            " values ('2026-12-06T00:00:00', 'risk', 'A brief.', 'rails', 'summarize')"
+        )
+    monkeypatch.setattr(scaledown_router, "OPS_DB", path)
+
+    assert client.get("/api/scaledown/briefs").json()["items"][0]["summary"] == "A brief."
+
+
 # --- The paper-only guard ---------------------------------------------------
 
 
@@ -653,7 +758,9 @@ def test_the_p3_routes_are_served_once():
     for path in (
         "/api/scaledown/portfolio-brief",
         "/api/scaledown/risk-brief",
+        "/api/scaledown/briefs",
         "/api/scaledown/scenario",
+        "/api/scaledown/scenarios",
         "/api/scaledown/experiments",
         "/api/scaledown/experiment",
     ):

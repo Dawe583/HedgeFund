@@ -73,9 +73,13 @@ def desk_db() -> pathlib.Path:
 
 
 def _desk(path: pathlib.Path | str | None = None) -> sqlite3.Connection:
-    """A read-only connection to the desk's ledger."""
+    """A read-only connection to the desk's ledger.
+
+    `as_uri` percent-encodes the path, so a `#` or a `?` in a directory name is
+    a path SQLite opens rather than a URI fragment it silently drops.
+    """
     path = pathlib.Path(path or desk_db())
-    return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
 
 
 def closed_trades(
@@ -111,17 +115,43 @@ def batch_hash(trades: list[dict]) -> str:
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
-def stats(trades: list[dict]) -> dict:
-    """The arithmetic the lessons rest on, computed here and not by a model."""
-    pnls = [float(trade.get("pnl") or 0.0) for trade in trades]
+def _summary(pnls: list[float]) -> dict:
+    """The arithmetic of one set of closed trades: what it made and how often."""
+    wins = [pnl for pnl in pnls if pnl > 0]
+    losses = [pnl for pnl in pnls if pnl < 0]
+    total = sum(pnls)
     return {
         "trades": len(pnls),
-        "wins": sum(1 for pnl in pnls if pnl > 0),
-        "losses": sum(1 for pnl in pnls if pnl < 0),
+        "wins": len(wins),
+        "losses": len(losses),
         "flat": sum(1 for pnl in pnls if pnl == 0),
-        "pnl": round(sum(pnls), 6),
-        "avg": round(sum(pnls) / len(pnls), 6) if pnls else 0.0,
+        "pnl": round(total, 6),
+        # Expectancy is the mean result per trade — the figure a bot is kept or
+        # retired on. `avg` is the same number under the name the lessons use.
+        "avg": round(total / len(pnls), 6) if pnls else 0.0,
+        "expectancy": round(total / len(pnls), 6) if pnls else 0.0,
+        "win_rate": round(len(wins) / len(pnls), 6) if pnls else 0.0,
+        "avg_win": round(sum(wins) / len(wins), 6) if wins else 0.0,
+        "avg_loss": round(sum(losses) / len(losses), 6) if losses else 0.0,
     }
+
+
+def stats(trades: list[dict]) -> dict:
+    """The arithmetic the lessons rest on, computed here and not by a model.
+
+    The `bot` column exists in the desk's schema (`trading.models.Trade`), so
+    each bot is also summarized on its own: a desk's two engines are not one
+    strategy, and a lesson that averages them measures neither.
+    """
+    numbers = _summary([float(trade.get("pnl") or 0.0) for trade in trades])
+    bots: dict[str, list[float]] = {}
+    for trade in trades:
+        bot = str(trade.get("bot") or "").strip()
+        if bot:
+            bots.setdefault(bot, []).append(float(trade.get("pnl") or 0.0))
+    if bots:
+        numbers["bots"] = {bot: _summary(pnls) for bot, pnls in sorted(bots.items())}
+    return numbers
 
 
 def _window(trades: list[dict]) -> tuple[str | None, str | None]:

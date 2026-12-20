@@ -235,9 +235,27 @@ def ensure(db: pathlib.Path | str) -> None:
         )
 
 
-def _seen(digest: str, db: pathlib.Path) -> bool:
-    rows = _rows(db, "SELECT 1 FROM filings WHERE hash = ?", (digest,))
-    return bool(rows)
+def _keep(conn, digest: str, item: dict, model: str) -> bool:
+    """One item through an open connection. False when it was already kept."""
+    return (
+        conn.execute(
+            "INSERT OR IGNORE INTO filings"
+            " (hash, at, symbol, kind, title, summary, url, model, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                digest,
+                item["at"],
+                item["symbol"],
+                item["kind"],
+                item["title"][:MAX_TITLE],
+                item["summary"][:MAX_SUMMARY],
+                item.get("url"),
+                model,
+                _stamp(),
+            ),
+        ).rowcount
+        > 0
+    )
 
 
 def save(item: dict, digest: str, model: str, db: pathlib.Path | str | None = None) -> bool:
@@ -245,25 +263,7 @@ def save(item: dict, digest: str, model: str, db: pathlib.Path | str | None = No
     db = db or OPS_DB
     ensure(db)
     with closing(connect(db)) as conn, conn:
-        return (
-            conn.execute(
-                "INSERT OR IGNORE INTO filings"
-                " (hash, at, symbol, kind, title, summary, url, model, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    digest,
-                    item["at"],
-                    item["symbol"],
-                    item["kind"],
-                    item["title"][:MAX_TITLE],
-                    item["summary"][:MAX_SUMMARY],
-                    item.get("url"),
-                    model,
-                    _stamp(),
-                ),
-            ).rowcount
-            > 0
-        )
+        return _keep(conn, digest, item, model)
 
 
 def _summarized(item: dict) -> tuple[str, str]:
@@ -285,20 +285,31 @@ def _summarized(item: dict) -> tuple[str, str]:
 def run_once(
     db: pathlib.Path | str | None = None, watch: list[str] | None = None
 ) -> dict:
-    """One collection. Nothing is summarized twice and no row is rewritten."""
+    """One collection. Nothing is summarized twice and no row is rewritten.
+
+    One table check, one connection and one write per run: the kept hashes are
+    read first, the paid summaries happen outside a write transaction, and the
+    new rows land in a single commit.
+    """
     db = pathlib.Path(db or OPS_DB)
     items = collect(watch)
     if not items:
         return {"status": "no_items", "db": str(db)}
 
+    pending = [(item, item_hash(item)) for item in items]
     ensure(db)
     new = 0
-    for item in items:
-        digest = item_hash(item)
-        if _seen(digest, db):
-            continue
-        summary, model = _summarized(item)
-        new += save({**item, "summary": summary}, digest, model, db)
+    with closing(connect(db)) as conn:
+        kept = {row[0] for row in conn.execute("SELECT hash FROM filings")}
+        fresh = []
+        for item, digest in pending:
+            if digest in kept:
+                continue
+            summary, model = _summarized(item)
+            fresh.append(({**item, "summary": summary}, digest, model))
+        with conn:
+            for item, digest, model in fresh:
+                new += _keep(conn, digest, item, model)
     return {
         "status": "written" if new else "unchanged",
         "items": len(items),

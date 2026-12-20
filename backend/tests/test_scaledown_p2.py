@@ -311,6 +311,92 @@ def test_older_untriaged_events_are_not_starved_by_newer_triaged_ones(tmp_path, 
     assert {row["title"] for row in _alerts(alerts.OPS_DB)} == {f"Event {i}" for i in range(4)}
 
 
+def test_a_rule_verdict_is_replaced_once_a_classifier_answers(tmp_path, monkeypatch):
+    """A rule's row is a placeholder: a later classifier may still decide it."""
+    monkeypatch.setattr(
+        alerts,
+        "OPS_DB",
+        _ops(tmp_path / "ops.db", [_event(title="Routine maintenance", kind="other")]),
+    )
+    monkeypatch.setattr(gateway_mod, "classify", lambda *a, **k: None)
+
+    assert alerts.run_once()["new"] == 1
+    before = _alerts(alerts.OPS_DB)[0]
+    assert (before["severity"], before["source"]) == ("low", "rule")
+
+    monkeypatch.setattr(gateway_mod, "classify", lambda *a, **k: {"top_label": "medium"})
+    monkeypatch.setattr(alerts, "_stamp", lambda: "2026-12-06T00:00:00+00:00")
+    result = alerts.run_once()
+
+    row = _alerts(alerts.OPS_DB)[0]
+    assert (row["severity"], row["source"]) == ("medium", "classify")
+    assert row["triaged_at"] == "2026-12-06T00:00:00+00:00"
+    assert result["new"] == 0, "a re-triage replaces the row, it adds none"
+    assert result["retriaged"] == 1
+    assert len(_alerts(alerts.OPS_DB)) == 1
+
+
+def test_a_retriaged_row_is_not_paid_for_twice(tmp_path, monkeypatch):
+    """One call for the rule's row, none for the classifier's."""
+    monkeypatch.setattr(alerts, "OPS_DB", _ops(tmp_path / "ops.db", [_event()]))
+    answers = [None, {"top_label": "high"}]
+    calls: list[str] = []
+
+    def classify(text, labels, **kwargs):
+        calls.append(text)
+        return answers[min(len(calls), len(answers)) - 1]
+
+    monkeypatch.setattr(gateway_mod, "classify", classify)
+
+    alerts.run_once()
+    alerts.run_once()
+    alerts.run_once()
+
+    assert len(calls) == 2, "a classified row is never asked about again"
+    assert _alerts(alerts.OPS_DB)[0]["source"] == "classify"
+    assert len(_alerts(alerts.OPS_DB)) == 1
+
+
+def test_a_rule_row_whose_classifier_still_answers_nothing_is_left_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        alerts,
+        "OPS_DB",
+        _ops(tmp_path / "ops.db", [_event(title="Exchange exploit drains funds", kind="hack")]),
+    )
+    monkeypatch.setattr(gateway_mod, "classify", lambda *a, **k: None)
+
+    alerts.run_once()
+    before = _alerts(alerts.OPS_DB)[0]
+    monkeypatch.setattr(alerts, "_stamp", lambda: "2026-12-06T00:00:00+00:00")
+    result = alerts.run_once()
+
+    assert _alerts(alerts.OPS_DB)[0] == before, "an unanswered rule row keeps its verdict"
+    assert (result["new"], result["retriaged"]) == (0, 0)
+    assert result["status"] == "unchanged"
+
+
+def test_an_older_untriaged_event_is_not_starved_by_newer_rule_rows(tmp_path, monkeypatch):
+    """Re-reading rule rows may not fill the batch in front of a new event."""
+    events = [
+        _event(title=f"Event {i}", at=f"2026-12-03T12:0{i}:00Z") for i in range(3)
+    ]
+    monkeypatch.setattr(alerts, "OPS_DB", _ops(tmp_path / "ops.db", events))
+    monkeypatch.setattr(gateway_mod, "classify", lambda *a, **k: None)
+
+    alerts.run_once(batch=2)
+    assert {row["title"] for row in _alerts(alerts.OPS_DB)} == {"Event 1", "Event 2"}
+
+    monkeypatch.setattr(gateway_mod, "classify", lambda *a, **k: {"top_label": "high"})
+    result = alerts.run_once(batch=2)
+
+    assert result["new"] == 1, "the never-triaged event is triaged first"
+    assert {row["title"] for row in _alerts(alerts.OPS_DB)} == {
+        "Event 0",
+        "Event 1",
+        "Event 2",
+    }
+
+
 def test_triaging_reads_the_events_and_leaves_them_alone(tmp_path, monkeypatch):
     path = _ops(tmp_path / "ops.db", [_event()])
     before = alerts._events(20, path)
@@ -454,6 +540,45 @@ def test_the_same_item_is_one_row_and_one_call(filings_db, enabled, monkeypatch)
     assert second["status"] == "unchanged"
     assert len(calls) == 1
     assert len(filings.recent(limit=20)) == 1
+
+
+def test_a_run_ensures_once_and_writes_through_one_connection(filings_db, enabled, monkeypatch):
+    """A row is not a connection: the table is checked and the batch written once."""
+    monkeypatch.setattr(filings, "_earnings", lambda symbols: [EARNINGS])
+    monkeypatch.setattr(filings, "_insider", lambda symbols: [{**INSIDER, "symbol": "AAPL"}])
+    monkeypatch.setattr(gateway_mod, "summarize", lambda text, **kw: "A sentence.")
+    real_ensure, real_connect = filings.ensure, filings.connect
+    ensured: list = []
+    connected: list = []
+
+    def ensure(db):
+        ensured.append(db)
+        return real_ensure(db)
+
+    def connect(db):
+        connected.append(db)
+        return real_connect(db)
+
+    monkeypatch.setattr(filings, "ensure", ensure)
+    monkeypatch.setattr(filings, "connect", connect)
+
+    result = filings.run_once(watch=["AAPL"])
+
+    assert result["new"] == 2, "both items are kept"
+    assert len(ensured) == 1, "one table check per run, not one per row"
+    assert len(connected) == 2, "one inside ensure(), one for the batch — never per row"
+
+
+def test_nothing_to_write_reads_no_store_and_creates_no_file(filings_db, monkeypatch):
+    monkeypatch.setattr(filings, "_earnings", lambda symbols: [])
+    monkeypatch.setattr(filings, "_insider", lambda symbols: [])
+    monkeypatch.setattr(filings, "connect", _refuse("connect"))
+
+    assert filings.run_once(watch=["AAPL"]) == {
+        "status": "no_items",
+        "db": str(filings_db),
+    }
+    assert not filings_db.exists(), "an empty collection creates no file"
 
 
 def test_saving_the_same_item_twice_is_one_row(filings_db):

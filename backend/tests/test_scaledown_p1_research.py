@@ -75,6 +75,8 @@ TRADES = (
 
 def _desk(tmp_path, rows=TRADES) -> pathlib.Path:
     """A desk database with closed trades in it, and nothing else."""
+    tmp_path = pathlib.Path(tmp_path)
+    tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "desk.db"
     with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute(
@@ -353,6 +355,70 @@ def test_the_same_batch_is_one_row_and_one_call(tmp_path, enabled, monkeypatch):
     assert second["status"] == "unchanged"
     assert len(calls) == 1
     assert len(_rows(postmortem.OPS_DB, "postmortems")) == 1
+
+
+def _closed(**over) -> dict:
+    """One closed trade as `closed_trades` returns it, with one field changed."""
+    return {
+        "id": 1,
+        "bot": "hft",
+        "symbol": "BTCUSDT",
+        "side": "long",
+        "qty": 0.01,
+        "entry_price": 100.0,
+        "exit_price": 110.0,
+        "entry_time": "2026-01-01T00:00:00",
+        "exit_time": "2026-01-01T04:00:00",
+        "pnl": 10.0,
+        "fees": 0.5,
+        **over,
+    }
+
+
+def test_the_stats_carry_the_expectancy_and_the_win_rate():
+    numbers = postmortem.stats(
+        [_closed(pnl=10.0), _closed(id=2, pnl=-5.0), _closed(id=3, pnl=0.0)]
+    )
+
+    assert (numbers["trades"], numbers["wins"], numbers["losses"], numbers["flat"]) == (
+        3,
+        1,
+        1,
+        1,
+    )
+    assert numbers["pnl"] == pytest.approx(5.0), "the keys the lessons stood on remain"
+    assert numbers["avg"] == pytest.approx(5.0 / 3)
+    assert numbers["expectancy"] == pytest.approx(numbers["pnl"] / numbers["trades"])
+    assert numbers["win_rate"] == pytest.approx(1 / 3)
+    assert numbers["avg_win"] == pytest.approx(10.0)
+    assert numbers["avg_loss"] == pytest.approx(-5.0)
+    assert numbers["bots"]["hft"]["trades"] == 3
+
+
+def test_the_bots_are_summarized_apart():
+    numbers = postmortem.stats(
+        [_closed(pnl=10.0), _closed(id=2, bot="scalp", pnl=-2.0)]
+    )
+
+    assert numbers["bots"]["hft"]["pnl"] == pytest.approx(10.0)
+    assert numbers["bots"]["scalp"]["pnl"] == pytest.approx(-2.0)
+    assert numbers["bots"]["hft"]["win_rate"] == pytest.approx(1.0)
+
+
+def test_a_trade_that_names_no_bot_has_no_breakdown():
+    numbers = postmortem.stats([_closed(bot=None)])
+
+    assert "bots" not in numbers, "a breakdown nobody can be named in is not invented"
+    assert numbers["expectancy"] == pytest.approx(10.0)
+
+
+def test_the_desk_is_opened_through_its_uri(tmp_path, enabled, monkeypatch):
+    """A `#` in the path is a fragment to SQLite unless the path is a URI."""
+    desk = _desk(tmp_path / "desk#1")
+    monkeypatch.setattr(scaledown_client, "summarize", lambda text, **kw: "two lessons")
+
+    assert [trade["id"] for trade in postmortem.closed_trades(path=desk)] == [2, 1]
+    assert postmortem.run_once(path=desk)["status"] == "written"
 
 
 def test_the_desk_connection_refuses_a_write(tmp_path):

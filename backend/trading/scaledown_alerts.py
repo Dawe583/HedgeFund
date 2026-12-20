@@ -12,6 +12,12 @@ never answers `noise`, which is a claim about a story's worth that only the
 classifier is asked to make. `source` records which of the two decided, so a
 reader can tell a model's verdict from a rule's.
 
+A row the rules wrote is a placeholder, not a verdict: a later run asks the
+classifier once more and replaces the row in place when a label arrives, while
+a row a classifier wrote is never asked about again. So a desk that gains a key
+mid-life does not keep a word list's severity forever, and a classified event
+still costs one call in total.
+
 Nothing here writes to the events table, imports an order path or places a
 trade; the only rows this module creates are its own.
 """
@@ -87,15 +93,22 @@ def _events(limit: int, db: pathlib.Path | str | None = None, *, untriaged_only:
 
     A missing file, or a file whose `events` table the loop has not created
     yet, is no events — the same reading `app/routers/scaledown.py` gives it.
+
+    `untriaged_only` means "no alert yet, or one the rules wrote": a rule's row
+    is a placeholder a classifier may still replace. The never-triaged events
+    come first, so a batch of re-reads can never fill the batch in front of an
+    event nobody has looked at.
     """
     path = pathlib.Path(db or OPS_DB)
     where = ""
+    order = "created_at DESC, id DESC"
     if untriaged_only and _rows(path, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alerts'"):
-        where = " WHERE id NOT IN (SELECT event_id FROM alerts)"
+        where = " WHERE id NOT IN (SELECT event_id FROM alerts WHERE source <> 'rule')"
+        order = "(id IN (SELECT event_id FROM alerts)) ASC, " + order
     rows = _rows(
         path,
         "SELECT id, created_at, kind, symbol, impact, title, summary FROM events"
-        f"{where} ORDER BY created_at DESC, id DESC LIMIT ?",
+        f"{where} ORDER BY {order} LIMIT ?",
         (max(1, int(limit)),),
     )
     if not rows:
@@ -165,35 +178,44 @@ def _seen(db: pathlib.Path) -> set[int]:
     return {int(row[0]) for row in rows} if rows else set()
 
 
+def _keep(conn, event: dict, severity: str, source: str) -> bool:
+    """One alert through an open connection. False when it was already there."""
+    return (
+        conn.execute(
+            "INSERT OR IGNORE INTO alerts"
+            " (event_id, created_at, severity, source, kind, symbol, title,"
+            " summary, triaged_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                int(event["id"]),
+                event["created_at"],
+                severity,
+                source,
+                event["kind"],
+                event["symbol"],
+                event["title"],
+                event["summary"],
+                _stamp(),
+            ),
+        ).rowcount
+        > 0
+    )
+
+
 def save(event: dict, severity: str, source: str, db: pathlib.Path | str | None = None) -> bool:
     """Keep one alert. False when that event was already triaged."""
     db = db or OPS_DB
     ensure(db)
     with closing(connect(db)) as conn, conn:
-        return (
-            conn.execute(
-                "INSERT OR IGNORE INTO alerts"
-                " (event_id, created_at, severity, source, kind, symbol, title,"
-                " summary, triaged_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    int(event["id"]),
-                    event["created_at"],
-                    severity,
-                    source,
-                    event["kind"],
-                    event["symbol"],
-                    event["title"],
-                    event["summary"],
-                    _stamp(),
-                ),
-            ).rowcount
-            > 0
-        )
+        return _keep(conn, event, severity, source)
 
 
 def run_once(batch: int = BATCH, db: pathlib.Path | str | None = None) -> dict:
-    """Triage the events that have no alert yet. Writes only its own rows."""
+    """Triage the events that have no alert yet, and re-read the rules' rows.
+
+    A rule's row is replaced in place when the classifier now answers; when it
+    still answers nothing the row is left exactly as it was.
+    """
     db = pathlib.Path(db or OPS_DB)
     events = _events(batch, db, untriaged_only=True)
     if not events:
@@ -205,33 +227,29 @@ def run_once(batch: int = BATCH, db: pathlib.Path | str | None = None) -> dict:
     # table to a database that already exists rather than a file to a checkout.
     ensure(db)
     new = 0
+    retriaged = 0
     with closing(connect(db)) as conn, conn:
+        ruled = {
+            int(row[0])
+            for row in conn.execute("SELECT event_id FROM alerts WHERE source = 'rule'")
+        }
         for event in events:
             severity, source = triage(event)
-            new += (
-                conn.execute(
-                    "INSERT OR IGNORE INTO alerts"
-                    " (event_id, created_at, severity, source, kind, symbol, title,"
-                    " summary, triaged_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        int(event["id"]),
-                        event["created_at"],
-                        severity,
-                        source,
-                        event["kind"],
-                        event["symbol"],
-                        event["title"],
-                        event["summary"],
-                        _stamp(),
-                    ),
-                ).rowcount
-                > 0
-            )
+            if int(event["id"]) in ruled:
+                if source == "classify":
+                    conn.execute(
+                        "UPDATE alerts SET severity = ?, source = ?, triaged_at = ?"
+                        " WHERE event_id = ?",
+                        (severity, source, _stamp(), int(event["id"])),
+                    )
+                    retriaged += 1
+                continue
+            new += _keep(conn, event, severity, source)
     return {
-        "status": "written" if new else "unchanged",
+        "status": "written" if new or retriaged else "unchanged",
         "events": len(events),
         "new": new,
+        "retriaged": retriaged,
         "db": str(db),
     }
 

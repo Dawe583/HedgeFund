@@ -168,7 +168,7 @@ def _scene(feature: dict[str, Any], aoi: AOI, query: dict[str, Any]) -> SceneRec
     )
 
 
-def search_scenes(place_id: str, date_from: dt.date, date_to: dt.date, limit: int = 24) -> SceneCatalogue:
+def search_scenes(place_id: str, date_from: dt.date, date_to: dt.date, limit: int = 24, max_pages: int = 1) -> SceneCatalogue:
     aoi = get_aoi(place_id)
     query: dict[str, Any] = {
         "collections": ["sentinel-2-l2a"],
@@ -178,10 +178,28 @@ def search_scenes(place_id: str, date_from: dt.date, date_to: dt.date, limit: in
         "sortby": [{"field": "properties.datetime", "direction": "desc"}],
     }
     try:
-        response = httpx.post(f"{EARTH_SEARCH}/search", json=query, timeout=20)
-        response.raise_for_status()
-        features = response.json().get("features", [])
-        scenes = [_scene(feature, aoi, query) for feature in features]
+        method = "POST"
+        url = f"{EARTH_SEARCH}/search"
+        body: dict[str, Any] | None = query
+        features: list[dict[str, Any]] = []
+        for _page in range(min(max(max_pages, 1), 4)):
+            if method == "POST":
+                response = httpx.post(url, json=body, timeout=20)
+            else:
+                response = httpx.get(url, timeout=20)
+            response.raise_for_status()
+            payload = response.json()
+            features.extend(payload.get("features", []))
+            if len(features) >= limit:
+                break
+            next_link = next((link for link in payload.get("links", []) if link.get("rel") == "next"), None)
+            href = next_link.get("href") if isinstance(next_link, dict) else None
+            if not isinstance(href, str) or not href.startswith("https://"):
+                break
+            method = str(next_link.get("method", "GET")).upper()
+            body = next_link.get("body") if method == "POST" else None
+            url = href
+        scenes = [_scene(feature, aoi, query) for feature in features[:limit]]
         return SceneCatalogue(place=aoi, date_from=date_from, date_to=date_to, scenes=scenes, unavailable_reason=None if scenes else "No Sentinel-2 scene intersects this date range.")
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         return SceneCatalogue(place=aoi, date_from=date_from, date_to=date_to, scenes=[], unavailable_reason=f"Earth Search unavailable: {type(exc).__name__}.")
@@ -194,7 +212,8 @@ def compare_scenes(place_id: str, before: dt.date, after: dt.date) -> SceneCompa
         place_id,
         before - dt.timedelta(days=30),
         after + dt.timedelta(days=30),
-        limit=50,
+        limit=200,
+        max_pages=4,
     )
     scenes = sorted(catalogue.scenes, key=lambda item: item.observation_time)
 

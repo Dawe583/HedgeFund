@@ -29,14 +29,15 @@ def feature(item_id: str, observed: str, cloud: float = 10.0, *, license_link: b
 
 
 class Response:
-    def __init__(self, features):
+    def __init__(self, features, links=None):
         self._features = features
+        self._links = links or []
 
     def raise_for_status(self):
         return None
 
     def json(self):
-        return {"features": self._features}
+        return {"features": self._features, "links": self._links}
 
 
 def patch_search(monkeypatch, features, captured):
@@ -103,6 +104,29 @@ def test_compare_prefers_usable_low_cloud_scene_near_requested_date(monkeypatch)
 
     assert result.before is not None and result.before.item_id == "S2_CLEAR_BEFORE"
     assert result.after is not None and result.after.item_id == "S2_CLEAR_AFTER"
+
+
+def test_compare_follows_bounded_stac_pagination_for_older_scenes(monkeypatch):
+    calls = []
+    older = feature("S2_EXACT_BEFORE", "2026-11-01T10:00:00Z", 2.0)
+    newer = feature("S2_EXACT_AFTER", "2026-12-15T10:00:00Z", 2.0)
+
+    def fake_post(url, json=None, timeout=None):
+        calls.append(json)
+        if len(calls) == 1:
+            return Response(
+                [newer],
+                [{"rel": "next", "href": "https://earth-search.aws.element84.com/v1/search", "method": "POST", "body": {**json, "page": 2}}],
+            )
+        return Response([older])
+
+    monkeypatch.setattr("app.geospatial.catalogue.httpx.post", fake_post)
+
+    result = compare_scenes("rotterdam-port", dt.date(2026, 11, 1), dt.date(2026, 12, 15))
+
+    assert len(calls) == 2
+    assert result.before is not None and result.before.item_id == "S2_EXACT_BEFORE"
+    assert result.after is not None and result.after.item_id == "S2_EXACT_AFTER"
 
 
 def test_registry_has_versioned_geometry_for_each_initial_aoi_kind():

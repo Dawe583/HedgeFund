@@ -302,8 +302,8 @@ def consecutive_returns(points: list[AlignedComparisonPoint]) -> list[float]:
 
 
 def annualization_sessions(calendar: str | None, points: list[AlignedComparisonPoint]) -> int:
-    if calendar is not None:
-        return 365 if "24x7" in calendar.lower() else 252
+    if calendar is not None and "24x7" in calendar.lower():
+        return 365
     valid = [point for point in points if point.close is not None]
     return 365 if any(point.time.weekday() >= 5 for point in valid) else 252
 

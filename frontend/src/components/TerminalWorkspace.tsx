@@ -10,7 +10,7 @@ import { Responsive, WidthProvider, type Layouts } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
 import { getQuotes, searchSymbols, type Quote, type SearchHit } from "../api/market";
-import { compareScenes, getPlaces, getScenes, sceneImage, type GeoPlace, type SceneRecord } from "../api/geospatial";
+import { compareScenes, geocodePlaces, getPlaces, getScenes, sceneImage, type GeoPlace, type PlaceMatch, type SceneRecord } from "../api/geospatial";
 import { btnClass, inputClass } from "./ui";
 import { Body, Panel } from "./desk/Panel";
 import {
@@ -55,21 +55,47 @@ function SatellitePanel() {
   const [afterDate, setAfterDate] = useState("2026-12-15");
   const [places, setPlaces] = useState<GeoPlace[]>([]);
   const [placeId, setPlaceId] = useState("place:rotterdam-port");
+  const [searchText, setSearchText] = useState("");
+  const [searchResults, setSearchResults] = useState<PlaceMatch[] | null>(null);
+  const [searchMessage, setSearchMessage] = useState<string | null>(null);
+  const [searchedPlace, setSearchedPlace] = useState<PlaceMatch | null>(null);
   const [scenes, setScenes] = useState<SceneRecord[]>([]);
   const [selected, setSelected] = useState<SceneRecord | null>(null);
   const [comparison, setComparison] = useState<{ before: SceneRecord | null; after: SceneRecord | null; warnings: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [overlay, setOverlay] = useState("visual");
   const place = places.find((item) => item.place_id === placeId) ?? null;
-  const bbox = place?.bbox ?? [4.3, 51.8, 4.6, 52.0] as [number, number, number, number];
-  const load = useCallback(() => getScenes(placeId, from, to).then((result) => { setScenes(result.scenes); setSelected([...result.scenes].sort((a, b) => (a.cloud_fraction ?? 1) - (b.cloud_fraction ?? 1))[0] ?? null); setError(result.unavailable_reason); }).catch(() => setError("Earth Search is unavailable.")), [placeId, from, to]);
+  const bbox = (searchedPlace?.bbox ?? place?.bbox ?? [4.3, 51.8, 4.6, 52.0]) as [number, number, number, number];
+  const placeLabel = searchedPlace?.name ?? place?.name ?? "Selected place";
+  const targetKey = searchedPlace ? `search:${searchedPlace.display_name}` : placeId;
+  const load = useCallback(() => getScenes(placeId, from, to, searchedPlace?.bbox, searchedPlace?.name).then((result) => { setScenes(result.scenes); setSelected([...result.scenes].sort((a, b) => (a.cloud_fraction ?? 1) - (b.cloud_fraction ?? 1))[0] ?? null); setError(result.unavailable_reason); }).catch(() => setError("Earth Search is unavailable.")), [placeId, searchedPlace, from, to]);
   useEffect(() => { getPlaces().then(setPlaces).catch(() => setError("The AOI registry is unavailable.")); }, []);
-  useEffect(() => { setSelected(null); setComparison(null); }, [placeId]);
+  useEffect(() => { setScenes([]); setSelected(null); setComparison(null); setError(null); }, [targetKey]);
   useEffect(() => { void load(); }, [load]);
-  const compare = () => compareScenes(placeId, beforeDate, afterDate).then((result) => { setComparison(result); setError(null); }).catch(() => setError("Comparison is unavailable."));
-  return <Panel title="Satellite evidence" note="Sentinel-2 · Earth Search v1">
+  const compare = () => compareScenes(placeId, beforeDate, afterDate, searchedPlace?.bbox, searchedPlace?.name).then((result) => { setComparison(result); setError(null); }).catch(() => setError("Comparison is unavailable."));
+  const runSearch = () => {
+    setSearchMessage(null);
+    geocodePlaces(searchText).then((result) => {
+      setSearchResults(result.results);
+      setSearchMessage(result.unavailable_reason ?? (result.results.length ? null : "No public place matches this search."));
+    }).catch(() => { setSearchResults([]); setSearchMessage("Place search is unavailable."); });
+  };
+  const pickSearchResult = (match: PlaceMatch) => {
+    setSearchedPlace(match);
+    setSearchResults(null);
+    setSearchMessage(null);
+  };
+  const pickRegistryPlace = (nextId: string) => {
+    setSearchedPlace(null);
+    setPlaceId(nextId);
+  };
+  return <Panel title="Satellite evidence" note="Sentinel-2 · Earth Search v1 · Geocoding © OpenStreetMap contributors">
     <div className="flex flex-wrap gap-2 border-b border-hair px-3 py-2 text-xs">
-      <label>Place <select aria-label="Satellite place" className={inputClass + " ml-1 py-1 text-xs"} value={placeId} onChange={(e) => setPlaceId(e.target.value)}>{places.map((item) => <option key={item.place_id} value={item.place_id}>{item.name}</option>)}</select></label>
+      <label>Place <select aria-label="Satellite place" className={inputClass + " ml-1 py-1 text-xs"} value={searchedPlace ? "" : placeId} onChange={(e) => pickRegistryPlace(e.target.value)}>{searchedPlace && <option value="">{searchedPlace.name}</option>}{places.map((item) => <option key={item.place_id} value={item.place_id}>{item.name}</option>)}</select></label>
+      <span className="flex items-center gap-1">
+        <input aria-label="Search public places" className={inputClass + " py-1 text-xs"} placeholder="Search a public place…" value={searchText} onChange={(e) => setSearchText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") runSearch(); }} />
+        <button className={btnClass + " px-2 py-1 text-xs"} onClick={runSearch}>Search</button>
+      </span>
       <label>From <input className={inputClass + " ml-1 py-1 text-xs"} type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
       <label>To <input className={inputClass + " ml-1 py-1 text-xs"} type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
       <button className={btnClass + " px-2 py-1 text-xs"} onClick={load}>Load scenes</button>
@@ -80,11 +106,13 @@ function SatellitePanel() {
     </div>
     <div className="grid gap-3 p-3 lg:grid-cols-[1fr_1.5fr]">
       <div className="space-y-2">
-        <p className="text-xs text-ink-soft">{place?.name ?? "Selected place"} · public 10 m COG imagery</p>
+        <p className="text-xs text-ink-soft">{placeLabel} · public 10 m COG imagery</p>
+        {searchResults && <div className="border border-hair">{searchResults.map((match) => <button key={match.display_name} className="block w-full border-b border-hair px-2 py-1 text-left text-xs hover:bg-tint" onClick={() => pickSearchResult(match)}><span className="font-medium">{match.name}</span><span className="ml-1 text-ink-faint">{match.display_name}</span></button>)}{!searchResults.length && <p className="p-2 text-xs text-ink-faint">No matches.</p>}</div>}
+        {searchMessage && <p className="text-xs text-warn">{searchMessage}</p>}
         <label className="block text-xs">Overlay <select className={inputClass + " ml-1 py-1 text-xs"} value={overlay} onChange={(e) => setOverlay(e.target.value)}><option value="visual">True color</option><option value="scl">Scene classification</option></select></label>{error && <p className="text-xs text-warn">{error}</p>}<div className="max-h-28 overflow-auto border border-hair">{scenes.map((scene) => <button key={scene.item_id} className={`block w-full border-b border-hair px-2 py-2 text-left text-xs hover:bg-tint ${selected?.item_id === scene.item_id ? "bg-olive-tint" : ""}`} onClick={() => setSelected(scene)}><span className="font-medium">{scene.observation_time.slice(0, 10)}</span><span className="ml-2 text-ink-faint">{scene.item_id} · {scene.cloud_fraction == null ? "cloud n/a" : `${Math.round(scene.cloud_fraction * 100)}% cloud`}</span></button>)}{!scenes.length && !error && <p className="p-3 text-xs text-ink-faint">Loading scenes…</p>}</div>
         {comparison?.warnings.map((warning) => <p key={warning} className="text-xs text-warn">{warning}</p>)}
       </div>
-      <div>{selected ? <><img className="h-44 w-full border border-rule bg-ink object-cover" src={sceneImage(selected.item_id, overlay, bbox)} alt={`Sentinel-2 ${place?.name ?? "place"} scene from ${selected.observation_time.slice(0, 10)}`} /><div className="mt-2 grid grid-cols-2 gap-x-3 text-[0.68rem] text-ink-soft"><span>Observed <b className="text-ink">{selected.observation_time.replace("T", " ").slice(0, 16)}Z</b></span><span>Resolution <b className="text-ink">{selected.native_resolution_m} m</b></span><span>Published <b className="text-ink">{selected.publication_time?.slice(0, 10) ?? "unknown"}</b></span><span>Access <b className="text-ink">{selected.access_tier}</b></span></div>{selected.unavailable_reasons.length > 0 && <div className="mt-1 text-[0.68rem] text-warn">{selected.unavailable_reasons.join(" ")}</div>}</> : <p className="p-3 text-xs text-ink-faint">Select a dated scene to view imagery.</p>}{comparison?.before && comparison.after && <div className="mt-3 grid grid-cols-2 gap-2"><figure><img className="h-20 w-full object-cover" src={sceneImage(comparison.before.item_id, "visual", bbox)} alt="Earlier dated scene" /><figcaption className="text-[0.65rem] text-ink-faint">{comparison.before.observation_time.slice(0, 10)}</figcaption></figure><figure><img className="h-20 w-full object-cover" src={sceneImage(comparison.after.item_id, "visual", bbox)} alt="Later dated scene" /><figcaption className="text-[0.65rem] text-ink-faint">{comparison.after.observation_time.slice(0, 10)}</figcaption></figure></div>}</div>
+      <div>{selected ? <><img className="h-44 w-full border border-rule bg-ink object-cover" src={sceneImage(selected.item_id, overlay, bbox)} alt={`Sentinel-2 ${placeLabel} scene from ${selected.observation_time.slice(0, 10)}`} /><div className="mt-2 grid grid-cols-2 gap-x-3 text-[0.68rem] text-ink-soft"><span>Observed <b className="text-ink">{selected.observation_time.replace("T", " ").slice(0, 16)}Z</b></span><span>Resolution <b className="text-ink">{selected.native_resolution_m} m</b></span><span>Published <b className="text-ink">{selected.publication_time?.slice(0, 10) ?? "unknown"}</b></span><span>Access <b className="text-ink">{selected.access_tier}</b></span></div>{selected.unavailable_reasons.length > 0 && <div className="mt-1 text-[0.68rem] text-warn">{selected.unavailable_reasons.join(" ")}</div>}</> : <p className="p-3 text-xs text-ink-faint">Select a dated scene to view imagery.</p>}{comparison?.before && comparison.after && <div className="mt-3 grid grid-cols-2 gap-2"><figure><img className="h-20 w-full object-cover" src={sceneImage(comparison.before.item_id, "visual", bbox)} alt="Earlier dated scene" /><figcaption className="text-[0.65rem] text-ink-faint">{comparison.before.observation_time.slice(0, 10)}</figcaption></figure><figure><img className="h-20 w-full object-cover" src={sceneImage(comparison.after.item_id, "visual", bbox)} alt="Later dated scene" /><figcaption className="text-[0.65rem] text-ink-faint">{comparison.after.observation_time.slice(0, 10)}</figcaption></figure></div>}</div>
     </div>
   </Panel>;
 }

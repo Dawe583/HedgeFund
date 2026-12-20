@@ -40,6 +40,8 @@ def render_scene(item_id: str, asset_key: str, bbox: tuple[float, float, float, 
                     out_shape=(min(source.count, 3), height, width),
                     window=window,
                     resampling=Resampling.bilinear,
+                    boundless=True,
+                    fill_value=0,
                 )
     except (rasterio.errors.RasterioIOError, ValueError) as exc:
         raise RuntimeError("Scene pixels are unavailable") from exc

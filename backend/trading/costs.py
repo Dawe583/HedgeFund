@@ -39,9 +39,20 @@ a panic costs, which is the entire point. Rows measured before this
 module carry the flat model; the reconstruction's provenance (engine
 version / config hash) already separates the eras, and the sweep ledger's
 reasons name the cost model from the first row that uses it.
+
+Measured, beside modeled. Everything above is an ASSUMPTION — no fill data
+exists to fit it. A real BBO is an OBSERVATION, so the two are never mixed:
+`measured_half_spread_bps` reads a quote and `fill_cost_breakdown` reports
+fee, modeled slippage and measured half-spread side by side with a signed
+gap. Where no honest quote exists the measured fields are None, never 0:
+"execution was free" is a claim, a missing or crossed book is an absence,
+and a report that confuses them lies in the direction that flatters the
+strategy.
 """
 
 from __future__ import annotations
+
+import math
 
 # declared assumption, not a fit — see the module docstring
 COST_RANGE_COEF = 0.2
@@ -72,3 +83,69 @@ def apply_slippage(price: float, side: str, is_entry: bool, slip_bps: float) -> 
     s = slip_bps / 10_000
     adverse = (side == "long") == is_entry
     return price * (1 + s) if adverse else price * (1 - s)
+
+
+def measured_half_spread_bps(bid: float | None, ask: float | None) -> float | None:
+    """Half the quoted spread of a real BBO, in bps — the measured twin of
+    the flat floor in `bar_slippage_bps`, read off the book instead of
+    assumed.
+
+    Half the spread is what a marketable order pays to cross, expressed
+    against the mid it actually faces:
+
+        ((ask - bid) / 2) / mid * 10_000  ==  (ask - bid) / mid * 5_000
+
+    None — NEVER 0 — for a missing, non-finite, non-positive or crossed
+    book. Zero means "this fill crossed for free", which is a measurement
+    no broken quote is entitled to make; None says unmeasured and stays
+    visible in every consumer. A locked book (bid == ask) is a genuine
+    zero and returns 0.0.
+    """
+    try:
+        b, a = float(bid), float(ask)  # type: ignore[arg-type]
+    except (TypeError, ValueError):  # None or unconvertible — no quote at all
+        return None
+    if not (math.isfinite(b) and math.isfinite(a)) or b <= 0 or a <= 0 or b > a:
+        return None
+    return (a - b) / ((b + a) / 2) * 5_000
+
+
+def fill_cost_breakdown(
+    fee_bps: float,
+    modeled_slip_bps: float,
+    bid: float | None = None,
+    ask: float | None = None,
+) -> dict:
+    """One fill's cost, split into what was assumed and what was measured.
+
+    All values are per-fill and one-way, matching the two terms the engine
+    already charges (`fee_pct` per side, `bar_slippage_bps` per bar) — no
+    doubling, no unit conversion, so the comparison is like with like.
+
+    - `total_modeled_bps` = fee + modeled slippage: the cost the gate
+      actually charges today, assumption and all.
+    - `total_measured_bps` = fee + measured half-spread, or None when no
+      honest quote exists. The modeled slip term is REPLACED by the
+      measured one, not added to it — charging both would double-count the
+      same spread.
+    - `spread_gap_bps` = measured - modeled, signed on purpose: negative
+      means the model over-charged (the safe direction for a gate that
+      kills false edges), positive means the model under-charged and the
+      real book is worse than the backtest believed.
+
+    A non-finite fee or slip raises: a NaN fee would poison every total
+    downstream, and a breakdown that can silently go NaN is worse than no
+    breakdown.
+    """
+    fee, slip = float(fee_bps), float(modeled_slip_bps)
+    if not (math.isfinite(fee) and math.isfinite(slip)):
+        raise ValueError("fee_bps and modeled_slip_bps must be finite")
+    measured = measured_half_spread_bps(bid, ask)
+    return {
+        "fee_bps": fee,
+        "modeled_slip_bps": slip,
+        "measured_half_spread_bps": measured,
+        "spread_gap_bps": None if measured is None else measured - slip,
+        "total_modeled_bps": fee + slip,
+        "total_measured_bps": None if measured is None else fee + measured,
+    }

@@ -27,9 +27,19 @@ compressed tape:
    command chain clears after the next bar's quote. A sustained nonzero lag
    in production means the chain latency is approaching the bar interval —
    the desk is failing its parity contract.
-3. **missed bars** — bars the stream never delivered and REST could not
-   recover (the frame's counter). The soak acceptance criterion is zero;
-   the budget declares how many the lifecycle tolerates before flagging.
+3. **missed bars** — bars ABSENT FROM THE FRAME, one counter for every
+   entry path. A bar counts as missed when the stream never delivered it
+   and REST could not recover it, and equally when a row was refused as
+   not a valid price series (non-finite, non-positive, or outside the OHLC
+   envelope) and so never entered the frame: a refused seed/history or
+   backfill row is counted on its own path, a refused live bar leaves its
+   slot unowned and is counted by the next bar's gap check if REST cannot
+   fill it. The accounting is uniform since commit 105f2ff — the seed path
+   used to drop a refused row silently, which is the one failure mode a
+   soak cannot see. The soak acceptance criterion is zero, and zero means
+   zero holes in the frame, not zero holes on the paths we happened to
+   instrument; the budget declares how many the lifecycle tolerates before
+   flagging.
 
 What is explicitly NOT drift: veto-vs-backtest divergence (vetoes are the
 rails working, a rail firing in paper that the backtest never saw is risk

@@ -3053,6 +3053,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/terminal/geospatial/geocode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Geocode Place */
+        get: operations["geocode_place_api_terminal_geospatial_geocode_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/terminal/geospatial/places": {
         parameters: {
             query?: never;
@@ -6291,6 +6308,15 @@ export interface components {
             /** Rate */
             rate: number;
         };
+        /** GeocodeResult */
+        GeocodeResult: {
+            /** Query */
+            query: string;
+            /** Results */
+            results?: components["schemas"]["PlaceMatch"][];
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
+        };
         /** GeospatialAsset */
         GeospatialAsset: {
             /** Href */
@@ -8207,6 +8233,27 @@ export interface components {
             scheme: string;
             /** Value */
             value: string;
+        };
+        /** PlaceMatch */
+        PlaceMatch: {
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Display Name */
+            display_name: string;
+            /**
+             * Licence
+             * @default Data © OpenStreetMap contributors, ODbL 1.0
+             */
+            licence?: string;
+            /** Name */
+            name: string;
+            /** Place Type */
+            place_type: string;
         };
         /**
          * PlanTargetRead
@@ -16976,7 +17023,10 @@ export interface operations {
         parameters: {
             query: {
                 after: string;
+                allow_nearest?: boolean;
+                bbox?: string | null;
                 before: string;
+                name?: string | null;
                 place_id?: string;
             };
             header?: never;
@@ -16992,6 +17042,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SceneCompare"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    geocode_place_api_terminal_geospatial_geocode_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GeocodeResult"];
                 };
             };
             /** @description Validation Error */
@@ -17063,8 +17144,10 @@ export interface operations {
     read_scenes_api_terminal_geospatial_scenes_get: {
         parameters: {
             query: {
+                bbox?: string | null;
                 date_from: string;
                 date_to: string;
+                name?: string | null;
                 place_id?: string;
             };
             header?: never;

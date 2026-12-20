@@ -171,7 +171,10 @@ def _scene(feature: dict[str, Any], aoi: AOI, query: dict[str, Any]) -> SceneRec
 
 
 def search_scenes(place_id: str, date_from: dt.date, date_to: dt.date, limit: int = 24, max_pages: int = 1) -> SceneCatalogue:
-    aoi = get_aoi(place_id)
+    return search_scenes_for_aoi(get_aoi(place_id), date_from, date_to, limit, max_pages)
+
+
+def search_scenes_for_aoi(aoi: AOI, date_from: dt.date, date_to: dt.date, limit: int = 24, max_pages: int = 1) -> SceneCatalogue:
     query: dict[str, Any] = {
         "collections": ["sentinel-2-l2a"],
         "bbox": list(aoi.bbox),
@@ -207,39 +210,91 @@ def search_scenes(place_id: str, date_from: dt.date, date_to: dt.date, limit: in
         return SceneCatalogue(place=aoi, date_from=date_from, date_to=date_to, scenes=[], unavailable_reason=f"Earth Search unavailable: {type(exc).__name__}.")
 
 
-def compare_scenes(place_id: str, before: dt.date, after: dt.date) -> SceneCompare:
+COMPARISON_CLOUD_LIMIT = 0.5
+
+
+def compare_scenes(place_id: str, before: dt.date, after: dt.date, allow_nearest: bool = False) -> SceneCompare:
+    return compare_scenes_for_aoi(get_aoi(place_id), before, after, allow_nearest)
+
+
+def compare_scenes_for_aoi(aoi: AOI, before: dt.date, after: dt.date, allow_nearest: bool = False) -> SceneCompare:
+    """Compare two explicit dates. An exact-date scene is used when one passes the cloud
+    quality limit; otherwise the date is reported as missing or quality-rejected and left
+    empty unless the caller opts in to nearest-date substitution."""
     if before > after:
         raise ValueError("before date must not be later than after date")
-    catalogue = search_scenes(
-        place_id,
+    catalogue = search_scenes_for_aoi(
+        aoi,
         before - dt.timedelta(days=30),
         after + dt.timedelta(days=30),
         limit=200,
         max_pages=4,
     )
     scenes = sorted(catalogue.scenes, key=lambda item: item.observation_time)
+    hit_cap = len(catalogue.scenes) >= 200
 
-    def best_near(target: dt.date) -> SceneRecord | None:
-        if not scenes:
+    def fill_exact(target: dt.date) -> None:
+        """When the wide window hit the scene cap, older dates may be truncated away;
+        confirm a missing exact date with a narrow targeted search."""
+        if not hit_cap or any(scene.observation_time.date() == target for scene in scenes):
+            return
+        narrow = search_scenes_for_aoi(aoi, target, target + dt.timedelta(days=1), limit=50, max_pages=2)
+        for scene in narrow.scenes:
+            if scene.observation_time.date() == target and all(scene.item_id != existing.item_id for existing in scenes):
+                scenes.append(scene)
+        scenes.sort(key=lambda item: item.observation_time)
+
+    def low_cloud(scene: SceneRecord) -> bool:
+        return scene.cloud_fraction is not None and scene.cloud_fraction < COMPARISON_CLOUD_LIMIT
+
+    def exact_pick(target: dt.date) -> tuple[SceneRecord | None, str | None]:
+        exact = [scene for scene in scenes if scene.observation_time.date() == target]
+        if not exact:
+            return None, "missing"
+        usable = [scene for scene in exact if low_cloud(scene)]
+        if usable:
+            return min(usable, key=lambda scene: scene.cloud_fraction or 0), None
+        return None, "quality"
+
+    def nearest_pick(target: dt.date) -> SceneRecord | None:
+        other_dates = [scene for scene in scenes if scene.observation_time.date() != target]
+        if not other_dates:
             return None
-        def score(scene: SceneRecord) -> float:
+        def score(scene: SceneRecord) -> tuple[int, float]:
             distance = abs((scene.observation_time.date() - target).days)
             cloud = scene.cloud_fraction if scene.cloud_fraction is not None else 1.0
-            return distance * 2 + cloud * 20
-        usable = [scene for scene in scenes if scene.cloud_fraction is not None and scene.cloud_fraction < 0.5]
-        return min(usable or scenes, key=score)
+            return (distance, cloud)
+        usable = [scene for scene in other_dates if low_cloud(scene)]
+        return min(usable or other_dates, key=score)
 
-    selected_before = best_near(before)
-    selected_after = best_near(after)
     warnings = list(catalogue.scenes[0].warnings if catalogue.scenes else [])
+    substituted: dict[str, str] = {}
+
+    def pick(target: dt.date) -> SceneRecord | None:
+        fill_exact(target)
+        scene, rejection = exact_pick(target)
+        if scene is not None:
+            return scene
+        if not allow_nearest:
+            if rejection == "missing":
+                warnings.append(f"No Sentinel-2 observation exists on {target.isoformat()}; the date is left empty rather than substituted.")
+            else:
+                warnings.append(f"Scenes on {target.isoformat()} are rejected for cloud cover above the quality limit; the date is left empty rather than substituted.")
+            return None
+        nearest = nearest_pick(target)
+        if nearest is not None:
+            substituted[target.isoformat()] = nearest.observation_time.date().isoformat()
+            reason = "no observation exists" if rejection == "missing" else "the exact scenes are cloud-rejected"
+            warnings.append(f"For {target.isoformat()} {reason}; the nearest observation {nearest.observation_time.date().isoformat()} is shown because nearest-date substitution is enabled.")
+        return nearest
+
+    selected_before = pick(before)
+    selected_after = pick(after)
     if selected_before is None or selected_after is None:
-        warnings.append("A scene is missing for one or both requested dates; comparison is incomplete.")
-    else:
-        if selected_before.observation_time.date() != before or selected_after.observation_time.date() != after:
-            warnings.append("No exact scene exists on one or both requested dates; nearest available observations are shown.")
+        warnings.append("A usable scene is missing for one or both requested dates; comparison is incomplete.")
     if selected_before is not None and selected_after is not None:
         if selected_before.collection != selected_after.collection:
             warnings.append("Collections differ; compare only with explicit user acknowledgement.")
         if selected_before.observation_time >= selected_after.observation_time:
-            warnings.append("Nearest observations are not time-ordered; interpret the pair as a misaligned comparison.")
+            warnings.append("Selected observations are not time-ordered; interpret the pair as a misaligned comparison.")
     return SceneCompare(place=catalogue.place, before=selected_before, after=selected_after, warnings=warnings, unavailable_reason=catalogue.unavailable_reason if not scenes else None)

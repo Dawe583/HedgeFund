@@ -29,7 +29,8 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
 from app import market
-from app.geospatial.catalogue import AOI, SceneCatalogue, SceneCompare, compare_scenes, get_aoi, search_scenes
+from app.geospatial.catalogue import AOI, SceneCatalogue, SceneCompare, bbox_aoi, compare_scenes_for_aoi, get_aoi, search_scenes_for_aoi
+from app.geospatial.geocode import GeocodeResult, search_places
 from app.geospatial.render import render_scene
 from app.schemas_terminal import (
     AlignedComparisonPoint,
@@ -660,15 +661,40 @@ def read_places() -> list[AOI]:
     return list(AOIS.values())
 
 
+def _resolve_geosearch_aoi(place_id: str, bbox: str | None, name: str | None) -> AOI:
+    if bbox is None:
+        return get_aoi(place_id)
+    try:
+        bounds = tuple(float(value) for value in bbox.split(","))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="bbox must be four comma-separated numbers") from exc
+    if len(bounds) != 4:
+        raise HTTPException(status_code=422, detail="bbox must be four comma-separated numbers")
+    west, south, east, north = bounds
+    if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+        raise HTTPException(status_code=422, detail="bbox bounds are out of range")
+    if (east - west) > 2 or (north - south) > 2:
+        raise HTTPException(status_code=422, detail="bbox is too wide for scene rendering")
+    label = (name or "Searched place").strip()[:80] or "Searched place"
+    return bbox_aoi("place:searched", label, "public-place", bounds, "", "")
+
+
+@router.get("/api/terminal/geospatial/geocode", response_model=GeocodeResult)
+def geocode_place(q: str = Query(..., min_length=2, max_length=120)) -> GeocodeResult:
+    return search_places(q)
+
+
 @router.get("/api/terminal/geospatial/scenes", response_model=SceneCatalogue)
 def read_scenes(
     place_id: str = "rotterdam-port",
     date_from: date = Query(...),
     date_to: date = Query(...),
+    bbox: str | None = Query(None),
+    name: str | None = Query(None),
 ) -> SceneCatalogue:
     if date_from > date_to:
         raise HTTPException(status_code=422, detail="date_from must not be later than date_to")
-    return search_scenes(place_id, date_from, date_to)
+    return search_scenes_for_aoi(_resolve_geosearch_aoi(place_id, bbox, name), date_from, date_to)
 
 
 @router.get("/api/terminal/geospatial/compare", response_model=SceneCompare)
@@ -676,10 +702,13 @@ def compare_scene_dates(
     place_id: str = "rotterdam-port",
     before: date = Query(...),
     after: date = Query(...),
+    bbox: str | None = Query(None),
+    name: str | None = Query(None),
+    allow_nearest: bool = Query(False),
 ) -> SceneCompare:
     if before > after:
         raise HTTPException(status_code=422, detail="before must not be later than after")
-    return compare_scenes(place_id, before, after)
+    return compare_scenes_for_aoi(_resolve_geosearch_aoi(place_id, bbox, name), before, after, allow_nearest)
 
 
 @router.get("/api/terminal/geospatial/render")

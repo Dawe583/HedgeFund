@@ -38,6 +38,9 @@ router = APIRouter(prefix="/api/overview", tags=["overview"])
 MAPPING_KEY = "trading_institution_id"
 
 PAPER_MARK_MAX_AGE = 600
+# The same window the paper marks are read in: a mark the desk itself would
+# refuse to act on is not a mark this report may price a book with.
+MARKED_RISK_MAX_AGE = dt.timedelta(seconds=PAPER_MARK_MAX_AGE)
 
 
 def _paper_mark(symbol: str, now: int) -> tuple[float, int] | None:
@@ -86,6 +89,31 @@ def _paper_utc(value) -> dt.datetime | None:
     return parsed.astimezone(dt.UTC) if parsed.tzinfo else parsed.replace(tzinfo=dt.UTC)
 
 
+def _desk_mark(iid: str, now: int) -> tuple[float, dt.datetime] | None:
+    """The quant store's mark for a canonical instrument, in the desk's window.
+
+    The store keys marks by the venue's own symbol ("BTC-USD"); a book names the
+    canonical instrument ID, and the settlement suffix is the whole difference.
+    No print in the window is None — never a made-up price, never zero.
+    """
+    found = _paper_mark(iid.split("-PERP.")[0], now)
+    return (found[0], dt.datetime.fromtimestamp(found[1], dt.UTC)) if found else None
+
+
+def _paper_base() -> Path:
+    return Path(os.getenv("TRADING_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data")))
+
+
+def _paper_book_paths() -> dict[str, Path]:
+    """The three local paper books, on the layout `fund_budget` also walks."""
+    base = _paper_base()
+    return {
+        "main": base / "hyperliquid-paper" / "desk.db",
+        "crypto": base.parent / "data-crypto" / "hyperliquid-paper" / "desk.db",
+        "tradflow": base.parent / "data-tradflow" / "hyperliquid-paper" / "desk.db",
+    }
+
+
 def _paper_books() -> schemas.OverviewPaper:
     """Latest marked equity and today's change from the three paper desk books.
 
@@ -93,12 +121,7 @@ def _paper_books() -> schemas.OverviewPaper:
     root (`backup.copy_paper_books` names the same three). A book that is not on
     disk is skipped, not invented. The portfolio points record realized equity;
     current marks are added separately, never to the owner's wealth ledger."""
-    base = Path(os.getenv("TRADING_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data")))
-    books = {
-        "main": base / "hyperliquid-paper" / "desk.db",
-        "crypto": base.parent / "data-crypto" / "hyperliquid-paper" / "desk.db",
-        "tradflow": base.parent / "data-tradflow" / "hyperliquid-paper" / "desk.db",
-    }
+    books = _paper_book_paths()
     out = schemas.OverviewPaper(currency=os.getenv("TRADING_PAPER_EQUITY_CURRENCY", "USD"))
     total = 0.0
     day_realized = 0.0
@@ -353,6 +376,31 @@ def get_fund_overview(db: Session = Depends(get_db)) -> schemas.OverviewFund:
         reconciliation=_reconciliation(db, equity),
         paper=_paper_books(),
     )
+
+
+@router.get("/marked-risk")
+def get_marked_risk() -> dict:
+    """Cross-book marked exposure: overlaps, stale marks and pending orders.
+
+    Read strictly read-only from the three paper books and the fund sidecar —
+    no session, no table and no file is created, and a book that is absent or
+    uninitialised is reported as unavailable with the totals left None, because
+    a missing observation is not a flat one. Shadow accounting only: nothing
+    here is an admission input, and engine equity is deliberately absent from
+    this payload — the broker statement already carries the money, so adding
+    the engine's figure would count it twice (design D13)."""
+    from trading.desk.marked_risk import cross_book_marked_risk
+
+    asof = dt.datetime.now(dt.UTC)
+    now = int(asof.timestamp())
+    report = cross_book_marked_risk(
+        _paper_book_paths(),
+        _paper_base() / "paper_admissions.db",
+        asof=asof,
+        max_age=MARKED_RISK_MAX_AGE,
+        mark=lambda iid: _desk_mark(iid, now),
+    )
+    return {**report, "currency": os.getenv("TRADING_PAPER_EQUITY_CURRENCY", "USD")}
 
 
 @router.put("/trading-account", response_model=schemas.OverviewReconciliation)

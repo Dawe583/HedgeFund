@@ -1736,6 +1736,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/overview/marked-risk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Marked Risk
+         * @description Cross-book marked exposure: overlaps, stale marks and pending orders.
+         *
+         *     Read strictly read-only from the three paper books and the fund sidecar —
+         *     no session, no table and no file is created, and a book that is absent or
+         *     uninitialised is reported as unavailable with the totals left None, because
+         *     a missing observation is not a flat one. Shadow accounting only: nothing
+         *     here is an admission input, and engine equity is deliberately absent from
+         *     this payload — the broker statement already carries the money, so adding
+         *     the engine's figure would count it twice (design D13).
+         */
+        get: operations["get_marked_risk_api_overview_marked_risk_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/overview/trading-account": {
         parameters: {
             query?: never;
@@ -13622,6 +13650,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OverviewFund"];
+                };
+            };
+        };
+    };
+    get_marked_risk_api_overview_marked_risk_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

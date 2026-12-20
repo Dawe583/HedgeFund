@@ -19,8 +19,8 @@ Usage:
         --db /path/research.db --start 2026-11-14 --end 2026-11-17 \
         --work-dir /path/work
 
-Files are cached under `--work-dir` (`filt_<date>.parquet` keeps only the
-three TradFlow markets); raw downloads are deleted after filtering unless
+Files are cached under `--work-dir` (`filt_<dex>_<date>.parquet` keeps only the
+target markets); raw downloads are deleted after filtering unless
 `--keep-raw` is passed. The Hugging Face mirror typically lags the present
 by weeks; days without a published file are skipped with a warning, because
 a silently missing day would later fail certification as an incomplete grid.
@@ -49,26 +49,26 @@ log = logging.getLogger("stage_xyz_fills_archive")
 
 TRADFLOW_SYMBOLS = ("xyz:GOLD", "xyz:SILVER", "xyz:XYZ100")
 FILL_COLUMNS = ["coin", "price", "size", "side", "timestamp", "trade_id", "crossed", "is_liquidation"]
-HF_BASE = "https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir/resolve/main/fills_perp/xyz"
+HF_RESOLVE = "https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir/resolve/main/fills_perp"
 
 
-def filter_day(day: dt.date, work_dir: Path, *, keep_raw: bool) -> tuple[str, int | None]:
-    """Download one day and reduce it to the TradFlow markets. Rows kept or None."""
+def filter_day(day: dt.date, work_dir: Path, *, keep_raw: bool, dex: str, coins: tuple[str, ...]) -> tuple[str, int | None]:
+    """Download one day and reduce it to the target markets. Rows kept or None."""
     import pyarrow.parquet as pq
 
     stamp = day.isoformat()
-    filtered = work_dir / f"filt_{stamp}.parquet"
+    filtered = work_dir / f"filt_{dex}_{stamp}.parquet"
     if filtered.exists():
         return stamp, len(pd.read_parquet(filtered))
-    raw = work_dir / f"fills_xyz_{stamp}.parquet"
-    url = f"{HF_BASE}/fills_perp_xyz_{stamp}.parquet"
+    raw = work_dir / f"fills_{dex}_{stamp}.parquet"
+    url = f"{HF_RESOLVE}/{dex}/fills_perp_{dex}_{stamp}.parquet"
     result = subprocess.run(
         ["curl", "-sfL", "-m", "600", "-o", str(raw), url], capture_output=True,
     )
     if result.returncode != 0:
         raw.unlink(missing_ok=True)
         return stamp, None
-    table = pq.read_table(raw, columns=FILL_COLUMNS, filters=[("coin", "in", list(TRADFLOW_SYMBOLS))])
+    table = pq.read_table(raw, columns=FILL_COLUMNS, filters=[("coin", "in", list(coins))])
     frame = table.to_pandas()
     frame.to_parquet(filtered)
     if not keep_raw:
@@ -115,15 +115,18 @@ async def stage(args: argparse.Namespace) -> dict:
         days.append(day)
         day += dt.timedelta(days=1)
 
-    frames: dict[str, pd.DataFrame] = {}
+    # Days stream through one at a time: on liquid markets a single filtered
+    # day is already hundreds of MB in memory, so the frames must not
+    # accumulate across the window.
+    stamps: list[str] = []
     missing = []
     for day in days:
-        stamp, rows = filter_day(day, work_dir, keep_raw=args.keep_raw)
+        stamp, rows = filter_day(day, work_dir, keep_raw=args.keep_raw, dex=args.dex, coins=tuple(args.symbols))
         if rows is None:
             log.warning("%s: archive file unavailable — day skipped (certification will fail its grid)", stamp)
             missing.append(stamp)
             continue
-        frames[stamp] = pd.read_parquet(work_dir / f"filt_{stamp}.parquet")
+        stamps.append(stamp)
         log.info("%s: %d filtered fill rows", stamp, rows)
 
     engine = make_engine(args.db)
@@ -135,22 +138,34 @@ async def stage(args: argparse.Namespace) -> dict:
         candle_start = dt.datetime.combine(start, dt.time(0), tzinfo=dt.UTC)
         candle_end = dt.datetime.combine(end + dt.timedelta(days=1), dt.time(0), tzinfo=dt.UTC)
         for symbol in args.symbols:
-            rows = await fetch_candles(symbol, "1h", start=candle_start, end=candle_end)
-            candles_by[symbol] = rows
-            upserted = upsert_candles(session, symbol, "1h", rows, venue="hyperliquid", instrument_type="perp")
-            summary.setdefault(symbol, {})["candles"] = len(rows)
-            log.info("%s: %d official candles (%d new)", symbol, len(rows), upserted)
+            for tf in args.timeframes:
+                rows = await fetch_candles(symbol, tf, start=candle_start, end=candle_end)
+                if tf == "1h":
+                    candles_by[symbol] = rows
+                upserted = upsert_candles(session, symbol, tf, rows, venue="hyperliquid", instrument_type="perp")
+                summary.setdefault(symbol, {})["candles"] = summary.get(symbol, {}).get("candles", 0) + len(rows)
+                log.info("%s %s: %d official candles (%d new)", symbol, tf, len(rows), upserted)
 
         written = 0
-        events_by: dict[str, list[dict]] = {symbol: [] for symbol in args.symbols}
-        for stamp, frame in sorted(frames.items()):
+        # Hourly signed totals accumulate per day so the event dicts — millions
+        # of rows on liquid markets — are freed after each day's upsert instead
+        # of accumulating for the whole window.
+        hourly_totals: dict[str, dict] = {symbol: {} for symbol in args.symbols}
+        for stamp in sorted(stamps):
+            frame = pd.read_parquet(work_dir / f"filt_{args.dex}_{stamp}.parquet")
             for symbol in args.symbols:
                 events = reconstruct_events(frame, symbol)
                 written += upsert_orderflow_events(
                     session, symbol, events, venue="hyperliquid", instrument_type="perp",
                 )
-                events_by[symbol].extend(events)
+                slots = hourly_totals[symbol]
+                for event in events:
+                    hour = dt.datetime.fromtimestamp(event["ts_event"] / 1e9, dt.UTC).replace(minute=0, second=0, microsecond=0, tzinfo=None)
+                    slot = slots.setdefault(hour, {"buy_volume": 0.0, "sell_volume": 0.0})
+                    key = "buy_volume" if event["side"] == "buyer" else "sell_volume"
+                    slot[key] += float(event["size"])
                 summary[symbol]["events"] = summary[symbol].get("events", 0) + len(events)
+            del frame
         log.info("staged %d reconstructed prints", written)
 
         for symbol in args.symbols:
@@ -158,12 +173,7 @@ async def stage(args: argparse.Namespace) -> dict:
             # reconciles, so signed coverage is measured rather than assumed:
             # buyer/seller volume per hour, coverage against the official
             # candle volume. Coverage below one marks missing prints.
-            hourly: dict[dt.datetime, dict] = {}
-            for event in events_by[symbol]:
-                hour = dt.datetime.fromtimestamp(event["ts_event"] / 1e9, dt.UTC).replace(minute=0, second=0, microsecond=0, tzinfo=None)
-                slot = hourly.setdefault(hour, {"buy_volume": 0.0, "sell_volume": 0.0})
-                key = "buy_volume" if event["side"] == "buyer" else "sell_volume"
-                slot[key] += float(event["size"])
+            hourly = hourly_totals[symbol]
             rows = []
             for candle in candles_by[symbol]:
                 hour = candle["open_time"].replace(tzinfo=None)
@@ -195,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--end", required=True, help="last archive day, ISO date (inclusive)")
     parser.add_argument("--work-dir", default="/tmp/hydromancer-fills", help="download/filter cache directory")
     parser.add_argument("--symbols", nargs="+", default=list(TRADFLOW_SYMBOLS))
+    parser.add_argument("--dex", default="xyz", help="archive dex directory (xyz for HIP-3 markets, hyperliquid for main-dex perps)")
+    parser.add_argument("--timeframes", nargs="+", default=["1h"], help="signal timeframes whose official candles are staged alongside the tape")
     parser.add_argument("--keep-raw", action="store_true", help="keep the unfiltered daily parquets")
     args = parser.parse_args(argv)
     if not args.db.startswith("sqlite"):

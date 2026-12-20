@@ -1089,6 +1089,87 @@ export function RailsStrip({ rails }: { rails: TradingRailsStatus }) {
 
 export const RailsStripForTest = RailsStrip;
 
+/** One reading in a bot's feed row: a small label and the value the runner
+    wrote, with "—" where it wrote nothing. */
+function FeedReading({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <span className="tnum text-[0.7rem]">
+      <span className="text-ink-faint">{label} </span>
+      <span className={tone ?? "text-ink-soft"}>{value}</span>
+    </span>
+  );
+}
+
+/** The last evaluation a strategy recorded, as the reason it passed on the
+    bar. The runner writes `{bar, reason}`; anything else reads as no reason at
+    all rather than as a word it never said. */
+function evaluationReason(evaluation: unknown): string {
+  if (!evaluation || typeof evaluation !== "object") return "";
+  const reason = (evaluation as { reason?: unknown }).reason;
+  return typeof reason === "string" ? reason.trim() : "";
+}
+
+/** Per-bot feed health, exactly as the runner last wrote it down: whether the
+    feed is stale, when the quote's own expiry falls, how many bars it missed,
+    and why the strategy last passed on a bar.
+
+    Every field is the runner's, so a bot it has not snapshotted yet prints "—"
+    rather than a healthy zero — a dead feed that looks active is the failure
+    mode this strip exists to expose. It draws nothing at all when the desk has
+    written no bot state, because an empty list under a heading would claim the
+    roster is empty rather than unread. */
+export function FeedHealthStrip({ bots }: { bots: NonNullable<TradingStatus["bots"]> }) {
+  // The clock is read as state, once per tick, so a quote that expires while
+  // the page is open says so within the tick rather than at the next read.
+  const now = useNow(15_000);
+  if (bots.length === 0) return null;
+  return (
+    <div className="mb-3">
+      <h4 className={statLabelClass}>Feed health</h4>
+      <ul aria-label="Per-bot feed health" className={cardClass + " mt-1 divide-y divide-hair"}>
+        {bots.map((bot) => {
+          // Never delivered outranks stale: a feed that has not delivered once
+          // is not a late feed, and the runner says which of the two it is.
+          const feed = bot.never_delivered
+            ? { word: "never delivered", tone: "text-down" }
+            : bot.feed_stale === true
+              ? { word: "stale", tone: "text-warn" }
+              : bot.feed_stale === false
+                ? { word: "fresh", tone: "text-up" }
+                : { word: "—", tone: "text-ink-faint" };
+          // The runner exports an expiry, not an age, so the row prints the
+          // deadline it wrote and says "expired" once that deadline has passed.
+          const iso = bot.quote_alive_until ?? "";
+          const until = iso ? new Date(iso) : null;
+          const expiry =
+            until !== null && !Number.isNaN(until.getTime())
+              ? until.getTime() <= now
+                ? { word: `expired ${fmtClock(iso)}`, tone: "text-down" }
+                : { word: `until ${fmtClock(iso)}`, tone: "text-ink-soft" }
+              : { word: "—", tone: "text-ink-faint" };
+          const missed = bot.missed_bars;
+          const reason = evaluationReason(bot.last_evaluation);
+          return (
+            <li key={bot.bot} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-1.5">
+              <span className="text-xs font-medium text-ink">{bot.bot}</span>
+              <span className="tnum text-[0.7rem] text-ink-faint">
+                {bot.symbol ?? "—"}
+                {bot.timeframe ? ` · ${bot.timeframe}` : ""}
+              </span>
+              <FeedReading label="feed" value={feed.word} tone={feed.tone} />
+              <FeedReading label="quote" value={expiry.word} tone={expiry.tone} />
+              {typeof missed === "number" && missed > 0 && (
+                <FeedReading label="missed" value={`${missed} bars`} tone="text-warn" />
+              )}
+              <FeedReading label="eval" value={reason || "—"} />
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function fmtLeverage(value: number): string {
   return `${Number.isInteger(value) ? value.toFixed(0) : value.toFixed(2).replace(/0$/, "")}x`;
 }
@@ -2729,6 +2810,7 @@ export default function Trading() {
         hint="Open positions as the desk wrote them at the fill, ages ticking. Each row's stop and target ARE the open orders — the resting protective brackets the kernel holds for the position, submitted at the entry fill. Settled round-trips below as the desk's recent evidence."
       >
         {rails !== null && <RailsStrip rails={rails} />}
+        <FeedHealthStrip bots={status?.bots ?? []} />
         {riskPolicy !== null && <RiskPolicyStrip policy={riskPolicy} />}
         {divergence !== null && <DivergenceStrip divergence={divergence} />}
         <PositionsSection

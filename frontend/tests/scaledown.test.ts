@@ -25,7 +25,10 @@ import {
   evidenceLines,
   experimentRuns,
   getScaleDownBrief,
+  getScaleDownBriefs,
   getScaleDownExperiments,
+  getScaleDownScenarios,
+  historyBehind,
   latestEvalRun,
   latestNotes,
   latestResearchRun,
@@ -126,6 +129,7 @@ const { ScaledownNotesViewForTest } = await import("../src/components/ScaledownN
 const { ScaledownAskView, ScaledownExperiments, ScaledownExperimentsView, ScaledownMemory, ScaledownMemoryView, ScaledownScenario, ScaledownScenarioView, ScaledownView } = await import(
   "../src/components/ScaledownPanel.tsx"
 );
+const { FeedHealthStrip } = await import("../src/components/Trading.tsx");
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -141,7 +145,13 @@ async function render(node: React.ReactElement): Promise<[HTMLElement, () => voi
   await act(async () => {
     root.render(node);
   });
+  // A component that ticks on an interval left mounted keeps the event loop —
+  // and the test process — alive forever, so a caller that mounts one releases
+  // it as soon as its assertions are done; cleanup-at-exit stays as backstop.
+  let released = false;
   const cleanup = () => {
+    if (released) return;
+    released = true;
     act(() => root.unmount());
     host.remove();
   };
@@ -513,6 +523,9 @@ function viewProps(over: Record<string, unknown> = {}) {
     researchRuns: noFeed,
     portfolioBrief: noFeed,
     riskBrief: noFeed,
+    portfolioBriefs: noFeed,
+    riskBriefs: noFeed,
+    scenarios: noFeed,
     experiments: noFeed,
     busy: false,
     onReload: () => {},
@@ -1251,6 +1264,7 @@ async function withPost<T>(
 const scenarioView = (over: Record<string, unknown> = {}) => ({
   shock: "",
   scenario: null,
+  history: noFeed,
   error: null,
   busy: false,
   onShock: () => {},
@@ -1289,7 +1303,7 @@ test("a scenario is asked for with the shock, and answers with the book under it
     posts,
     () => ({
       at: "2026-01-01T10:00:00Z",
-      shock_pct: -10,
+      shock_pct: -0.1,
       total_pnl: -1250.5,
       positions: [
         { symbol: "BTC", side: "long", notional: 20000, pnl: -2000 },
@@ -1301,7 +1315,7 @@ test("a scenario is asked for with the shock, and answers with the book under it
     () => runScenario(-10),
   );
 
-  assert.deepEqual(posts, [{ url: "/api/scaledown/scenario", body: { shock_pct: -10 } }]);
+  assert.deepEqual(posts, [{ url: "/api/scaledown/scenario", body: { shock_pct: -0.1 } }]);
   assert.equal(scenario.total_pnl, -1250.5);
   assert.equal(scenario.shock_pct, -10);
   assert.deepEqual(scenario.assumptions, ["beta to BTC is 1", "funding held flat"]);
@@ -1408,13 +1422,13 @@ test("a failed scenario keeps the shock and offers Retry", async () => {
 
 test("typing a shock and pressing Price asks the route and prints the projection", async () => {
   const posts: { url: string; body: unknown }[] = [];
-  const [host] = await render(React.createElement(ScaledownScenario));
+  const [host] = await render(React.createElement(ScaledownScenario, { history: noFeed }));
   const input = host.querySelector<HTMLInputElement>('input[type="number"]');
   assert.ok(input);
 
   await withPost(
     posts,
-    () => ({ at: "2026-01-01T10:00:00Z", shock_pct: -7.5, total_pnl: -410, positions: [], assumptions: [] }),
+    () => ({ at: "2026-01-01T10:00:00Z", shock_pct: -0.075, total_pnl: -410, positions: [], assumptions: [] }),
     async () => {
       await type(input, "-7.5");
       await act(async () => {
@@ -1423,7 +1437,7 @@ test("typing a shock and pressing Price asks the route and prints the projection
     },
   );
 
-  assert.deepEqual(posts, [{ url: "/api/scaledown/scenario", body: { shock_pct: -7.5 } }]);
+  assert.deepEqual(posts, [{ url: "/api/scaledown/scenario", body: { shock_pct: -0.075 } }]);
   const text = host.textContent ?? "";
   assert.match(text, /410/, "the total the route priced is printed");
   assert.match(text, /No position was in the book to price\./);
@@ -1629,4 +1643,323 @@ test("the tab carries the three new sections, and none of them can place an orde
   );
   assert.deepEqual(trading, [], "no control on this page can reach the order path");
   assert.equal(host.querySelectorAll("table").length, 0, "no table: at 480px a wide row cannot fold");
+});
+
+/* ---------------------------------------- what the desk kept, read back (P3)
+|
+|   The two P3 reads behind the forward-looking blocks: the briefs the analyst
+|   kept and the scenario runs the simulator kept. Same rule as every block
+|   above — a figure the row did not carry stays null and prints "—", a row
+|   without a stamp is not a row, and neither history draws a control. */
+
+test("the kept briefs are asked for one kind within the route's bound, and read defensively", async () => {
+  const urls: string[] = [];
+  const briefs = await withGet(
+    urls,
+    () => ({
+      items: [
+        {
+          at: "2026-01-02T10:00:00Z",
+          kind: "portfolio",
+          summary: "Long two, flat one.",
+          // The store keeps the facts as newline-joined text, not as a list.
+          evidence: "BTC 4h close\nETH 1h close",
+          model: "summarize",
+        },
+        {
+          at: "2026-01-01T10:00:00Z",
+          kind: "portfolio",
+          summary: "facts only",
+          evidence: ["a line", { title: "b line" }, null],
+          model: "evidence",
+        },
+        // A stamp is what a row cannot be read without: `clock()` over a
+        // missing one would print "—" where the record's whole order comes
+        // from, so the row is dropped rather than printed as blanks.
+        { at: "", kind: "portfolio", summary: "no stamp", evidence: [], model: "" },
+        { kind: "portfolio", summary: "no at at all" },
+        "not a row",
+      ],
+    }),
+    () => getScaleDownBriefs("portfolio", 8),
+  );
+
+  assert.deepEqual(urls, ["/api/scaledown/briefs?limit=8&kind=portfolio"]);
+  assert.equal(briefs.items.length, 2, "a row without a readable stamp is not a row");
+  assert.deepEqual(briefs.items[0].evidence, ["BTC 4h close", "ETH 1h close"]);
+  assert.deepEqual(briefs.items[1].evidence, ["a line", "b line"], "an object contributes the text it names");
+  assert.equal(briefs.items[1].model, "evidence", "who wrote the brief is printed as the backend wrote it");
+  assert.equal(briefs.items[1].summary, "facts only");
+
+  const both: string[] = [];
+  await withGet(both, () => ({ items: [] }), () => getScaleDownBriefs());
+  assert.deepEqual(both, ["/api/scaledown/briefs?limit=20"], "no kind asks for both kinds");
+
+  const capped: string[] = [];
+  await withGet(capped, () => ({ items: [] }), () => getScaleDownBriefs("risk", 9_999));
+  assert.deepEqual(capped, ["/api/scaledown/briefs?limit=50&kind=risk"], "the ceiling is the route's");
+
+  const bare: string[] = [];
+  const none = await withGet(bare, () => ({ items: null }), () => getScaleDownBriefs("risk", 8));
+  assert.deepEqual(none, { items: [] }, "a payload with no list is an empty history, not a failure");
+});
+
+test("the kept scenarios keep their nulls: a figure nobody recorded is not a zero", async () => {
+  const urls: string[] = [];
+  const scenarios = await withGet(
+    urls,
+    () => ({
+      items: [
+        {
+          at: "2026-01-02T10:00:00Z",
+          shock_pct: -0.25,
+          symbols: ["BTCUSDT", 7, ""],
+          total_pnl: -1250.5,
+          positions: [
+            { symbol: "BTC", side: "long", notional: 20000, pnl: -2000 },
+            { symbol: "SOL", side: "long", notional: null, pnl: null },
+            "not a position",
+          ],
+          assumptions: ["a line", { title: "another" }],
+        },
+        {
+          at: "2026-01-01T10:00:00Z",
+          shock_pct: null,
+          symbols: null,
+          total_pnl: null,
+          positions: "not a list",
+          assumptions: null,
+        },
+        null,
+        "not a run",
+        { shock_pct: 0.1 },
+      ],
+    }),
+    () => getScaleDownScenarios(8),
+  );
+
+  assert.deepEqual(urls, ["/api/scaledown/scenarios?limit=8"]);
+  assert.equal(scenarios.items.length, 2, "an entry that is not a run is not printed as one");
+
+  const kept = scenarios.items[0];
+  assert.equal(kept.shock_pct, -0.25, "the store keeps the fraction; the panel scales it once when printing");
+  assert.deepEqual(kept.symbols, ["BTCUSDT"], "a filter is the tickers it named, never a number");
+  assert.equal(kept.total_pnl, -1250.5);
+  assert.equal(kept.positions.length, 2);
+  assert.equal(kept.positions[1].notional, null, "a position the route did not price stays null, not zero");
+  assert.equal(kept.positions[1].pnl, null);
+  assert.deepEqual(kept.assumptions, ["a line", "another"]);
+
+  const bare = scenarios.items[1];
+  assert.equal(bare.total_pnl, null, "a total nobody recorded is null, never 0");
+  assert.equal(bare.shock_pct, null);
+  assert.equal(bare.symbols, null, "no filter is null, not an empty list");
+  assert.deepEqual(bare.positions, [], "a list the row did not carry is empty rather than invented");
+  assert.deepEqual(bare.assumptions, []);
+
+  const capped: string[] = [];
+  await withGet(capped, () => ({ items: [] }), () => getScaleDownScenarios(9_999));
+  assert.deepEqual(capped, ["/api/scaledown/scenarios?limit=50"], "the ceiling is the route's");
+});
+
+test("the history leaves out the one row the block already headlines", () => {
+  const rows = [
+    { at: "2026-01-03T10:00:00Z", summary: "newest" },
+    { at: "2026-01-02T10:00:00Z", summary: "middle" },
+    { at: "2026-01-01T10:00:00Z", summary: "oldest" },
+  ];
+  assert.deepEqual(
+    historyBehind(rows, { at: "2026-01-02T10:00:00Z" }).map((row) => row.summary),
+    ["newest", "oldest"],
+    "exactly one row leaves, and it is the headlined one",
+  );
+  assert.deepEqual(
+    historyBehind(rows, null).map((row) => row.summary),
+    ["newest", "middle", "oldest"],
+    "no headline removes nothing",
+  );
+  assert.deepEqual(
+    historyBehind(rows, { at: null }).map((row) => row.summary),
+    ["newest", "middle", "oldest"],
+    "a headline with no readable stamp cannot be matched, so nothing is hidden",
+  );
+  assert.deepEqual(historyBehind(null, { at: "2026-01-02T10:00:00Z" }), []);
+});
+
+test("a kept brief prints under its block, and a store holding only that brief is quiet", async () => {
+  const headlined = {
+    at: "2026-01-02T10:00:00Z",
+    kind: "portfolio",
+    summary: "Long two, flat one.",
+    evidence: [],
+  };
+  const kept = {
+    data: {
+      items: [
+        { at: "2026-01-02T10:00:00Z", kind: "portfolio", summary: "Long two, flat one.", evidence: [], model: "summarize" },
+        { at: "2026-01-01T10:00:00Z", kind: "portfolio", summary: "Facts only.", evidence: [], model: "evidence" },
+      ],
+    },
+    error: null,
+  };
+
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({ portfolioBrief: { data: headlined, error: null }, portfolioBriefs: kept }),
+    ),
+  );
+  const list = host.querySelector('ul[aria-label="Kept briefs"]');
+  assert.equal(list?.querySelectorAll("li").length, 1, "the brief the block prints whole is not printed again");
+  assert.match(list?.textContent ?? "", /Facts only\./);
+  assert.doesNotMatch(list?.textContent ?? "", /Long two/, "the headlined brief is not repeated as history");
+  assert.match(list?.textContent ?? "", /evidence/, "who wrote the kept brief is printed");
+  assert.equal(list?.querySelectorAll("button, input, select, form").length, 0, "history is read-only");
+
+  const [quiet] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({
+        portfolioBrief: { data: headlined, error: null },
+        portfolioBriefs: { data: { items: [kept.data.items[0]] }, error: null },
+      }),
+    ),
+  );
+  assert.equal(
+    quiet.querySelector('ul[aria-label="Kept briefs"]'),
+    null,
+    "one brief is not a history yet, so nothing is drawn under it",
+  );
+});
+
+test("a kept scenario prints its shock, total and position count, and never a control", async () => {
+  const [host] = await render(
+    React.createElement(ScaledownScenarioView, {
+      ...scenarioView(),
+      history: {
+        data: {
+          items: [
+            {
+              at: "2026-01-02T10:00:00Z",
+              shock_pct: -0.25,
+              symbols: ["BTCUSDT"],
+              total_pnl: -1250.5,
+              positions: [{ symbol: "BTC", side: "long", notional: 20000, pnl: -2000 }],
+              assumptions: [],
+            },
+            {
+              at: "2026-01-01T10:00:00Z",
+              shock_pct: 0.1,
+              symbols: null,
+              total_pnl: null,
+              positions: [],
+              assumptions: [],
+            },
+          ],
+        },
+        error: null,
+      },
+    }),
+  );
+
+  const list = host.querySelector('ul[aria-label="Kept scenarios"]');
+  assert.equal(list?.querySelectorAll("li").length, 2);
+  const text = list?.textContent ?? "";
+  assert.match(text, /25%/, "the stored fraction prints as the percentage it was asked for");
+  assert.match(text, /1[.,]250/, "the total the run came to is printed");
+  assert.match(text, /1 position/, "the count is the positions the run priced");
+  assert.match(text, /—/, "a total nobody recorded is a dash, not 0");
+  assert.match(text, /BTCUSDT/, "the filter the run was asked with is printed");
+  assert.equal(list?.querySelectorAll("button, input, select, form").length, 0, "no row can place an order");
+
+  const [none] = await render(
+    React.createElement(ScaledownScenarioView, { ...scenarioView(), history: { data: { items: [] }, error: null } }),
+  );
+  assert.equal(none.querySelector('ul[aria-label="Kept scenarios"]'), null, "an empty store draws nothing");
+});
+
+test("a failed history read is the backend's words, and cannot read as an empty store", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({ portfolioBriefs: { data: null, error: "The briefs route is down." } }),
+    ),
+  );
+  const alerts = [...host.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent);
+  assert.ok(alerts.includes("The briefs route is down."), "the failure is announced where the history would be");
+  assert.equal(host.querySelector('ul[aria-label="Kept briefs"]'), null);
+});
+
+/* ------------------------------------------- the desk's per-bot feed health
+|
+|   The Trading page's strip, mounted here because the runner's own snapshot is
+|   the one place a dead feed would otherwise look active: every field is
+|   printed as the runner wrote it, and a field it has not written is a dash. */
+
+test("a bot's feed reads as the runner wrote it, and an unwritten field is a dash", async () => {
+  const alive = new Date(Date.now() + 60_000).toISOString();
+  const expired = new Date(Date.now() - 60_000).toISOString();
+  const [host, release] = await render(
+    React.createElement(FeedHealthStrip, {
+      bots: [
+        {
+          bot: "orderflow",
+          running: true,
+          symbol: "BTCUSDT",
+          timeframe: "4h",
+          feed_stale: false,
+          never_delivered: false,
+          quote_alive_until: alive,
+          missed_bars: 0,
+          last_evaluation: { bar: "2026-01-02T10:00:00Z", reason: "signal_long" },
+        },
+        {
+          bot: "scalp",
+          running: true,
+          symbol: "ETHUSDT",
+          timeframe: "1h",
+          feed_stale: true,
+          never_delivered: false,
+          quote_alive_until: expired,
+          missed_bars: 3,
+          last_evaluation: null,
+        },
+        { bot: "cold-boot", running: false },
+      ],
+    }),
+  );
+
+  try {
+    const list = host.querySelector('ul[aria-label="Per-bot feed health"]');
+    const rows = [...(list?.querySelectorAll("li") ?? [])].map((row) => row.textContent ?? "");
+    assert.equal(rows.length, 3);
+
+    assert.match(rows[0], /fresh/, "a measured fresh feed says fresh");
+    assert.match(rows[0], /until/, "a live quote prints the deadline the runner wrote");
+    assert.match(rows[0], /signal_long/, "the last evaluation's reason is printed");
+    assert.doesNotMatch(rows[0], /missed/, "a feed that missed no bar says nothing about missing one");
+
+    assert.match(rows[1], /stale/);
+    assert.match(rows[1], /expired/, "a quote whose deadline has passed says so");
+    assert.match(rows[1], /3 bars/);
+    assert.match(rows[1], /—/, "a strategy that recorded no evaluation prints a dash");
+
+    assert.match(rows[2], /—/, "a bot the runner has not snapshotted prints dashes, never a healthy zero");
+    assert.doesNotMatch(rows[2], /fresh|stale/, "an unwritten feed is not claimed either way");
+    assert.equal(list?.querySelectorAll("button, input, select").length, 0, "the strip is read-only");
+  } finally {
+    // The strip reads a ticking clock: it is unmounted the moment the
+    // assertions are done, or its interval would keep the process alive.
+    release();
+  }
+});
+
+test("the feed strip draws nothing when the desk has written no bot state", async () => {
+  const [host, release] = await render(React.createElement(FeedHealthStrip, { bots: [] }));
+  try {
+    assert.equal(host.querySelector('ul[aria-label="Per-bot feed health"]'), null);
+    assert.equal(host.textContent, "", "an empty roster is not claimed as an empty desk");
+  } finally {
+    release();
+  }
 });

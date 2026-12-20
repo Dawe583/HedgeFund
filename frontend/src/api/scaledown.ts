@@ -758,15 +758,15 @@ export async function getScaleDownBrief(kind: ScaleDownBriefKind): Promise<Scale
 // because the route takes a body, not because it writes: nothing here reaches
 // the order path, and the reply is a projection the reader may read and drop.
 export async function runScenario(shock: number): Promise<ScaleDownScenario> {
+  // The UI takes percentage points (-50..50); the backend validates a fraction (-0.5..0.5).
   const body =
-    (await api.post<Partial<ScaleDownScenario>>("/api/scaledown/scenario", { shock_pct: shock }))
+    (await api.post<Partial<ScaleDownScenario>>("/api/scaledown/scenario", { shock_pct: shock / 100 }))
       .data ?? {};
   const positions = Array.isArray(body.positions) ? body.positions : [];
+  const echoed = numberOrNull(body.shock_pct);
   return {
     at: typeof body.at === "string" ? body.at : "",
-    // The route echoes the shock it priced; the one asked for stands in when it
-    // does not, because that is the shock the reader is reading the figures as.
-    shock_pct: numberOrNull(body.shock_pct) ?? shock,
+    shock_pct: echoed === null ? shock : echoed * 100,
     total_pnl: numberOrNull(body.total_pnl),
     positions: positions
       .map(scenarioPosition)
@@ -807,4 +807,145 @@ export async function runResearch(question: string): Promise<ScaleDownResearchRu
 // list afterwards, which is where the new run is printed from.
 export async function runExperiment(): Promise<void> {
   await api.post("/api/scaledown/experiment", {});
+}
+
+/* ------------------------------------------- what the desk kept, read back
+|
+|   Two reads that turn the forward-looking surfaces above into a record: the
+|   briefs the analyst kept (`/briefs`) and the scenario runs the simulator
+|   kept (`/scenarios`), both newest first, both bounded by the page.
+|
+|   Each is the history of a question the panel can ask again, so the rule is
+|   the one every block above keeps: a figure the row did not carry is null and
+|   prints "—", a list it did not carry is empty and prints nothing, and a row
+|   with no readable stamp is not a row — it would otherwise print as a line of
+|   blanks in the middle of the record. */
+
+/** One kept brief, as GET /api/scaledown/briefs sends it. `model` says which
+    writer produced the summary: "summarize" when the model answered, and
+    "evidence" when it answered nothing and the facts stand in for it. */
+export interface ScaleDownBriefRow {
+  at: string;
+  kind: string;
+  summary: string;
+  evidence: string[];
+  model: string;
+}
+
+/** GET /api/scaledown/briefs — the briefs the analyst kept, NEWEST FIRST. */
+export interface ScaleDownBriefs {
+  items: ScaleDownBriefRow[];
+}
+
+/** One kept scenario run, as GET /api/scaledown/scenarios sends it.
+
+    `shock_pct` is stored as the FRACTION of notional the run was asked for,
+    not as a percentage: the module's own bound is `MIN_SHOCK = -0.5`, so
+    −0.25 is a quarter down. The panel scales it once when it prints it; it is
+    never silently read as a percent here.
+
+    `symbols` is the filter the run was asked with, or null for the whole
+    book — null and an empty list are different asks, and neither is a count. */
+export interface ScaleDownScenarioRun {
+  at: string;
+  shock_pct: number | null;
+  symbols: string[] | null;
+  total_pnl: number | null;
+  positions: ScaleDownScenarioPosition[];
+  assumptions: string[];
+}
+
+/** GET /api/scaledown/scenarios — the scenario runs the simulator kept,
+    NEWEST FIRST. */
+export interface ScaleDownScenarios {
+  items: ScaleDownScenarioRun[];
+}
+
+/** One brief row as the wire sent it, or null when it is not one. The stamp is
+    the field a row cannot be read without: `clock()` over a missing one would
+    print "—" where the record's whole order comes from. */
+function briefRow(raw: unknown): ScaleDownBriefRow | null {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  if (typeof row.at !== "string" || !row.at.trim()) return null;
+  return {
+    at: row.at,
+    kind: typeof row.kind === "string" ? row.kind : "",
+    summary: typeof row.summary === "string" ? row.summary : "",
+    // The route stores the facts as newline-joined text; a row that kept them
+    // as a list reads the same way, and one that kept neither cites nothing.
+    evidence: evidenceLines(row.evidence),
+    model: typeof row.model === "string" ? row.model : "",
+  };
+}
+
+/** One kept scenario as the wire sent it, or null when it is not one. A
+    `positions` list it did not carry is empty rather than invented, and every
+    figure it did not carry stays null. */
+function scenarioRun(raw: unknown): ScaleDownScenarioRun | null {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  if (typeof row.at !== "string" || !row.at.trim()) return null;
+  const positions = Array.isArray(row.positions) ? row.positions : [];
+  return {
+    at: row.at,
+    shock_pct: numberOrNull(row.shock_pct),
+    symbols: Array.isArray(row.symbols)
+      ? row.symbols.filter((symbol): symbol is string => typeof symbol === "string" && symbol.trim() !== "")
+      : null,
+    total_pnl: numberOrNull(row.total_pnl),
+    positions: positions
+      .map(scenarioPosition)
+      .filter((position): position is ScaleDownScenarioPosition => position !== null),
+    assumptions: evidenceLines(row.assumptions),
+  };
+}
+
+// GET /api/scaledown/briefs — the kept briefs, optionally of one kind. The
+// route bounds `limit` to 1..50 and caps `kind` at 20 characters, so the page
+// asks within both rather than sending a query it would have to refuse.
+export async function getScaleDownBriefs(
+  kind?: ScaleDownBriefKind,
+  limit = 20,
+): Promise<ScaleDownBriefs> {
+  const query = `/api/scaledown/briefs?limit=${boundedLimit(limit, 50)}`;
+  const body =
+    (await api.get<{ items?: unknown }>(kind ? `${query}&kind=${kind}` : query)).data ?? {};
+  const items = Array.isArray(body.items) ? body.items : [];
+  return {
+    items: items.map(briefRow).filter((row): row is ScaleDownBriefRow => row !== null),
+  };
+}
+
+// GET /api/scaledown/scenarios — the kept scenario runs, newest first. Same
+// page bound as the briefs: 1..50 is the route's, and the page's is smaller.
+export async function getScaleDownScenarios(limit = 20): Promise<ScaleDownScenarios> {
+  const body =
+    (
+      await api.get<{ items?: unknown }>(
+        `/api/scaledown/scenarios?limit=${boundedLimit(limit, 50)}`,
+      )
+    ).data ?? {};
+  const items = Array.isArray(body.items) ? body.items : [];
+  return {
+    items: items.map(scenarioRun).filter((run): run is ScaleDownScenarioRun => run !== null),
+  };
+}
+
+/** A kept row list with the one the block already headlines taken out, newest
+    first — so a brief the panel prints whole is not printed again as history.
+
+    Exactly ONE entry leaves, like every history above: two rows that share a
+    stamp are two readings, and the second stays. A headline with no readable
+    stamp removes nothing, because it cannot be matched and a guess would hide
+    a row it never stood for. */
+export function historyBehind<T extends { at: string }>(
+  items: readonly T[] | null | undefined,
+  headline: { at?: string | null } | null | undefined,
+): T[] {
+  const rows = newestFirst(items ?? []);
+  const at = typeof headline?.at === "string" ? headline.at.trim() : "";
+  if (!at) return rows;
+  const match = rows.find((row) => row.at === at) ?? null;
+  return withoutHeadline(rows, match, (row) => row.at === at);
 }

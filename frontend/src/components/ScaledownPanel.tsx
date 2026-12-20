@@ -7,6 +7,7 @@ import {
   experimentRuns,
   getScaleDownAlerts,
   getScaleDownBrief,
+  getScaleDownBriefs,
   getScaleDownDigest,
   getScaleDownEval,
   getScaleDownEvents,
@@ -16,8 +17,10 @@ import {
   getScaleDownPostmortems,
   getScaleDownResearch,
   getScaleDownResearchRuns,
+  getScaleDownScenarios,
   getScaleDownStatus,
   getScaleDownTasks,
+  historyBehind,
   latestEvalRun,
   latestNotes,
   latestResearchRun,
@@ -35,6 +38,7 @@ import {
   type ScaleDownAlerts,
   type ScaleDownAsk,
   type ScaleDownBrief,
+  type ScaleDownBriefs,
   type ScaleDownBudget,
   type ScaleDownDigest,
   type ScaleDownEval,
@@ -47,6 +51,7 @@ import {
   type ScaleDownResearch,
   type ScaleDownResearchRuns,
   type ScaleDownScenario,
+  type ScaleDownScenarios,
   type ScaleDownStatus,
   type ScaleDownTasks,
 } from "../api/scaledown";
@@ -68,11 +73,13 @@ import { linkOf } from "./webSources";
    The three forward-looking surfaces sit above all of them, because they are
    what a reader opens the tab for: the two briefs the desk writes about the
    book, one scenario priced under a shock they type in, and the experiments
-   it has scored. Read-only apart from four boxes: the calls leave from the
-   backend's gateway, and the only controls here re-read the page, send a
-   question to a route that writes nothing, search an index, or ask for one
-   more experiment to be scored. None of them can place an order, and no card
-   here draws a button that could.
+   it has scored. Under each brief and under the scenario sit the rows the desk
+   KEPT of them — the read-back, newest first, quiet until there is more than
+   the one the block already prints. Read-only apart from four boxes: the calls
+   leave from the backend's gateway, and the only controls here re-read the
+   page, send a question to a route that writes nothing, search an index, or
+   ask for one more experiment to be scored. None of them can place an order,
+   and no card here draws a button that could.
 
    Laid out for the Pi's 480×320 kiosk as well as a desk monitor: figures in a
    wrapping band, everything else in stacked rows. There is no table anywhere
@@ -109,6 +116,14 @@ const RESEARCH_RUN_LIMIT = 10;
 /* Ten experiment runs is a variant sweep, not a log: the block answers "which
    variant scored best lately", and the eleventh row would not change it. */
 const EXPERIMENT_LIMIT = 10;
+
+/* The read-back under each brief and under the scenario: how many kept rows
+   the page prints. The gateway writes a brief on every poll it answers, so the
+   store holds far more than a page can read — this is the page's bound, and
+   the rest stay on the backend rather than being filtered out of a page that
+   never received them. */
+const BRIEF_HISTORY_LIMIT = 8;
+const SCENARIO_HISTORY_LIMIT = 8;
 
 /* A search of the desk's notes returns ten at most: the tail of a keyword
    search is not what a reader on a 480px screen came for. */
@@ -1060,16 +1075,111 @@ function BriefRows({ brief }: { brief: ScaleDownBrief }) {
   );
 }
 
+/** The briefs the desk has kept, under the one it headlines: a stamp, who
+    wrote it, and the first lines of what it said. The row the block already
+    prints whole is taken out, so the same reading is never printed twice.
+
+    Quiet when the store holds nothing but that one brief — a first brief is
+    not a history yet, and a heading over an empty list would be a promise the
+    panel cannot keep. A failed read keeps the page's rule and says so in the
+    backend's words, because silence would read as "nothing was kept". */
+function BriefHistory({ feed, headline }: { feed: Feed<ScaleDownBriefs>; headline: ScaleDownBrief | null }) {
+  if (feed.error) {
+    return (
+      <p role="alert" className="mt-2 text-xs text-down">
+        {feed.error}
+      </p>
+    );
+  }
+  const rows = historyBehind(feed.data?.items ?? [], headline);
+  if (rows.length === 0) return null;
+  return (
+    <div className="mt-2 border-t border-hair pt-2">
+      <p className={statLabelClass}>Kept briefs</p>
+      <ul aria-label="Kept briefs" className="mt-1 divide-y divide-hair">
+        {rows.map((row, i) => (
+          <li key={`${row.at}-${i}`} className="py-1 first:pt-0 last:pb-0">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+              <span className="tnum text-xs text-ink-faint">{clock(row.at)}</span>
+              <span className="tnum text-xs text-ink-soft">{row.model || "—"}</span>
+            </div>
+            <p className="mt-0.5 line-clamp-2 max-w-[76ch] break-words text-xs text-ink-soft">
+              {row.summary.trim() || "—"}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** A scenario's shock as the page prints it: the sign is part of the fact, so
     it is printed rather than left to the word "shock" beside it. */
 function shockWords(shock: number | null | undefined): string {
   return typeof shock === "number" && Number.isFinite(shock) ? `${signed.format(shock)}%` : "—";
 }
 
+/** A KEPT scenario's shock, printed as the percentage it was asked for. The
+    store keeps the fraction of notional (`scenario.MIN_SHOCK` is −0.5, i.e.
+    −50%), so a kept row is scaled once here rather than printed as a fraction
+    a reader would read as a percent. The route's own ±0.5 bound is the ±50%
+    the box above accepts, which is why the two blocks agree. */
+function storedShockWords(shock: number | null | undefined): string {
+  return typeof shock === "number" && Number.isFinite(shock) ? shockWords(shock * 100) : "—";
+}
+
 /** A position's notional, and "—" when the route priced none. Unsigned on
     purpose: the notional is a size, and its direction is the `side` beside it. */
 function notionalWords(notional: number | null | undefined): string {
   return typeof notional === "number" && Number.isFinite(notional) ? usd.format(notional) : "—";
+}
+
+/** The scenario runs the desk has kept, under the one this page just priced:
+    when it was run, the shock it assumed, what it came to, and how many
+    positions it priced. The run the card above is already showing is taken
+    out, so one projection is never printed twice.
+
+    Quiet when the store holds nothing else, and never a control: these are
+    projections the desk wrote down, and no row here can place an order. */
+function ScenarioHistory({
+  feed,
+  headline,
+}: {
+  feed: Feed<ScaleDownScenarios>;
+  headline: ScaleDownScenario | null;
+}) {
+  if (feed.error) {
+    return (
+      <p role="alert" className="mt-2 text-xs text-down">
+        {feed.error}
+      </p>
+    );
+  }
+  const rows = historyBehind(feed.data?.items ?? [], headline);
+  if (rows.length === 0) return null;
+  return (
+    <div className="mt-2 border-t border-hair pt-2">
+      <p className={statLabelClass}>Kept scenarios</p>
+      <ul aria-label="Kept scenarios" className="mt-1 divide-y divide-hair">
+        {rows.map((row, i) => (
+          <li
+            key={`${row.at}-${i}`}
+            className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1 first:pt-0 last:pb-0"
+          >
+            <span className="tnum text-xs text-ink-faint">{clock(row.at)}</span>
+            <span className="tnum text-xs text-ink-soft">{storedShockWords(row.shock_pct)}</span>
+            <span className={"tnum text-xs font-medium " + tone(row.total_pnl)}>
+              {pnlWords(row.total_pnl)}
+            </span>
+            <span className="tnum text-xs text-ink-faint">{plural(row.positions.length, "position")}</span>
+            {row.symbols && row.symbols.length > 0 && (
+              <span className="break-all text-xs text-ink-faint">{row.symbols.join(", ")}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 /** The scenario: one shock typed in, the book re-priced under it, and what the
@@ -1090,6 +1200,7 @@ function notionalWords(notional: number | null | undefined): string {
 export function ScaledownScenarioView({
   shock,
   scenario,
+  history,
   error,
   busy,
   onShock,
@@ -1100,6 +1211,10 @@ export function ScaledownScenarioView({
       fight them. */
   shock: string;
   scenario: ScaleDownScenario | null;
+  /** The runs the simulator kept, read with the rest of the page. Read-only:
+      the list under the card says what the desk has already priced, and no row
+      of it can ask for anything. */
+  history: Feed<ScaleDownScenarios>;
   error: string | null;
   busy: boolean;
   onShock: (shock: string) => void;
@@ -1228,14 +1343,20 @@ export function ScaledownScenarioView({
           )}
         </div>
       )}
+
+      {/* The desk's own record of what it has priced, under the projection this
+          page just asked for. Read-only and quiet when there is nothing else. */}
+      <ScenarioHistory feed={history} headline={scenario} />
     </form>
   );
 }
 
 /** The scenario with its own state: the shock survives a refusal, and a new
     price replaces the one before it so the card never shows two projections of
-    two different shocks at once. */
-export function ScaledownScenario() {
+    two different shocks at once. The kept runs come from the page's own read,
+    so a price that just answered is printed once — in the card, not again in
+    the history under it. */
+export function ScaledownScenario({ history }: { history: Feed<ScaleDownScenarios> }) {
   const [shock, setShock] = useState("");
   const [scenario, setScenario] = useState<ScaleDownScenario | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1262,6 +1383,7 @@ export function ScaledownScenario() {
     <ScaledownScenarioView
       shock={shock}
       scenario={scenario}
+      history={history}
       error={error}
       busy={busy}
       onShock={setShock}
@@ -1413,6 +1535,9 @@ export function ScaledownView({
   researchRuns,
   portfolioBrief,
   riskBrief,
+  portfolioBriefs,
+  riskBriefs,
+  scenarios,
   experiments,
   busy,
   onReload,
@@ -1447,6 +1572,14 @@ export function ScaledownView({
      question, and holds its own state. */
   portfolioBrief: Feed<ScaleDownBrief>;
   riskBrief: Feed<ScaleDownBrief>;
+  /* What the desk KEPT of those two questions: one read per kind, so each
+     brief's history is that kind's last page and not a mixed page cut in two —
+     a store of risk briefs must not empty the portfolio list. */
+  portfolioBriefs: Feed<ScaleDownBriefs>;
+  riskBriefs: Feed<ScaleDownBriefs>;
+  /* The scenario runs the simulator kept. The block's own card holds the one
+     this reader just priced; this is everything else it has priced before. */
+  scenarios: Feed<ScaleDownScenarios>;
   experiments: Feed<ScaleDownExperiments>;
   busy: boolean;
   onReload: () => void;
@@ -1564,6 +1697,7 @@ export function ScaledownView({
             {feedBody(portfolioBrief, (data) => (
               <BriefRows brief={data} />
             ))}
+            <BriefHistory feed={portfolioBriefs} headline={portfolioBrief.data} />
           </Block>
 
           <Block
@@ -1577,6 +1711,7 @@ export function ScaledownView({
             {feedBody(riskBrief, (data) => (
               <BriefRows brief={data} />
             ))}
+            <BriefHistory feed={riskBriefs} headline={riskBrief.data} />
           </Block>
         </div>
 
@@ -1584,7 +1719,7 @@ export function ScaledownView({
             than about the desk. It writes nothing: the reply is a projection the
             reader may read and drop. */}
         <Block title="Scenario">
-          <ScaledownScenario />
+          <ScaledownScenario history={scenarios} />
         </Block>
 
         {/* The one control here that asks the backend to write a row — a score,
@@ -1950,6 +2085,9 @@ export function ScaledownPanel() {
   const [researchRuns, setResearchRuns] = useState<Feed<ScaleDownResearchRuns>>({ data: null, error: null });
   const [portfolioBrief, setPortfolioBrief] = useState<Feed<ScaleDownBrief>>({ data: null, error: null });
   const [riskBrief, setRiskBrief] = useState<Feed<ScaleDownBrief>>({ data: null, error: null });
+  const [portfolioBriefs, setPortfolioBriefs] = useState<Feed<ScaleDownBriefs>>({ data: null, error: null });
+  const [riskBriefs, setRiskBriefs] = useState<Feed<ScaleDownBriefs>>({ data: null, error: null });
+  const [scenarios, setScenarios] = useState<Feed<ScaleDownScenarios>>({ data: null, error: null });
   const [experiments, setExperiments] = useState<Feed<ScaleDownExperiments>>({ data: null, error: null });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -1962,22 +2100,26 @@ export function ScaledownPanel() {
     let alive = true;
 
     async function read(first: boolean) {
-      const [s, m, t, r, d, e, p, v, a, f, u, pb, rb, x] = await Promise.allSettled([
-        getScaleDownStatus(),
-        getScaleDownMetrics(),
-        getScaleDownTasks(TASK_LIMIT),
-        getScaleDownResearch(),
-        getScaleDownDigest(),
-        getScaleDownEvents(EVENT_LIMIT),
-        getScaleDownPostmortems(POSTMORTEM_LIMIT),
-        getScaleDownEval(),
-        getScaleDownAlerts(ALERT_LIMIT),
-        getScaleDownFilings(FILING_LIMIT),
-        getScaleDownResearchRuns(RESEARCH_RUN_LIMIT),
-        getScaleDownBrief("portfolio"),
-        getScaleDownBrief("risk"),
-        getScaleDownExperiments(EXPERIMENT_LIMIT),
-      ]);
+      const [s, m, t, r, d, e, p, v, a, f, u, pb, rb, pbs, rbs, sc, x] =
+        await Promise.allSettled([
+          getScaleDownStatus(),
+          getScaleDownMetrics(),
+          getScaleDownTasks(TASK_LIMIT),
+          getScaleDownResearch(),
+          getScaleDownDigest(),
+          getScaleDownEvents(EVENT_LIMIT),
+          getScaleDownPostmortems(POSTMORTEM_LIMIT),
+          getScaleDownEval(),
+          getScaleDownAlerts(ALERT_LIMIT),
+          getScaleDownFilings(FILING_LIMIT),
+          getScaleDownResearchRuns(RESEARCH_RUN_LIMIT),
+          getScaleDownBrief("portfolio"),
+          getScaleDownBrief("risk"),
+          getScaleDownBriefs("portfolio", BRIEF_HISTORY_LIMIT),
+          getScaleDownBriefs("risk", BRIEF_HISTORY_LIMIT),
+          getScaleDownScenarios(SCENARIO_HISTORY_LIMIT),
+          getScaleDownExperiments(EXPERIMENT_LIMIT),
+        ]);
       if (!alive) return;
       if (s.status === "fulfilled") {
         setStatus(s.value);
@@ -2012,6 +2154,9 @@ export function ScaledownPanel() {
       setResearchRuns(feed(u, "Could not load ScaleDown research runs."));
       setPortfolioBrief(feed(pb, "Could not load the portfolio brief."));
       setRiskBrief(feed(rb, "Could not load the risk brief."));
+      setPortfolioBriefs(feed(pbs, "Could not load the kept portfolio briefs."));
+      setRiskBriefs(feed(rbs, "Could not load the kept risk briefs."));
+      setScenarios(feed(sc, "Could not load the kept scenarios."));
       setExperiments(feed(x, "Could not load the ScaleDown experiments."));
       setAt(new Date());
       if (first) setLoading(false);
@@ -2047,6 +2192,9 @@ export function ScaledownPanel() {
       researchRuns={researchRuns}
       portfolioBrief={portfolioBrief}
       riskBrief={riskBrief}
+      portfolioBriefs={portfolioBriefs}
+      riskBriefs={riskBriefs}
+      scenarios={scenarios}
       experiments={experiments}
       busy={busy}
       onReload={() => {

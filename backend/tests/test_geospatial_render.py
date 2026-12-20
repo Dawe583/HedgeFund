@@ -36,3 +36,17 @@ def test_partial_scene_coverage_is_not_stretched(monkeypatch):
     assert image.getpixel((0, 0)) == (0, 0, 0)
     assert image.getpixel((15, 10))[0] > 80
 
+
+def test_scene_classification_uses_nearest_classes_and_palette(monkeypatch):
+    array = np.full((1, 10, 10), 4, dtype=np.uint8)
+    array[:, :, 5:] = 6
+    memfile = memory_raster(monkeypatch, array, Affine(0.01, 0, 4.3, 0, -0.01, 52.0))
+
+    payload = render.render_scene("scene", "scl", (4.3, 51.8, 4.6, 52.0), 30, 20)
+    image = Image.open(io.BytesIO(payload)).convert("RGB")
+
+    memfile.close()
+    left = image.getpixel((2, 5))
+    right = image.getpixel((7, 5))
+    assert left[1] > 100 and left[0] < 80
+    assert right[2] > 100 and right[0] < 80

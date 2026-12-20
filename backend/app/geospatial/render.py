@@ -39,22 +39,40 @@ def render_scene(item_id: str, asset_key: str, bbox: tuple[float, float, float, 
                 array = source.read(
                     out_shape=(min(source.count, 3), height, width),
                     window=window,
-                    resampling=Resampling.bilinear,
+                    resampling=Resampling.nearest if asset_key == "scl" else Resampling.bilinear,
                     boundless=True,
                     fill_value=0,
                 )
     except (rasterio.errors.RasterioIOError, ValueError) as exc:
         raise RuntimeError("Scene pixels are unavailable") from exc
-    if array.shape[0] == 1:
-        array = np.repeat(array, 3, axis=0)
-    elif array.shape[0] == 2:
-        array = np.concatenate([array, array[:1]], axis=0)
-    rgb = np.moveaxis(array[:3], 0, -1)
-    if np.issubdtype(rgb.dtype, np.integer):
-        info = np.iinfo(rgb.dtype)
-        rgb = np.clip((rgb.astype(np.float32) - info.min) / max(info.max - info.min, 1) * 255, 0, 255).astype(np.uint8)
+    if asset_key == "scl":
+        palette = np.array([
+            [0, 0, 0],
+            [255, 0, 0],
+            [70, 70, 70],
+            [100, 60, 20],
+            [0, 150, 0],
+            [180, 150, 80],
+            [0, 0, 160],
+            [160, 160, 160],
+            [210, 210, 210],
+            [245, 245, 245],
+            [190, 220, 255],
+            [255, 255, 255],
+        ], dtype=np.uint8)
+        classes = np.clip(array[0].astype(np.int16), 0, len(palette) - 1)
+        rgb = palette[classes]
     else:
-        rgb = np.clip(rgb * 255, 0, 255).astype(np.uint8)
+        if array.shape[0] == 1:
+            array = np.repeat(array, 3, axis=0)
+        elif array.shape[0] == 2:
+            array = np.concatenate([array, array[:1]], axis=0)
+        rgb = np.moveaxis(array[:3], 0, -1)
+        if np.issubdtype(rgb.dtype, np.integer):
+            info = np.iinfo(rgb.dtype)
+            rgb = np.clip((rgb.astype(np.float32) - info.min) / max(info.max - info.min, 1) * 255, 0, 255).astype(np.uint8)
+        else:
+            rgb = np.clip(rgb * 255, 0, 255).astype(np.uint8)
     output = io.BytesIO()
     Image.fromarray(rgb, mode="RGB").save(output, format="JPEG", quality=88, optimize=True)
     return output.getvalue()

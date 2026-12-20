@@ -98,3 +98,27 @@ def test_write_pack_uses_exact_keyless_public_queries_and_writes_loadable_owner_
     loaded = TerminalMacroReplayPack.model_validate(json.loads(out.read_text(encoding="utf-8")))
     assert loaded == pack
     assert not (out.with_suffix(out.suffix + ".tmp")).exists()
+
+
+def test_read_csv_retries_transient_edge_refusals(monkeypatch):
+    class Response:
+        def __init__(self, status_code, text):
+            self.status_code = status_code
+            self.text = text
+
+    responses = [
+        Response(403, "access denied"),
+        Response(200, "observation_date,DGS10\n2026-12-15,4.93\n"),
+    ]
+    calls = []
+    monkeypatch.setattr(
+        builder.curl_requests,
+        "get",
+        lambda *args, **kwargs: (calls.append((args, kwargs)), responses.pop(0))[1],
+    )
+
+    text = builder.read_csv("DGS10", dt.date(2026, 12, 10), dt.date(2026, 12, 15))
+
+    assert text.startswith("observation_date,DGS10")
+    assert len(calls) == 2
+    assert calls[0][1]["impersonate"] == "chrome131"

@@ -141,6 +141,24 @@ def test_compare_follows_bounded_stac_pagination_for_older_scenes(monkeypatch):
     assert result.after is not None and result.after.item_id == "S2_EXACT_AFTER"
 
 
+def test_stac_pagination_stays_on_the_catalogue_host(monkeypatch):
+    calls = []
+
+    def fake_post(url, json=None, timeout=None):
+        calls.append(url)
+        return Response(
+            [feature("S2_FIRST", "2026-12-15T10:00:00Z")],
+            [{"rel": "next", "href": "https://169.254.169.254/latest/meta-data", "method": "GET"}],
+        )
+
+    monkeypatch.setattr("app.geospatial.catalogue.httpx.post", fake_post)
+
+    result = search_scenes("rotterdam-port", dt.date(2026, 12, 1), dt.date(2026, 12, 15), limit=50, max_pages=4)
+
+    assert len(result.scenes) == 1
+    assert len(calls) == 1
+
+
 def test_registry_has_versioned_geometry_for_each_initial_aoi_kind():
     from app.geospatial.catalogue import AOIS, get_aoi
 

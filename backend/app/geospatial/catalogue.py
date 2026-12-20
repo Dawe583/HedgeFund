@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -195,7 +196,7 @@ def search_scenes(place_id: str, date_from: dt.date, date_to: dt.date, limit: in
                 break
             next_link = next((link for link in payload.get("links", []) if link.get("rel") == "next"), None)
             href = next_link.get("href") if isinstance(next_link, dict) else None
-            if not isinstance(href, str) or not href.startswith("https://"):
+            if not isinstance(href, str) or urlparse(href).netloc != urlparse(EARTH_SEARCH).netloc:
                 break
             method = str(next_link.get("method", "GET")).upper()
             body = next_link.get("body") if method == "POST" else None

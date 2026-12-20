@@ -32,6 +32,7 @@ from app import market
 from app.geospatial.catalogue import AOI, SceneCatalogue, SceneCompare, bbox_aoi, compare_scenes_for_aoi, get_aoi, search_scenes_for_aoi
 from app.geospatial.geocode import GeocodeResult, search_places
 from app.geospatial.render import render_scene
+from app.terminal_scene_market import SceneMarketLink, build_scene_market_link
 from app.schemas_terminal import (
     AlignedComparisonPoint,
     AlignedComparisonSeries,
@@ -709,6 +710,50 @@ def compare_scene_dates(
     if before > after:
         raise HTTPException(status_code=422, detail="before must not be later than after")
     return compare_scenes_for_aoi(_resolve_geosearch_aoi(place_id, bbox, name), before, after, allow_nearest)
+
+
+@router.get("/api/terminal/geospatial/market-link", response_model=SceneMarketLink)
+def link_scene_to_market(
+    item_id: str = Query(min_length=1, max_length=160),
+    symbol: str = Query(min_length=1, max_length=80),
+    place_id: str = "rotterdam-port",
+    date_from: date = Query(...),
+    date_to: date = Query(...),
+    bbox: str | None = Query(None),
+    name: str | None = Query(None),
+    window_days: int = Query(5, ge=1, le=14),
+) -> SceneMarketLink:
+    """Join a verified public catalog scene to sourced market bars, leaving gaps unknown."""
+    if date_from > date_to:
+        raise HTTPException(status_code=422, detail="date_from must not be later than date_to")
+    aoi = _resolve_geosearch_aoi(place_id, bbox, name)
+    catalogue = search_scenes_for_aoi(aoi, date_from, date_to)
+    scene = next((item for item in catalogue.scenes if item.item_id == item_id), None)
+    if scene is None:
+        detail = catalogue.unavailable_reason or "The selected scene is absent from the public catalog read for this place and date range."
+        raise HTTPException(status_code=404, detail=detail)
+
+    universe_instruments, universe_bar_series, market_error = load_universe()
+    resolution = resolve_instrument(universe_instruments, symbol)
+    if resolution.status != "resolved" or resolution.instrument is None:
+        raise_market_replay_unavailable(market_error, [symbol])
+        raise HTTPException(status_code=422, detail=f"Unresolved instrument spelling: {symbol}")
+    instrument_id = resolution.instrument.instrument_id
+    series = next((item for item in universe_bar_series if item.instrument_id == instrument_id), None)
+    if series is None:
+        raise HTTPException(status_code=422, detail=f"No sourced bar series for {symbol}")
+
+    endpoint = "terminal://t2/scene-market-link"
+    parameters = {
+        "item_id": item_id,
+        "symbol": symbol,
+        "place_id": place_id,
+        "date_from": date_from.isoformat(),
+        "date_to": date_to.isoformat(),
+        "window_days": window_days,
+        "market_replay": replay_pack_name(load_real_replay()),
+    }
+    return build_scene_market_link(scene, resolution, series, window_days, endpoint, parameters)
 
 
 @router.get("/api/terminal/geospatial/render")

@@ -57,7 +57,7 @@ def read_csv(series_id: str, start: dt.date, end: dt.date) -> str:
     # FRED's public CSV is keyless, but its edge often refuses Python TLS
     # fingerprints from cloud egress; use the browser-compatible binding already
     # pulled in by yfinance rather than adding a credentialed API path.
-    response = curl_requests.get(fred_url(series_id, start, end), impersonate="chrome", timeout=20)
+    response = curl_requests.get(fred_url(series_id, start, end), impersonate="chrome131", timeout=20)
     if response.status_code != 200:
         raise ValueError(f"FRED returned HTTP {response.status_code} for {series_id}")
     text = response.text

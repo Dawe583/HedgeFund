@@ -63,7 +63,7 @@ function SatellitePanel() {
   useEffect(() => { getPlaces().then(setPlaces).catch(() => setError("The AOI registry is unavailable.")); }, []);
   useEffect(() => { setSelected(null); setComparison(null); }, [placeId]);
   useEffect(() => { void load(); }, [load]);
-  const compare = () => compareScenes(placeId, beforeDate, afterDate).then(setComparison).catch(() => setError("Comparison is unavailable."));
+  const compare = () => compareScenes(placeId, beforeDate, afterDate).then((result) => { setComparison(result); setError(null); }).catch(() => setError("Comparison is unavailable."));
   return <Panel title="Satellite evidence" note="Sentinel-2 · Earth Search v1">
     <div className="flex flex-wrap gap-2 border-b border-hair px-3 py-2 text-xs">
       <label>Place <select aria-label="Satellite place" className={inputClass + " ml-1 py-1 text-xs"} value={placeId} onChange={(e) => setPlaceId(e.target.value)}>{places.map((item) => <option key={item.place_id} value={item.place_id}>{item.name}</option>)}</select></label>

@@ -15,14 +15,20 @@ export interface SceneRecord {
 export interface SceneCatalogue { place: GeoPlace; date_from: string; date_to: string; scenes: SceneRecord[]; unavailable_reason: string | null }
 export interface SceneCompare { place: SceneCatalogue["place"]; before: SceneRecord | null; after: SceneRecord | null; warnings: string[]; unavailable_reason: string | null }
 
+export interface PlaceMatch { name: string; display_name: string; place_type: string; bbox: [number, number, number, number]; licence: string }
+export interface GeocodeResult { query: string; results: PlaceMatch[]; unavailable_reason: string | null }
+
 export function getPlaces() {
   return api.get<GeoPlace[]>("/api/terminal/geospatial/places").then((r) => r.data);
 }
-export function getScenes(placeId: string, dateFrom: string, dateTo: string) {
-  return api.get<SceneCatalogue>("/api/terminal/geospatial/scenes", { params: { place_id: placeId, date_from: dateFrom, date_to: dateTo } }).then((r) => r.data);
+export function geocodePlaces(query: string) {
+  return api.get<GeocodeResult>("/api/terminal/geospatial/geocode", { params: { q: query } }).then((r) => r.data);
 }
-export function compareScenes(placeId: string, before: string, after: string) {
-  return api.get<SceneCompare>("/api/terminal/geospatial/compare", { params: { place_id: placeId, before, after } }).then((r) => r.data);
+export function getScenes(placeId: string, dateFrom: string, dateTo: string, bbox?: [number, number, number, number], name?: string) {
+  return api.get<SceneCatalogue>("/api/terminal/geospatial/scenes", { params: { place_id: placeId, date_from: dateFrom, date_to: dateTo, ...(bbox ? { bbox: bbox.join(","), name } : {}) } }).then((r) => r.data);
+}
+export function compareScenes(placeId: string, before: string, after: string, bbox?: [number, number, number, number], name?: string, allowNearest = false) {
+  return api.get<SceneCompare>("/api/terminal/geospatial/compare", { params: { place_id: placeId, before, after, allow_nearest: allowNearest, ...(bbox ? { bbox: bbox.join(","), name } : {}) } }).then((r) => r.data);
 }
 export function sceneImage(itemId: string, assetKey = "visual", bbox: [number, number, number, number] = [4.3, 51.8, 4.6, 52.0]) {
   return `/api/terminal/geospatial/render?item_id=${encodeURIComponent(itemId)}&asset_key=${assetKey}&bbox=${bbox.join(",")}`;

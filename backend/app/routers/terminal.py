@@ -113,11 +113,14 @@ def _build_replay_cache(path: Path, builder) -> None:
     with _REPLAY_BUILD_LOCK:
         if path.exists():
             return
+        retry_after, cached_error = _REPLAY_BUILD_RETRY_AFTER.get(key, (0.0, ""))
+        if time.monotonic() < retry_after:
+            raise ReplayBuildError(cached_error)
         try:
             builder(path)
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
-            _REPLAY_BUILD_RETRY_AFTER[key] = (now + REPLAY_BUILD_RETRY_SECONDS, error)
+            _REPLAY_BUILD_RETRY_AFTER[key] = (time.monotonic() + REPLAY_BUILD_RETRY_SECONDS, error)
             raise ReplayBuildError(error) from exc
         _REPLAY_BUILD_RETRY_AFTER.pop(key, None)
 

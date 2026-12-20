@@ -231,6 +231,18 @@ def compare_scenes_for_aoi(aoi: AOI, before: dt.date, after: dt.date, allow_near
         max_pages=4,
     )
     scenes = sorted(catalogue.scenes, key=lambda item: item.observation_time)
+    hit_cap = len(catalogue.scenes) >= 200
+
+    def fill_exact(target: dt.date) -> None:
+        """When the wide window hit the scene cap, older dates may be truncated away;
+        confirm a missing exact date with a narrow targeted search."""
+        if not hit_cap or any(scene.observation_time.date() == target for scene in scenes):
+            return
+        narrow = search_scenes_for_aoi(aoi, target, target + dt.timedelta(days=1), limit=50, max_pages=2)
+        for scene in narrow.scenes:
+            if scene.observation_time.date() == target and all(scene.item_id != existing.item_id for existing in scenes):
+                scenes.append(scene)
+        scenes.sort(key=lambda item: item.observation_time)
 
     def low_cloud(scene: SceneRecord) -> bool:
         return scene.cloud_fraction is not None and scene.cloud_fraction < COMPARISON_CLOUD_LIMIT
@@ -247,10 +259,10 @@ def compare_scenes_for_aoi(aoi: AOI, before: dt.date, after: dt.date, allow_near
     def nearest_pick(target: dt.date) -> SceneRecord | None:
         if not scenes:
             return None
-        def score(scene: SceneRecord) -> float:
+        def score(scene: SceneRecord) -> tuple[int, float]:
             distance = abs((scene.observation_time.date() - target).days)
             cloud = scene.cloud_fraction if scene.cloud_fraction is not None else 1.0
-            return distance * 2 + cloud * 20
+            return (distance, cloud)
         usable = [scene for scene in scenes if low_cloud(scene)]
         return min(usable or scenes, key=score)
 
@@ -258,6 +270,7 @@ def compare_scenes_for_aoi(aoi: AOI, before: dt.date, after: dt.date, allow_near
     substituted: dict[str, str] = {}
 
     def pick(target: dt.date) -> SceneRecord | None:
+        fill_exact(target)
         scene, rejection = exact_pick(target)
         if scene is not None:
             return scene

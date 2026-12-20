@@ -223,3 +223,37 @@ def test_compare_for_transient_aoi(monkeypatch):
 
     assert result.before is not None and result.after is not None
     assert result.before.observation_time < result.after.observation_time
+
+
+def test_nearest_pick_prefers_closer_scene_over_clearer_scene(monkeypatch):
+    features = [
+        feature("S2_CLOSE_CLOUDY", "2026-11-02T10:00:00Z", 40.0),
+        feature("S2_FAR_CLEAR", "2026-11-20T10:00:00Z", 1.0),
+    ]
+    patch_search(monkeypatch, features, [])
+
+    result = compare_scenes("rotterdam-port", dt.date(2026, 11, 1), dt.date(2026, 11, 1), allow_nearest=True)
+
+    assert result.before is not None and result.before.item_id == "S2_CLOSE_CLOUDY"
+
+
+def test_compare_confirms_missing_date_when_window_hits_scene_cap(monkeypatch):
+    import app.geospatial.catalogue as catalogue_module
+
+    capped = [feature(f"S2_FILL_{index}", "2026-12-10T10:00:00Z", 5.0) for index in range(200)]
+    exact = feature("S2_EXACT_NOV", "2026-11-05T10:00:00Z", 5.0)
+    calls = []
+
+    def fake_post(url, json=None, timeout=None):
+        calls.append(json)
+        if len(calls) == 1:
+            return Response(capped)
+        return Response([exact])
+
+    monkeypatch.setattr(catalogue_module.httpx, "post", fake_post)
+
+    result = compare_scenes("rotterdam-port", dt.date(2026, 11, 5), dt.date(2026, 12, 10))
+
+    assert len(calls) == 2
+    assert result.before is not None and result.before.item_id == "S2_EXACT_NOV"
+    assert result.after is not None and result.after.observation_time.date() == dt.date(2026, 12, 10)

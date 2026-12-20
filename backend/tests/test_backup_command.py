@@ -44,11 +44,6 @@ def _rows(path: Path) -> list[tuple]:
 def source(tmp_path, monkeypatch) -> Path:
     db = tmp_path / "live.db"
     _make_db(db)
-    # The backup contract is a WAL database (design hedge-fund-os.md §3).
-    # In rollback mode this nonstop commit loop measures lock starvation,
-    # not the consistency property pinned here.
-    with closing(sqlite3.connect(db)) as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
     monkeypatch.setattr(database, "DATABASE_URL", f"sqlite:///{db}")
     return db
 
@@ -80,6 +75,10 @@ def test_what_lands_is_one_commits_state_not_a_smear(source, tmp_path):
     # A writer committing row after row while the copy runs: the copy is a
     # state some commit left, so its rows are a prefix of the writer's — every
     # id the writer wrote in one order, never a mixture the file never held.
+    # WAL is the deployment contract (design hedge-fund-os.md §3); rollback
+    # mode makes this nonstop commit loop measure lock starvation instead.
+    with closing(sqlite3.connect(source)) as conn:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
     stop = threading.Event()
 
     def writer():

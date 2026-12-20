@@ -195,12 +195,36 @@ def test_public_macro_replay_outage_is_not_an_invalid_selection(client, tmp_path
     history = client.get("/api/terminal/macro/history", params={"series": "DGS10"})
     comparison = client.get(
         "/api/terminal/comparison",
-        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "macro": "DGS10"},
+        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "macro": "DGS10,DGS2"},
+    )
+    mixed = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "macro": "DGS10,SYNTHPOLICY"},
+    )
+    unknown = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "macro": "NOPE"},
     )
     synthetic = client.get("/api/terminal/macro/history", params={"series": "SYNTHPOLICY"})
 
     assert history.status_code == 503
     assert "fred offline" in history.json()["detail"]
-    assert comparison.status_code == 503
-    assert "fred offline" in comparison.json()["detail"]
+    assert comparison.status_code == 200
+    body = comparison.json()
+    assert len(body["series"]) == 2
+    assert body["macro_histories"] == []
+    assert len(body["unavailable_macro_series"]) == 2
+    assert [item["query"] for item in body["unavailable_macro_series"]] == ["DGS10", "DGS2"]
+    unavailable = body["unavailable_macro_series"][0]
+    assert unavailable["query"] == "DGS10"
+    assert unavailable["provider"] == "fred"
+    assert "fred offline" in unavailable["detail"]
+    assert unavailable["provenance"]["access_tier"] == "public"
+
+    assert mixed.status_code == 200
+    mixed_body = mixed.json()
+    assert [item["series"]["provider_series_id"] for item in mixed_body["macro_histories"]] == ["SYNTHPOLICY"]
+    assert [item["query"] for item in mixed_body["unavailable_macro_series"]] == ["DGS10"]
+    assert unknown.status_code == 422
+    assert "Unresolved macro series" in unknown.json()["detail"]
     assert synthetic.status_code == 200

@@ -45,6 +45,7 @@ from app.schemas_terminal import (
     MacroHistory,
     MacroObservation,
     MacroSeries,
+    MacroSeriesUnavailable,
     ProviderSymbol,
     TERMINAL_CONTRACT_VERSION,
     TerminalBarSeries,
@@ -390,6 +391,30 @@ def build_macro_history(
         requested_start_time=start_time,
         requested_end_time=end_time,
         provenance=macro_history_provenance(series, points, endpoint, parameters),
+    )
+
+
+def build_unavailable_macro_series(
+    query: str,
+    error: ReplayBuildError,
+    endpoint: str,
+    parameters: dict,
+) -> MacroSeriesUnavailable:
+    now = dt.datetime.now(dt.timezone.utc)
+    return MacroSeriesUnavailable(
+        schema_version=TERMINAL_CONTRACT_VERSION,
+        query=query,
+        provider="fred",
+        detail=str(error),
+        provenance=TerminalProvenance(
+            source="terminal-macro-availability",
+            provider="fred",
+            license="unknown",
+            access_tier="public",
+            query=TerminalQuery(endpoint=endpoint, parameters=parameters),
+            ingestion_time=now,
+            first_known_time=now,
+        ),
     )
 
 
@@ -854,18 +879,12 @@ def read_terminal_comparison(
 
     macro_histories: list[MacroHistory] = []
     macro_series_inputs: list[MacroSeries] = []
+    unavailable_macro_series: list[MacroSeriesUnavailable] = []
     if macro:
         macro_spellings = split_spellings(macro)
         if len(macro_spellings) > 2:
             raise HTTPException(status_code=422, detail="A comparison accepts at most two macro series.")
         all_macro_series, macro_observations, macro_error = load_macro_universe()
-        raise_macro_replay_unavailable(macro_error, macro_spellings)
-        resolved_macro: list[MacroSeries] = []
-        for spelling in macro_spellings:
-            item = resolve_macro_series_or_422(all_macro_series, spelling)
-            if item.series_id not in {existing.series_id for existing in resolved_macro}:
-                resolved_macro.append(item)
-        macro_series_inputs = resolved_macro
         macro_endpoint = "terminal://t1/comparison-macro"
         macro_parameters = {
             "series": macro,
@@ -874,6 +893,17 @@ def read_terminal_comparison(
             "fixture_pack": "terminal-t0-v1",
             "macro_replay": replay_pack_name(load_macro_replay()),
         }
+        resolved_macro: list[MacroSeries] = []
+        for spelling in macro_spellings:
+            if macro_error is not None and is_public_macro_replay_spelling(spelling):
+                unavailable_macro_series.append(
+                    build_unavailable_macro_series(spelling, macro_error, macro_endpoint, macro_parameters)
+                )
+                continue
+            item = resolve_macro_series_or_422(all_macro_series, spelling)
+            if item.series_id not in {existing.series_id for existing in resolved_macro}:
+                resolved_macro.append(item)
+        macro_series_inputs = resolved_macro
         macro_histories = [
             build_macro_history(item, macro_observations, bar_times[0], bar_times[-1], macro_endpoint, macro_parameters)
             for item in resolved_macro
@@ -915,4 +945,5 @@ def read_terminal_comparison(
         series=aligned,
         provenance=provenance,
         macro_histories=macro_histories,
+        unavailable_macro_series=unavailable_macro_series,
     )

@@ -54,6 +54,25 @@ def test_bucket_averages_days_not_pooled_members():
     assert report["quantiles"][2]["mean_gross_return"] == pytest.approx(0.10)
 
 
+def test_a_zero_offset_zone_is_the_utc_grid_whatever_its_label():
+    """Etc/UTC keys the same instants as "UTC"; the check is the offset, not the name."""
+    scores, opens = _panels()
+    scores.index = scores.index.tz_convert("Etc/UTC")
+    opens.index = opens.index.tz_convert("Etc/UTC")
+    report = summarize_quantiles(scores, opens, holding_days=1, quantiles=2)
+    assert report["signal_days"] == 3
+    assert report["last_exit_day"] == "2025-10-24"
+    assert report["quantiles"][2]["mean_gross_return"] == pytest.approx(0.2 / 3)
+
+
+def test_a_nonzero_offset_zone_is_not_a_utc_grid():
+    scores, opens = _panels()
+    scores.index = scores.index.tz_convert("Europe/Prague")
+    opens.index = opens.index.tz_convert("Europe/Prague")
+    with pytest.raises(ValueError, match="UTC"):
+        summarize_quantiles(scores, opens, holding_days=1, quantiles=2)
+
+
 def test_rejects_coverage_gaps_and_phase_b_exit():
     scores, opens = _panels()
     with pytest.raises(ValueError, match="complete"):

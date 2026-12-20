@@ -9,8 +9,10 @@ gateway gets one with no key, which answers None rather than calling out.
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
+from contextlib import closing
 
 import httpx
 import pytest
@@ -20,7 +22,7 @@ from scaledown import gateway as gateway_mod
 from scaledown import ratelimit
 from scaledown.cache import Cache
 from scaledown.cache import key as cache_key
-from scaledown.metrics import Metrics
+from scaledown.metrics import Metrics, quality_by_model
 
 
 @pytest.fixture(autouse=True)
@@ -210,6 +212,145 @@ def test_recent_is_newest_first_bounded_and_carries_no_payload(tmp_path):
         "at", "model", "latency_ms", "ok", "cache_hit",
         "tokens", "tokens_estimated", "estimated_usd", "error",
     }
+
+
+# --- Quality beside the cost ------------------------------------------------
+
+
+@pytest.fixture
+def ops_files(tmp_path, monkeypatch):
+    """The two files `quality_by_model` reads, both the test's own: the call
+    log at the path the gateway is configured with, and the ops file."""
+    gateway_db = tmp_path / "gateway.db"
+    monkeypatch.setenv("SCALEDOWN_GATEWAY_DB", str(gateway_db))
+    return gateway_db, tmp_path / "ops.db"
+
+
+def _ops_db(path, *, evals=(), experiments=(), tables=("evals", "prompt_experiments")):
+    """A scratch ops file with the tables a test needs, holding its rows.
+
+    The two statements are the eval loop's and the prompt lab's own schema
+    (`scaledown_eval.ensure`, `prompt_lab.ensure`); the join reads columns,
+    not the writers, so the file can be built here without running them.
+    """
+    with closing(sqlite3.connect(path)) as conn, conn:
+        if "evals" in tables:
+            conn.execute(
+                "CREATE TABLE evals (id INTEGER PRIMARY KEY, day TEXT NOT NULL,"
+                " model TEXT NOT NULL, case_id TEXT NOT NULL, schema_ok INTEGER NOT NULL,"
+                " exact_ok INTEGER NOT NULL, score REAL NOT NULL, detail TEXT NOT NULL,"
+                " created_at TEXT NOT NULL, UNIQUE(day, model, case_id))"
+            )
+        if "prompt_experiments" in tables:
+            conn.execute(
+                "CREATE TABLE prompt_experiments (id INTEGER PRIMARY KEY,"
+                " created_at TEXT NOT NULL, variant TEXT NOT NULL, model TEXT NOT NULL,"
+                " score REAL NOT NULL, cases INTEGER NOT NULL, schema_n INTEGER NOT NULL,"
+                " exact_n INTEGER NOT NULL, detail TEXT NOT NULL)"
+            )
+        for model, case_id, schema_ok, exact_ok, score in evals:
+            conn.execute(
+                "INSERT INTO evals (day, model, case_id, schema_ok, exact_ok, score,"
+                " detail, created_at) VALUES ('2026-12-20', ?, ?, ?, ?, ?, '',"
+                " '2026-12-20T00:00:00+00:00')",
+                (model, case_id, schema_ok, exact_ok, score),
+            )
+        for variant, model, score, cases in experiments:
+            conn.execute(
+                "INSERT INTO prompt_experiments (created_at, variant, model, score,"
+                " cases, schema_n, exact_n, detail) VALUES"
+                " ('2026-12-20T00:00:00+00:00', ?, ?, ?, ?, 0, 0, '[]')",
+                (variant, model, score, cases),
+            )
+    return path
+
+
+def test_quality_sits_beside_the_cost_and_the_latency(ops_files):
+    """One row per model: what it cost, how fast it answered, how well it
+    scored, and what a prompt variant came to — the join the report is for."""
+    gateway_db, ops_db = ops_files
+    metrics = Metrics(gateway_db)
+    metrics.record(model="classify", latency_ms=10.0, ok=True, cache_hit=False, tokens=40, cost_usd=0.001)
+    metrics.record(model="classify", latency_ms=30.0, ok=True, cache_hit=True, tokens=10)
+    metrics.record(model="classify", latency_ms=50.0, ok=False, cache_hit=False, error="http_500")
+    metrics.record(model="summarize", latency_ms=5.0, ok=True, cache_hit=False, tokens=20)
+    _ops_db(
+        ops_db,
+        evals=[
+            ("classify", "a", 1, 1, 1.0),
+            ("classify", "b", 1, 0, 0.5),
+            ("summarize", "c", 0, 0, 0.0),
+        ],
+        experiments=[("terse", "summarize+extract", 0.75, 4)],
+    )
+
+    models = {row["model"]: row for row in quality_by_model(ops_db)["models"]}
+
+    assert models["classify"]["calls"] == 3
+    assert models["classify"]["errors"] == 1
+    assert models["classify"]["cache_hits"] == 1
+    assert models["classify"]["tokens"] == 50
+    assert models["classify"]["estimated_usd"] == 0.001
+    assert models["classify"]["latency_ms"] == {"p50": 30.0, "p95": 50.0}
+    assert models["classify"]["quality"] == {
+        "score": 0.75, "cases": 2, "schema_ok": 2, "exact_ok": 1,
+    }
+    # A measured zero is a score; a model nobody experimented on has none.
+    assert models["summarize"]["quality"] == {
+        "score": 0.0, "cases": 1, "schema_ok": 0, "exact_ok": 0,
+    }
+    assert models["summarize"]["experiments"] == {"runs": 1, "score": 0.75}
+    assert models["classify"]["experiments"] is None
+
+
+def test_a_missing_ops_file_is_no_scores_and_no_file(ops_files):
+    """A report may not create what it reads: nothing measured is `models: []`,
+    not a zero per model the desk has not asked about."""
+    _, ops_db = ops_files
+
+    assert quality_by_model(ops_db) == {"models": []}
+    assert not ops_db.exists(), "a read-only report created the file it read"
+
+
+def test_a_table_that_is_not_there_is_unknown_not_zero(ops_files):
+    """The prompt lab may never have run. Its absence is None, not 0.0 — a
+    zero would read as a measured score of nothing."""
+    gateway_db, ops_db = ops_files
+    Metrics(gateway_db).record(model="extract", latency_ms=1.0, ok=True, cache_hit=False)
+    _ops_db(ops_db, evals=[("extract", "a", 1, 1, 0.5)], tables=("evals",))
+
+    row = quality_by_model(ops_db)["models"][0]
+
+    assert row["model"] == "extract"
+    assert row["experiments"] is None
+    assert row["quality"]["score"] == 0.5
+
+
+def test_a_model_the_call_log_never_saw_has_no_calls(ops_files):
+    """Scored but never called is a different answer from free and fast."""
+    _, ops_db = ops_files
+    _ops_db(ops_db, evals=[("summarize", "a", 1, 1, 1.0)], tables=("evals",))
+
+    row = quality_by_model(ops_db)["models"][0]
+
+    assert row["model"] == "summarize"
+    assert row["calls"] is None
+    assert row["tokens"] is None
+    assert row["estimated_usd"] is None
+    assert row["latency_ms"] == {"p50": None, "p95": None}
+    assert row["quality"]["score"] == 1.0
+
+
+def test_the_quality_reading_writes_nothing(ops_files):
+    """`mode=ro` is the guarantee: neither file is touched by being read."""
+    gateway_db, ops_db = ops_files
+    Metrics(gateway_db).record(model="classify", latency_ms=2.0, ok=True, cache_hit=False)
+    _ops_db(ops_db, evals=[("classify", "a", 1, 1, 1.0)], tables=("evals",))
+    before = (gateway_db.read_bytes(), ops_db.read_bytes())
+
+    quality_by_model(ops_db)
+
+    assert (gateway_db.read_bytes(), ops_db.read_bytes()) == before
 
 
 # --- The budget -------------------------------------------------------------

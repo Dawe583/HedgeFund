@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import sqlite3
+from datetime import timedelta
 from importlib.metadata import version
 from pathlib import Path
 
@@ -25,8 +26,16 @@ def summarize_quantiles(
         raise ValueError("need at least two distinct assets per quantile")
     if holding_days < 1 or len(scores) < 2:
         raise ValueError("need at least two signal days and a positive holding period")
-    if not isinstance(scores.index, pd.DatetimeIndex) or str(scores.index.tz) != "UTC" or scores.index.hasnans:
+    # UTC is an offset, not a label: Etc/UTC and datetime.timezone.utc key the
+    # same instants as "UTC", while a nonzero offset (Europe/Prague) does not
+    if (not isinstance(scores.index, pd.DatetimeIndex) or scores.index.hasnans
+            or scores.index[0].utcoffset() != timedelta(0)):
         raise ValueError("scores must cover a complete daily UTC grid")
+    # The grids below are compared against a UTC index, and the same instant
+    # under another zero-offset label is not an equal index: normalise first.
+    scores = scores.tz_convert("UTC")
+    if isinstance(opens.index, pd.DatetimeIndex) and opens.index.tz is not None:
+        opens = opens.tz_convert("UTC")
     first, last = scores.index[0], scores.index[-1]
     exit_day = last + pd.Timedelta(days=holding_days + 1)
     if exit_day >= OOS_SPLIT:

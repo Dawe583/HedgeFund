@@ -253,6 +253,177 @@ def test_compaction_leaves_the_cache_markers_inside_the_history(monkeypatch):
     assert len(kept) <= 4, "Anthropic refuses a request with more than four markers"
 
 
+# --- 1b. The compaction itself, without a conversation -----------------------
+#
+# The tests above drive `compact_history` the way the app does, through
+# `chat._messages`. These drive it directly, because the properties it promises
+# are properties of the list it returns: the head verbatim, the tail verbatim,
+# a cut that never lands inside a call and its results, and the very same list
+# when there is nothing to do — asserted by identity, which is the only way to
+# say "untouched" rather than "equal".
+
+
+def _wire_turns(count: int) -> list[dict]:
+    """`count` question/answer pairs in the wire shape `chat._wire` gives."""
+    turns: list[dict] = []
+    for n in range(count):
+        turns.append({"role": "user", "content": f"question {n}"})
+        turns.append({"role": "assistant", "content": f"answer {n}"})
+    return turns
+
+
+def _call(call_id: str) -> dict:
+    """An assistant turn that ended on a tool call, as the wire carries it."""
+    return {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [{"id": call_id, "function": {"name": "read_analysis", "arguments": "{}"}}],
+    }
+
+
+def _result(call_id: str, body: str) -> dict:
+    return {"role": "tool", "tool_call_id": call_id, "content": body}
+
+
+def _compacted(monkeypatch, messages: list[dict], summary: str = "Earlier: many things.", **bounds):
+    """`compact_history` over a fake summarizer, and what it was asked."""
+    _with_key(monkeypatch)
+    seen: list[str] = []
+
+    def fake(text: str, *, max_tokens: int = 1000) -> str:
+        seen.append(text)
+        return summary
+
+    monkeypatch.setattr(scaledown_client, "summarize", fake)
+    return scaledown_chat.compact_history(messages, **bounds), seen
+
+
+def test_compaction_keeps_the_head_and_the_newest_turns_word_for_word(monkeypatch):
+    """The bounds are the promise: two messages of head, one note, and no more
+    than `KEEP_RECENT` of the tail — with the head and the tail unchanged."""
+    messages = _wire_turns(30)
+
+    built, _ = _compacted(monkeypatch, messages)
+
+    assert built[:2] == messages[:2], "the picture and its acknowledgement are never touched"
+    assert built[2]["role"] == "user"
+    assert built[2]["content"].startswith("THE APP'S NOTE, NOT THE READER'S.")
+    assert "Earlier: many things." in built[2]["content"]
+    assert built[3:] == messages[-scaledown_chat.KEEP_RECENT :]
+    assert len(built) == 2 + 1 + scaledown_chat.KEEP_RECENT
+
+
+def test_the_summariser_sees_the_older_turns_and_nothing_else(monkeypatch):
+    """Not the head (the picture is already large and is not summarised into
+    itself) and not the tail (which travels verbatim, so summarising it would
+    say everything twice)."""
+    messages = _wire_turns(30)
+
+    _, seen = _compacted(monkeypatch, messages)
+
+    assert seen[0].startswith(scaledown_chat.SUMMARY_PROMPT)
+    assert "question 1" in seen[0] and "answer 24" in seen[0]
+    assert "question 25" not in seen[0], "the tail is not summarised"
+    assert "question 0" not in seen[0], "the head is not summarised"
+
+
+@pytest.mark.parametrize("count", [0, 1, 20])
+def test_a_history_inside_the_bound_is_the_same_list_and_no_call(monkeypatch, count):
+    """At or below `COMPACT_AFTER` there is nothing to save and no call to pay
+    for. Identity, not equality: the caller keeps the list it built."""
+    messages = _wire_turns(count)
+    _with_key(monkeypatch)
+    monkeypatch.setattr(scaledown_client, "summarize", _refuse("summarize", raised=AssertionError))
+
+    assert scaledown_chat.compact_history(messages) is messages
+
+
+def test_without_a_key_the_list_is_the_one_it_was_given(monkeypatch):
+    """The path the app had before ScaleDown existed, asserted by identity."""
+    messages = _wire_turns(30)
+    monkeypatch.setattr(scaledown_client, "summarize", _refuse("summarize", raised=AssertionError))
+
+    assert scaledown_chat.compact_history(messages) is messages
+
+
+def test_a_summary_that_did_not_come_back_is_the_same_list(monkeypatch):
+    """None is the client's answer for a failure and for a missing key alike,
+    and both land here: the history unchanged, not a note with nothing in it."""
+    messages = _wire_turns(30)
+    _with_key(monkeypatch)
+    monkeypatch.setattr(scaledown_client, "summarize", lambda text, **kw: None)
+
+    assert scaledown_chat.compact_history(messages) is messages
+
+
+def test_the_cut_never_lands_between_a_call_and_its_result(monkeypatch):
+    """A tool result whose call was summarised away is a request the API
+    refuses, so the cut moves back to the turn that made the call."""
+    messages = _wire_turns(30)
+    messages[49] = _call("call_49")
+    messages[50] = _result("call_49", '{"ok": true}')
+    naive = len(messages) - scaledown_chat.KEEP_RECENT
+    assert messages[naive]["role"] == "tool", "a cut at the bound alone would split the pair"
+
+    built, _ = _compacted(monkeypatch, messages)
+
+    assert built[3:] == messages[49:], "the pair travels whole, at the head of the tail"
+    assert built[3] == messages[49] and built[4] == messages[50]
+    assert "call_49" in _call_ids(built)
+
+
+def test_a_card_still_waiting_for_the_reader_moves_the_cut_back(monkeypatch):
+    """A pending card is ACTIVE: the model must know what it proposed and has
+    not heard back about, so it is never summarised away."""
+    messages = _wire_turns(30)
+    messages[20] = _call("card_20")
+    messages[21] = _result("card_20", '{"outcome": "pending"}')
+
+    built, seen = _compacted(monkeypatch, messages)
+
+    assert built[3:] == messages[20:], "the cut moved back to the turn that drew the card"
+    assert "card_20" in _call_ids(built)
+    assert "card_20" not in seen[0], "a waiting card is not summarised"
+
+
+def test_a_settled_card_is_summarised_with_its_outcome(monkeypatch):
+    """A card the reader answered long ago is older than the tail, and the
+    summary is told what became of it — a later answer must not re-propose it."""
+    messages = _wire_turns(30)
+    messages[20] = _call("card_20")
+    messages[21] = _result("card_20", '{"outcome": "confirmed"}')
+
+    built, seen = _compacted(monkeypatch, messages)
+
+    assert built[3:] == messages[-scaledown_chat.KEEP_RECENT :]
+    assert "card_20" not in _call_ids(built)
+    assert "confirmed" in seen[0]
+
+
+def test_the_bounds_are_the_callers_not_the_module_constants(monkeypatch):
+    """`chat._messages` passes the head it built; a caller with another shape
+    passes another head. The bounds are honoured as given."""
+    messages = _wire_turns(30)
+
+    built, _ = _compacted(monkeypatch, messages, head=4, keep_recent=4, compact_after=20)
+
+    assert built[:4] == messages[:4]
+    assert built[5:] == messages[-4:]
+    assert len(built) == 4 + 1 + 4
+
+
+def test_a_long_tool_result_is_clipped_in_the_summary_not_dropped(monkeypatch):
+    """The summary is written from this text alone, so a long result travels
+    clipped with an ellipsis rather than vanishing from the record."""
+    messages = _wire_turns(30)
+    messages[5] = _result("call_5", "x" * (scaledown_chat.RENDERED_TOOL_LIMIT + 500))
+
+    _, seen = _compacted(monkeypatch, messages)
+
+    assert "x" * scaledown_chat.RENDERED_TOOL_LIMIT + " …" in seen[0]
+    assert "x" * (scaledown_chat.RENDERED_TOOL_LIMIT + 1) not in seen[0]
+
+
 # --- 2. The intent hint -------------------------------------------------------
 
 

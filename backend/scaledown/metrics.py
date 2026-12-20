@@ -7,6 +7,10 @@ dashboard, and a question about a portfolio is not the dashboard's business.
 
 `error` is a short code (`http_500`, `transport`, `circuit_open`, …), never a
 message: an exception string can carry a URL or a response body.
+
+What the log cannot say on its own is whether a model is any good, so
+`quality_by_model` reads the eval rows beside it — both files through a
+`mode=ro` connection, because a report is not a writer.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import math
+import os
 import pathlib
 import sqlite3
 import threading
@@ -255,3 +260,124 @@ class Metrics:
             }
             for at, model, latency_ms, ok, cache_hit, tokens, tokens_estimated, cost_usd, error in rows
         ]
+
+
+# --- Quality beside the cost --------------------------------------------------
+
+
+def _ro_rows(path: pathlib.Path, sql: str) -> list[tuple] | None:
+    """Rows from `path` through a connection that cannot write, or None.
+
+    `mode=ro` is the guarantee and not a convention: SQLite itself refuses to
+    create a missing file or change a row on this handle, so a report can never
+    be the reason a store exists. A file without the table is None as well —
+    an absent table is "not measured", which is a different answer from a zero.
+    """
+    if not path.is_file():
+        return None
+    try:
+        connection = sqlite3.connect(
+            f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0
+        )
+    except sqlite3.Error:
+        return None
+    try:
+        return connection.execute(sql).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        connection.close()
+
+
+def _calls_db() -> pathlib.Path:
+    """The file the call log is written to, named the way `gateway.from_env` names it."""
+    return pathlib.Path(os.environ.get("SCALEDOWN_GATEWAY_DB") or DEFAULT_DB)
+
+
+def quality_by_model(ops_db: pathlib.Path | str) -> dict[str, Any]:
+    """Each model's calls, spend and latency beside its eval scores.
+
+    The calls come from the gateway's log (`SCALEDOWN_GATEWAY_DB`, or
+    `store.DEFAULT_DB`) and the scores from `ops_db` — the file the eval loop
+    and the prompt lab write. Both are read `mode=ro`, and a table that is not
+    there is None rather than a zero: this is a report, and a report that
+    invents a score is worse than one that says it does not know.
+    """
+    ops = pathlib.Path(ops_db)
+    calls: dict[str, dict[str, Any]] = {}
+    latencies: dict[str, list[float]] = {}
+    for model, latency_ms, ok, cache_hit, tokens, cost_usd in _ro_rows(
+        _calls_db(),
+        "SELECT model, latency_ms, ok, cache_hit, tokens, cost_usd FROM calls",
+    ) or ():
+        entry = calls.setdefault(
+            model,
+            {"calls": 0, "errors": 0, "cache_hits": 0, "tokens": 0, "estimated_usd": 0.0},
+        )
+        entry["calls"] += 1
+        entry["errors"] += 0 if ok else 1
+        entry["cache_hits"] += 1 if cache_hit else 0
+        entry["tokens"] += int(tokens)
+        entry["estimated_usd"] = round(entry["estimated_usd"] + float(cost_usd), 6)
+        latencies.setdefault(model, []).append(float(latency_ms))
+
+    scored: dict[str, dict[str, Any]] = {}
+    for model, score, schema_ok, exact_ok in _ro_rows(
+        ops, "SELECT model, score, schema_ok, exact_ok FROM evals"
+    ) or ():
+        entry = scored.setdefault(
+            model, {"cases": 0, "schema_ok": 0, "exact_ok": 0, "_scores": []}
+        )
+        entry["cases"] += 1
+        entry["schema_ok"] += 1 if schema_ok else 0
+        entry["exact_ok"] += 1 if exact_ok else 0
+        entry["_scores"].append(float(score))
+
+    tried: dict[str, dict[str, Any]] = {}
+    for models_run, score in _ro_rows(
+        ops, "SELECT model, score FROM prompt_experiments"
+    ) or ():
+        # A prompt-lab run names every model it scored, joined ("summarize+
+        # extract"), because one variant is scored over the whole golden set:
+        # the run's score is a score for each model it asked.
+        for model in (name for name in str(models_run or "").split("+") if name):
+            entry = tried.setdefault(model, {"runs": 0, "_scores": []})
+            entry["runs"] += 1
+            entry["_scores"].append(float(score))
+
+    models = []
+    for model in sorted({*calls, *scored, *tried}):
+        measured, quality, experiments = calls.get(model), scored.get(model), tried.get(model)
+        models.append(
+            {
+                "model": model,
+                "calls": measured["calls"] if measured else None,
+                "errors": measured["errors"] if measured else None,
+                "cache_hits": measured["cache_hits"] if measured else None,
+                "tokens": measured["tokens"] if measured else None,
+                "estimated_usd": measured["estimated_usd"] if measured else None,
+                "latency_ms": {
+                    "p50": _percentile(latencies.get(model, []), 50),
+                    "p95": _percentile(latencies.get(model, []), 95),
+                },
+                "quality": (
+                    {
+                        "score": round(sum(quality["_scores"]) / quality["cases"], 4),
+                        "cases": quality["cases"],
+                        "schema_ok": quality["schema_ok"],
+                        "exact_ok": quality["exact_ok"],
+                    }
+                    if quality
+                    else None
+                ),
+                "experiments": (
+                    {
+                        "runs": experiments["runs"],
+                        "score": round(sum(experiments["_scores"]) / experiments["runs"], 4),
+                    }
+                    if experiments
+                    else None
+                ),
+            }
+        )
+    return {"models": models}

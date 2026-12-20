@@ -21,6 +21,22 @@ Status: proposed, paper only. Baseline `d17a1ed`. The
 define what to build. [Execution checklist](todo.md) records completion.
 Existing recovery checks above are historical, not approval to change a running desk.
 
+## Wave 1-3 completed (2026-12-20)
+
+Waves 1-3 shipped to `main` and are closed as code, not as deployment: baseline
+`ddd5fee`, backend gate reported 3372 passed (3379 collected here; the 7-test
+gap is not re-derived), frontend re-run 518/518. Correctness fixes across tapes,
+backtest fills, feed watchdog and the ScaleDown read-back; the validation gate
+reconciled to invariant #14 by restoring the permutation veto (fail-closed,
+`6e1501f`); stage 3B rejected with matched x86-64/aarch64 parity evidence
+(`5f4ee22`); read-only cross-book marked risk exposed and rendered (`4f13ef3`,
+`ddd5fee`); causal `oof_threshold` wired into the paper ML gate (`332ef6b`);
+read-only `AgentPrediction` evaluator added (`fbf0dc1`).
+
+Still open and not implied by the above: 1C physical power repair, 1D rollout
+(the desk runs `db9e4db`), 2A/2B reconciliation, 3A/3C, 4A-7B. Decision rules
+and residual risk: [strategy decision matrix](../docs/research/strategy-decision-matrix-2026-12-20.md).
+
 ## Critical path
 
 `1 Data integrity -> 2 TradFlow recovery -> 3 Native core -> 4 Alternative data

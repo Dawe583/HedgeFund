@@ -11,6 +11,7 @@
 
 See [sequence and estimates](plan.md) and [acceptance criteria](../docs/design/native-quant-roadmap.md).
 IDs are dependencies in execution order within each stage unless noted.
+Waves 1-3 evidence and the open decision rules: [strategy decision matrix](../docs/research/strategy-decision-matrix-2026-12-20.md).
 
 - [x] 1A Offline: replay duplicate, reconnect, missing-hour and out-of-order fixtures; freeze expected counts.
 - [x] 1B pilot: isolate local trades/BBO capture, verify overlap replay, exclusive writer and immutable Parquet revisions.
@@ -25,7 +26,7 @@ IDs are dependencies in execution order within each stage unless noted.
 - [x] 2B tooling: expose last TradFlow signal evaluation bar and reason in runner status.
 - [ ] 2B Verify feature readiness, continuity and explicit no-trade reasons after a desk restart.
 - [ ] 3A Freeze matched ARM64/x86-64 benchmarks; identify the largest end-to-end cost.
-- [ ] 3B Run Rust shadow parity and reject any non-equivalent or uneconomic port.
+- [ ] 3B Run Rust shadow parity and reject any non-equivalent or uneconomic port. (Measured 5.7 % x86-64 / 8.3 % aarch64 slower with exact parity; rejected in [ADR](../docs/research/native-core-decision-2026-12-20.md). Awaits 3A closure per `roadmap_loop.py`.)
 - [ ] 3C Exercise native artifact selection, fallback and rollback on both architectures.
 - [ ] 4A Version availability, revisions, freshness and source permissions; test future-data invariance.
 - [x] 4A tooling: expire RSS context at the same boundary in replay and the live feature adapter.

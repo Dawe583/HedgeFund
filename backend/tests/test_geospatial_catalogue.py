@@ -257,3 +257,16 @@ def test_compare_confirms_missing_date_when_window_hits_scene_cap(monkeypatch):
     assert len(calls) == 2
     assert result.before is not None and result.before.item_id == "S2_EXACT_NOV"
     assert result.after is not None and result.after.observation_time.date() == dt.date(2026, 12, 10)
+
+
+def test_nearest_substitute_is_never_the_rejected_exact_date(monkeypatch):
+    features = [
+        feature("S2_EXACT_CLOUDY", "2026-11-01T10:00:00Z", 96.0),
+        feature("S2_OTHER_CLOUDY", "2026-11-04T10:00:00Z", 90.0),
+    ]
+    patch_search(monkeypatch, features, [])
+
+    result = compare_scenes("rotterdam-port", dt.date(2026, 11, 1), dt.date(2026, 11, 1), allow_nearest=True)
+
+    assert result.before is not None and result.before.item_id == "S2_OTHER_CLOUDY"
+    assert result.before.observation_time.date() != dt.date(2026, 11, 1)

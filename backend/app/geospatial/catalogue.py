@@ -257,14 +257,15 @@ def compare_scenes_for_aoi(aoi: AOI, before: dt.date, after: dt.date, allow_near
         return None, "quality"
 
     def nearest_pick(target: dt.date) -> SceneRecord | None:
-        if not scenes:
+        other_dates = [scene for scene in scenes if scene.observation_time.date() != target]
+        if not other_dates:
             return None
         def score(scene: SceneRecord) -> tuple[int, float]:
             distance = abs((scene.observation_time.date() - target).days)
             cloud = scene.cloud_fraction if scene.cloud_fraction is not None else 1.0
             return (distance, cloud)
-        usable = [scene for scene in scenes if low_cloud(scene)]
-        return min(usable or scenes, key=score)
+        usable = [scene for scene in other_dates if low_cloud(scene)]
+        return min(usable or other_dates, key=score)
 
     warnings = list(catalogue.scenes[0].warnings if catalogue.scenes else [])
     substituted: dict[str, str] = {}

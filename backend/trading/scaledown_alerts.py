@@ -82,16 +82,20 @@ def _text(value: Any, limit: int) -> str:
     return str(value or "").strip()[:limit]
 
 
-def _events(limit: int, db: pathlib.Path | str | None = None) -> list[dict]:
+def _events(limit: int, db: pathlib.Path | str | None = None, *, untriaged_only: bool = False) -> list[dict]:
     """The most recent P1 events, newest first, read and never written.
 
     A missing file, or a file whose `events` table the loop has not created
     yet, is no events — the same reading `app/routers/scaledown.py` gives it.
     """
+    path = pathlib.Path(db or OPS_DB)
+    where = ""
+    if untriaged_only and _rows(path, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alerts'"):
+        where = " WHERE id NOT IN (SELECT event_id FROM alerts)"
     rows = _rows(
-        pathlib.Path(db or OPS_DB),
+        path,
         "SELECT id, created_at, kind, symbol, impact, title, summary FROM events"
-        " ORDER BY created_at DESC, id DESC LIMIT ?",
+        f"{where} ORDER BY created_at DESC, id DESC LIMIT ?",
         (max(1, int(limit)),),
     )
     if not rows:
@@ -191,20 +195,39 @@ def save(event: dict, severity: str, source: str, db: pathlib.Path | str | None 
 def run_once(batch: int = BATCH, db: pathlib.Path | str | None = None) -> dict:
     """Triage the events that have no alert yet. Writes only its own rows."""
     db = pathlib.Path(db or OPS_DB)
-    events = _events(batch, db)
+    events = _events(batch, db, untriaged_only=True)
     if not events:
+        if _rows(db, "SELECT 1 FROM events LIMIT 1"):
+            return {"status": "unchanged", "events": 0, "new": 0, "db": str(db)}
         return {"status": "no_events", "db": str(db)}
 
     # The events came out of this file, so creating the alerts table adds a
     # table to a database that already exists rather than a file to a checkout.
     ensure(db)
-    seen = _seen(db)
     new = 0
-    for event in events:
-        if int(event["id"]) in seen:
-            continue
-        severity, source = triage(event)
-        new += save(event, severity, source, db)
+    with closing(connect(db)) as conn, conn:
+        for event in events:
+            severity, source = triage(event)
+            new += (
+                conn.execute(
+                    "INSERT OR IGNORE INTO alerts"
+                    " (event_id, created_at, severity, source, kind, symbol, title,"
+                    " summary, triaged_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        int(event["id"]),
+                        event["created_at"],
+                        severity,
+                        source,
+                        event["kind"],
+                        event["symbol"],
+                        event["title"],
+                        event["summary"],
+                        _stamp(),
+                    ),
+                ).rowcount
+                > 0
+            )
     return {
         "status": "written" if new else "unchanged",
         "events": len(events),

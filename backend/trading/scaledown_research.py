@@ -14,6 +14,7 @@ import json
 import os
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 import scaledown_client
@@ -25,14 +26,20 @@ APP_DB = Path(os.environ.get("SCALEDOWN_APP_DB", ROOT / "data.db")).expanduser()
 NOTES = Path(os.environ.get("SCALEDOWN_NOTES", ROOT.parent / "docs" / "research" / "scaledown-notes.md")).expanduser()
 
 
+def _ro(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+
+
 def market_snapshot(symbol: str = "BTCUSDT", timeframe: str = "4h") -> str:
-    con = sqlite3.connect(f"file:{CANDLES}?mode=ro", uri=True)
-    rows = con.execute(
-        "select open_time, close, volume from candles where symbol=? and timeframe=? "
-        "order by open_time desc limit 20",
-        (symbol, timeframe),
-    ).fetchall()
-    con.close()
+    try:
+        with closing(_ro(CANDLES)) as con:
+            rows = con.execute(
+                "select open_time, close, volume from candles where symbol=? and timeframe=? "
+                "order by open_time desc limit 20",
+                (symbol, timeframe),
+            ).fetchall()
+    except sqlite3.Error as exc:
+        return f"candles unavailable: {exc}"
     if not rows:
         return f"no candles for {symbol} {timeframe}"
     lines = [f"{t} close={c} volume={v}" for t, c, v in reversed(rows)]
@@ -48,13 +55,15 @@ def alpha_bench() -> str:
 
 
 def funding_snapshot(symbol: str = "BTCUSDT") -> str:
-    con = sqlite3.connect(f"file:{CANDLES}?mode=ro", uri=True)
-    rows = con.execute(
-        "select funding_time, rate, mark_price from funding_rates "
-        "where symbol=? order by funding_time desc limit 12",
-        (symbol,),
-    ).fetchall()
-    con.close()
+    try:
+        with closing(_ro(CANDLES)) as con:
+            rows = con.execute(
+                "select funding_time, rate, mark_price from funding_rates "
+                "where symbol=? order by funding_time desc limit 12",
+                (symbol,),
+            ).fetchall()
+    except sqlite3.Error as exc:
+        return f"funding unavailable: {exc}"
     if not rows:
         return f"no funding rows for {symbol}"
     return f"{symbol} funding last 12:\n" + "\n".join(
@@ -63,25 +72,29 @@ def funding_snapshot(symbol: str = "BTCUSDT") -> str:
 
 
 def watchlist_snapshot() -> str:
-    con = sqlite3.connect(f"file:{APP_DB}?mode=ro", uri=True)
-    rows = con.execute(
-        "select symbol, name, reason from watchlist_items "
-        "order by added_at desc limit 20"
-    ).fetchall()
-    con.close()
+    try:
+        with closing(_ro(APP_DB)) as con:
+            rows = con.execute(
+                "select symbol, name, reason from watchlist_items "
+                "order by added_at desc limit 20"
+            ).fetchall()
+    except sqlite3.Error as exc:
+        return f"watchlist unavailable: {exc}"
     if not rows:
         return "watchlist is empty"
     return "watchlist:\n" + "\n".join(f"{s} | {n} | {r}" for s, n, r in rows)
 
 
 def backtest_summary() -> str:
-    con = sqlite3.connect(f"file:{APP_DB}?mode=ro", uri=True)
-    rows = con.execute(
-        "select strategy, symbol, timeframe, trades_n, win_rate, profit_factor, "
-        "sharpe, max_dd_pct, total_return_pct from backtest_runs "
-        "order by created_at desc limit 10"
-    ).fetchall()
-    con.close()
+    try:
+        with closing(_ro(APP_DB)) as con:
+            rows = con.execute(
+                "select strategy, symbol, timeframe, trades_n, win_rate, profit_factor, "
+                "sharpe, max_dd_pct, total_return_pct from backtest_runs "
+                "order by created_at desc limit 10"
+            ).fetchall()
+    except sqlite3.Error as exc:
+        return f"backtests unavailable: {exc}"
     if not rows:
         return "no backtest runs"
     return "latest backtests:\n" + "\n".join(
@@ -91,15 +104,17 @@ def backtest_summary() -> str:
 
 
 def engine_health() -> str:
-    con = sqlite3.connect(f"file:{APP_DB}?mode=ro", uri=True)
-    bots = con.execute(
-        "select name, running, mode, last_heartbeat, note from bot_status order by name"
-    ).fetchall()
-    positions = con.execute("select count(*) from open_positions").fetchone()[0]
-    trades = con.execute(
-        "select count(*), coalesce(sum(pnl), 0) from trades"
-    ).fetchone()
-    con.close()
+    try:
+        with closing(_ro(APP_DB)) as con:
+            bots = con.execute(
+                "select name, running, mode, last_heartbeat, note from bot_status order by name"
+            ).fetchall()
+            positions = con.execute("select count(*) from open_positions").fetchone()[0]
+            trades = con.execute(
+                "select count(*), coalesce(sum(pnl), 0) from trades"
+            ).fetchone()
+    except sqlite3.Error as exc:
+        return f"engine health unavailable: {exc}"
     lines = [f"{n} running={r} mode={m} heartbeat={h} note={note}" for n, r, m, h, note in bots]
     return (
         "engine health:\n"
@@ -248,10 +263,24 @@ def run_once() -> None:
         raise SystemExit("ScaleDown toolcall returned no tool")
     function = choice.get("function") or {}
     name = str(function.get("name") or "")
-    args = json.loads(str(function.get("arguments") or "{}"))
+    raw_args = function.get("arguments")
+    if isinstance(raw_args, dict):
+        args = raw_args
+    elif not raw_args:
+        args = {}
+    else:
+        try:
+            args = json.loads(str(raw_args))
+        except (TypeError, ValueError) as exc:
+            raise SystemExit(f"invalid tool arguments for {name}: {exc}") from exc
+    if not isinstance(args, dict):
+        raise SystemExit(f"tool arguments for {name} must be an object")
     if name not in {tool["function"]["name"] for tool in tools}:
         raise SystemExit(f"unavailable research tool: {name}")
-    result = (bench if name == "alpha_bench" else str(DISPATCH[name](**args)))[:1000]
+    try:
+        result = (bench if name == "alpha_bench" else str(DISPATCH[name](**args)))[:1000]
+    except TypeError as exc:
+        raise SystemExit(f"invalid parameters for {name}: {exc}") from exc
     note = scaledown_client.summarize(
         "Write a short research note for a paper trading desk. State one testable "
         "hypothesis, the evidence seen, and the next measurement. No advice, no "
@@ -277,8 +306,8 @@ def main() -> None:
     while True:
         try:
             run_once()
-        except SystemExit as exc:
-            print(f"cycle failed: {exc}")
+        except (SystemExit, Exception) as exc:  # noqa: BLE001 — keep the daemon alive across one bad cycle
+            print(f"cycle failed: {type(exc).__name__}: {exc}", flush=True)
         time.sleep(args.interval)
 
 

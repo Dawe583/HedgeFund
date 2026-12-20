@@ -31,3 +31,28 @@ def test_research_offers_the_bench_only_when_it_has_evidence(monkeypatch, tmp_pa
 
     assert f" — {chosen}\n\n" in notes.read_text()
     assert (bench if chosen == "alpha_bench" else evidence) in notes.read_text()
+
+
+def test_research_readers_survive_missing_databases(monkeypatch, tmp_path):
+    monkeypatch.setattr(research, "CANDLES", tmp_path / "missing_research.db")
+    monkeypatch.setattr(research, "APP_DB", tmp_path / "missing_app.db")
+
+    assert "unavailable" in research.market_snapshot()
+    assert "unavailable" in research.funding_snapshot()
+    assert "unavailable" in research.watchlist_snapshot()
+    assert "unavailable" in research.backtest_summary()
+    assert "unavailable" in research.engine_health()
+
+
+def test_research_rejects_malformed_tool_arguments(monkeypatch, tmp_path):
+    monkeypatch.setattr(research, "NOTES", tmp_path / "notes.md")
+    monkeypatch.setattr(research, "alpha_bench", lambda: "(alpha bench results not yet available)")
+    monkeypatch.setattr(research.scaledown_client, "enabled", lambda: True)
+    monkeypatch.setattr(
+        research.scaledown_client,
+        "toolcall",
+        lambda *_: {"function": {"name": "market_snapshot", "arguments": "{not-json"}},
+    )
+
+    with pytest.raises(SystemExit, match="invalid tool arguments"):
+        research.run_once()

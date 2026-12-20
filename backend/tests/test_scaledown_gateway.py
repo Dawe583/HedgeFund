@@ -85,6 +85,19 @@ def test_a_miss_is_none_and_a_hit_is_the_body(tmp_path):
     assert cache.size() == 1
 
 
+def test_metrics_recreates_schema_after_db_file_removal(tmp_path):
+    db = tmp_path / "metrics.db"
+    metrics = Metrics(db)
+    metrics.record(model="summarize", latency_ms=12.0, ok=True, cache_hit=False, tokens=10)
+    assert metrics.summary()["calls"] == 1
+
+    db.unlink()
+    metrics.record(model="summarize", latency_ms=8.0, ok=True, cache_hit=False, tokens=5)
+
+    assert metrics.summary()["calls"] == 1
+    assert metrics.summary()["tokens"] == 5
+
+
 def test_the_key_separates_model_payload_and_system():
     payload = {"text": "hello"}
 

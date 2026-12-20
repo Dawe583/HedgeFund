@@ -12,6 +12,7 @@ message: an exception string can carry a URL or a response body.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import math
 import pathlib
 import sqlite3
@@ -22,6 +23,7 @@ from typing import Any
 
 from scaledown.store import DEFAULT_DB, connect
 
+log = logging.getLogger(__name__)
 DEFAULT_MAX_ROWS = 5000
 
 
@@ -51,12 +53,13 @@ class Metrics:
         self.max_rows = max(1, int(max_rows))
         self._write_lock = threading.Lock()
         self._ready = False
+        self._warned = False
 
     def _ensure(self) -> None:
-        if self._ready:
+        if self._ready and self.path.exists():
             return
         with self._write_lock:
-            if self._ready:
+            if self._ready and self.path.exists():
                 return
             with closing(connect(self.path)) as conn, conn:
                 conn.execute(
@@ -94,9 +97,9 @@ class Metrics:
         cannot be written is not raised: the call already happened, and a
         lost row costs less than a lost answer.
         """
-        self._ensure()
         when = time.time() if at is None else at
         try:
+            self._ensure()
             with self._write_lock, closing(connect(self.path)) as conn, conn:
                 conn.execute(
                     "INSERT INTO calls"
@@ -120,8 +123,11 @@ class Metrics:
                     " SELECT id FROM calls ORDER BY id DESC LIMIT ?)",
                     (self.max_rows,),
                 )
-        except sqlite3.Error:
-            pass
+            self._warned = False
+        except sqlite3.Error as exc:
+            if not self._warned:
+                self._warned = True
+                log.warning("scaledown metrics write failed: %s", exc)
 
     def totals_since(self, since: float) -> dict[str, Any]:
         """Calls, tokens and estimated spend from `since` on — the budget's read."""

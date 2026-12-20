@@ -109,12 +109,14 @@ def score(case: dict, answer: Any) -> dict:
         )
         detail = str(answer)[:200]
     elif case["model"] == "extract":
-        schema_ok = isinstance(answer, dict) and all(
-            isinstance(answer.get(field), str) and answer[field].strip()
+        events = answer.get("events") if isinstance(answer, dict) else None
+        item = events[0] if isinstance(events, list) and events and isinstance(events[0], dict) else None
+        schema_ok = item is not None and all(
+            isinstance(item.get(field), str) and item[field].strip()
             for field in EVENT_FIELDS
         )
         exact_ok = schema_ok and all(
-            str(answer.get(field, "")).strip().lower() == expected.lower()
+            str(item.get(field, "")).strip().lower() == expected.lower()
             for field, expected in case.get("expect", {}).items()
         )
         detail = json.dumps(answer, default=str)[:200]

@@ -392,11 +392,15 @@ def _answer_every_case(monkeypatch):
         scaledown_client,
         "extract",
         lambda text, schema, system=None: {
-            "symbol": "BTCUSDT",
-            "kind": "flows",
-            "impact": "high",
-            "title": "ETF inflows",
-            "summary": "Spot ETFs took in $1.2bn on Tuesday.",
+            "events": [
+                {
+                    "symbol": "BTCUSDT",
+                    "kind": "flows",
+                    "impact": "high",
+                    "title": "ETF inflows",
+                    "summary": "Spot ETFs took in $1.2bn on Tuesday.",
+                }
+            ]
         },
     )
     monkeypatch.setattr(
@@ -469,7 +473,9 @@ ORDER_PATH = frozenset(
 
 
 def test_the_research_modules_import_no_order_path():
-    for module in (digest, events, postmortem, scaledown_eval):
+    from trading import scaledown_news_watch, scaledown_research
+
+    for module in (digest, events, postmortem, scaledown_eval, scaledown_research, scaledown_news_watch):
         imported: set[str] = set()
         for node in ast.walk(ast.parse(pathlib.Path(module.__file__).read_text())):
             if isinstance(node, ast.Import):

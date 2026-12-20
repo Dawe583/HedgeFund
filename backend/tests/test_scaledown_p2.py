@@ -294,6 +294,23 @@ def test_an_event_is_one_alert_however_often_it_is_triaged(tmp_path, monkeypatch
     assert len(_alerts(alerts.OPS_DB)) == 1
 
 
+def test_older_untriaged_events_are_not_starved_by_newer_triaged_ones(tmp_path, monkeypatch):
+    events = [
+        _event(title=f"Event {i}", at=f"2026-12-03T12:{i:02d}:00Z")
+        for i in range(4)
+    ]
+    monkeypatch.setattr(alerts, "OPS_DB", _ops(tmp_path / "ops.db", events))
+    monkeypatch.setattr(gateway_mod, "classify", lambda *a, **k: {"top_label": "medium"})
+    # Triage the 2 newest first, then ensure the next batch reaches the older 2.
+    for row in alerts._events(2, alerts.OPS_DB):
+        alerts.save(row, "medium", "classify")
+
+    result = alerts.run_once(batch=2)
+
+    assert result["new"] == 2
+    assert {row["title"] for row in _alerts(alerts.OPS_DB)} == {f"Event {i}" for i in range(4)}
+
+
 def test_triaging_reads_the_events_and_leaves_them_alone(tmp_path, monkeypatch):
     path = _ops(tmp_path / "ops.db", [_event()])
     before = alerts._events(20, path)

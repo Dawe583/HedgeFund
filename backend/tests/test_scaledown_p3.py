@@ -456,7 +456,7 @@ def _scoring(monkeypatch):
 
     def fake_extract(text, schema, *, system=None):
         seen["extract"].append({"text": text, "system": system})
-        return extraction
+        return {"events": [extraction]}
 
     def fake_classify(text, labels, *, multi_label=False):
         seen["classify"].append(text)

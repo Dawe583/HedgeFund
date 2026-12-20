@@ -425,6 +425,7 @@ export default function TerminalWorkspace() {
             onClick={() => {
               setLayouts(DEFAULT_LAYOUT);
               localStorage.removeItem(LAYOUT_KEY);
+              localStorage.removeItem(PREVIOUS_LAYOUT_KEY);
             }}
           >
             Reset layout

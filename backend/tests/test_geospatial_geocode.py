@@ -119,3 +119,23 @@ def test_geocode_centers_antimeridian_spanning_region_on_place_point(monkeypatch
     west, south, east, north = result.results[0].bbox
     assert west > 170.0  # centered near 178, not at Greenwich
     assert east > west
+
+
+def test_geocode_window_near_antimeridian_stays_in_range(monkeypatch):
+    patch_nominatim(monkeypatch, [{
+        "name": "Apia",
+        "display_name": "Apia, Samoa",
+        "type": "city",
+        "category": "place",
+        "addresstype": "city",
+        "boundingbox": ["-14.1", "-13.7", "179.7", "179.9"],
+        "lat": "-13.8",
+        "lon": "179.8",
+    }])
+    from app.geospatial import geocode
+    geocode._cache.clear()
+
+    result = search_places("apia antimeridian edge test")
+
+    west, south, east, north = result.results[0].bbox
+    assert -180.0 <= west < east <= 180.0

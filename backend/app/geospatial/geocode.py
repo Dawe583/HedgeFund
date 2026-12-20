@@ -47,7 +47,11 @@ def _clamped_bbox(south: float, north: float, west: float, east: float, lat: flo
         lat_mid, lon_mid = lat, lon
     lat_half = min((north - south) / 2, MAX_SPAN_DEG / 2)
     lon_half = min((east - west) / 2, MAX_SPAN_DEG / 2)
-    return (lon_mid - lon_half, lat_mid - lat_half, lon_mid + lon_half, lat_mid + lat_half)
+    west_out = max(lon_mid - lon_half, -180.0)
+    east_out = min(lon_mid + lon_half, 180.0)
+    south_out = max(lat_mid - lat_half, -90.0)
+    north_out = min(lat_mid + lat_half, 90.0)
+    return (west_out, south_out, east_out, north_out)
 
 
 _cache: dict[str, tuple[float, GeocodeResult]] = {}

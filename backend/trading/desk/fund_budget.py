@@ -15,7 +15,7 @@ from pathlib import Path
 from trading.backtest.engine import BTConfig
 from trading.desk.hyperliquid import instrument_id
 from trading.kernel import ExposureBook
-from trading.risk_policy import DESK_RISK_BUDGET
+from trading.risk_policy import DESK_RISK_BUDGET, positive_finite
 
 log = logging.getLogger(__name__)
 BOOKS = ("data", "data-crypto", "data-tradflow")
@@ -58,12 +58,23 @@ class FundBudget:
         self.local_budget = local_budget
         path = self.root / "data" / "paper_admissions.db"
         self.uri = path.as_uri() + "?mode=rw"
-        with closing(sqlite3.connect(path)) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS pending (
-                folder TEXT, bot TEXT, instrument TEXT NOT NULL, amount REAL NOT NULL,
-                PRIMARY KEY(folder,bot))""")
+        # First run only. Re-issuing the DDL over an existing file would repair a
+        # truncated or corrupt sidecar into an empty table, which verdict() then
+        # reads as zero reserved notional; and connecting to a corrupt file would
+        # raise here, taking the desk down with open positions unmanaged.
+        # shortcut: a sidecar deleted outright still looks like a first run, so
+        # the operator must restore it (app/backup.py already refuses a snapshot
+        # without paper_admissions.db); upgrade with a creation marker if a desk
+        # ever runs where the data dir can vanish under it.
+        if not path.exists():
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("""CREATE TABLE IF NOT EXISTS pending (
+                    folder TEXT, bot TEXT, instrument TEXT NOT NULL, amount REAL NOT NULL,
+                    PRIMARY KEY(folder,bot))""")
 
     def verdict(self, book, iid: str, notional: float, desk_equity: float) -> dict | None:
+        if not positive_finite(notional):
+            return {"reason": "fund_invalid_notional", "instrument": iid, "notional": notional}
         if self.local_budget is not None:
             veto = self.local_budget.verdict(book, iid, notional, desk_equity)
             if veto:
@@ -72,8 +83,8 @@ class FundBudget:
             with closing(sqlite3.connect(self.uri, uri=True, timeout=2)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 exposure, total = _snapshot(self.root, dt.datetime.now(dt.UTC))
-                if not (math.isfinite(total) and math.isfinite(notional) and notional > 0):
-                    raise ValueError("invalid fund sizing")
+                if not math.isfinite(total):
+                    raise ValueError("invalid fund equity")
                 for folder, bot, instrument, amount in db.execute("SELECT folder,bot,instrument,amount FROM pending"):
                     if (folder, bot) == (self.folder, self.bot):
                         return {"reason": "fund_unresolved_entry", "instrument": iid}

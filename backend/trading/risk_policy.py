@@ -306,6 +306,21 @@ def version_risk_summary(
     }
 
 
+def positive_finite(value) -> bool:
+    """True only for a real, finite, strictly positive number.
+
+    Admission boundaries use this instead of a bare `> 0` comparison: NaN
+    compares False against every cap, so an unvalidated notional passes every
+    budget branch, and a negative one shrinks measured gross.
+    """
+    if isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and value > 0
+    except (TypeError, OverflowError):
+        return False
+
+
 @dataclass(frozen=True)
 class DeskRiskBudget:
     """Desk-wide gross and asset-class budgets, measured against desk equity.
@@ -343,8 +358,15 @@ class DeskRiskBudget:
         gross_open = book.gross_notional()
         class_open = book.asset_class_notional(asset_class)
         reason = None
-        if not (math.isfinite(desk_equity) and desk_equity > 0):
+        if not positive_finite(notional):
+            reason = "notional_nonpositive"
+        elif not (math.isfinite(desk_equity) and desk_equity > 0):
             reason = "desk_equity_nonpositive"
+        elif not (math.isfinite(gross_open) and math.isfinite(class_open)
+                  and gross_open >= 0 and class_open >= 0):
+            # A non-finite or negative measurement makes every cap comparison
+            # below vacuously False, so the budget would silently stop binding.
+            reason = "exposure_unmeasurable"
         elif notional + gross_open > desk_equity * self.max_gross_exposure:
             reason = "desk_gross_budget"
         elif notional + class_open > desk_equity * self.cap_for(asset_class):

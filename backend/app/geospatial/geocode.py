@@ -39,9 +39,12 @@ class GeocodeResult(GeocodeModel):
     unavailable_reason: str | None = None
 
 
-def _clamped_bbox(south: float, north: float, west: float, east: float) -> tuple[float, float, float, float]:
+def _clamped_bbox(south: float, north: float, west: float, east: float, lat: float | None = None, lon: float | None = None) -> tuple[float, float, float, float]:
     lat_mid = (south + north) / 2
     lon_mid = (west + east) / 2
+    if (east - west >= 180 or east < west) and lat is not None and lon is not None:
+        # antimeridian-spanning regions report near-full-world bounds; center on the place point instead
+        lat_mid, lon_mid = lat, lon
     lat_half = min((north - south) / 2, MAX_SPAN_DEG / 2)
     lon_half = min((east - west) / 2, MAX_SPAN_DEG / 2)
     return (lon_mid - lon_half, lat_mid - lat_half, lon_mid + lon_half, lat_mid + lat_half)
@@ -49,6 +52,18 @@ def _clamped_bbox(south: float, north: float, west: float, east: float) -> tuple
 
 _cache: dict[str, tuple[float, GeocodeResult]] = {}
 _CACHE_TTL_S = 600
+_last_request_at = 0.0
+_MIN_INTERVAL_S = 1.1
+
+
+def _pace() -> None:
+    import time
+
+    global _last_request_at
+    wait = _MIN_INTERVAL_S - (time.monotonic() - _last_request_at)
+    if wait > 0:
+        time.sleep(wait)
+    _last_request_at = time.monotonic()
 
 
 def search_places(query: str, limit: int = 5) -> GeocodeResult:
@@ -61,6 +76,7 @@ def search_places(query: str, limit: int = 5) -> GeocodeResult:
     if cached and time.monotonic() - cached[0] < _CACHE_TTL_S:
         return cached[1]
     try:
+        _pace()
         response = httpx.get(
             NOMINATIM,
             params={"q": query, "format": "jsonv2", "limit": min(max(limit, 1), 10)},
@@ -80,12 +96,17 @@ def search_places(query: str, limit: int = 5) -> GeocodeResult:
                 south, north, west, east = (float(value) for value in box)
             except (TypeError, ValueError):
                 continue
+            try:
+                lat = float(item.get("lat")) if item.get("lat") is not None else None
+                lon = float(item.get("lon")) if item.get("lon") is not None else None
+            except (TypeError, ValueError):
+                lat = lon = None
             matches.append(
                 PlaceMatch(
                     name=str(item.get("name") or item.get("display_name", "").split(",")[0]),
                     display_name=str(item.get("display_name", "")),
                     place_type=place_type,
-                    bbox=_clamped_bbox(south, north, west, east),
+                    bbox=_clamped_bbox(south, north, west, east, lat, lon),
                 )
             )
         deduped: list[PlaceMatch] = []

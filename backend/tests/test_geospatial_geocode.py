@@ -98,3 +98,24 @@ def test_geocode_dedupes_identical_display_names(monkeypatch):
     result = search_places("rotterdam dedupe test")
 
     assert len(result.results) == 1
+
+
+def test_geocode_centers_antimeridian_spanning_region_on_place_point(monkeypatch):
+    patch_nominatim(monkeypatch, [{
+        "name": "Fiji",
+        "display_name": "Fiji",
+        "type": "administrative",
+        "category": "boundary",
+        "addresstype": "country",
+        "boundingbox": ["-21.5", "-12.3", "-180.0", "180.0"],
+        "lat": "-17.7",
+        "lon": "178.1",
+    }])
+    from app.geospatial import geocode
+    geocode._cache.clear()
+
+    result = search_places("fiji antimeridian test")
+
+    west, south, east, north = result.results[0].bbox
+    assert west > 170.0  # centered near 178, not at Greenwich
+    assert east > west

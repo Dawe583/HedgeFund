@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import statistics
@@ -161,6 +162,9 @@ def test_fixture_pack_carries_sorted_complete_input_bars(client):
         assert times == sorted(times)
         assert len(times) == len(set(times))
         assert all(bar["close"] > 0 for bar in item["bars"])
+        last_close = dt.datetime.fromisoformat(times[-1].replace("Z", "+00:00"))
+        first_known = dt.datetime.fromisoformat(item["provenance"]["first_known_time"].replace("Z", "+00:00"))
+        assert first_known >= last_close
     assert [bar["time"] for bar in series["instrument:synthetic-gold"]["bars"]] == [
         "2026-12-01T21:00:00Z",
         "2026-12-02T21:00:00Z",

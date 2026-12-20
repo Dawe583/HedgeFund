@@ -212,11 +212,11 @@
         "revision": "fixture-r1",
         "observation_time": null,
         "publication_time": null,
-        "availability_time": "2026-12-01T21:01:00Z",
-        "ingestion_time": "2026-12-01T21:02:00Z",
-        "first_known_time": "2026-12-01T21:02:00Z",
+        "availability_time": "2026-12-05T21:01:00Z",
+        "ingestion_time": "2026-12-05T21:02:00Z",
+        "first_known_time": "2026-12-05T21:02:00Z",
         "market_close_time": null,
-        "revision_time": "2026-12-01T21:00:00Z"
+        "revision_time": "2026-12-05T21:01:00Z"
       }
     },
     {
@@ -265,11 +265,11 @@
         "revision": "fixture-r1",
         "observation_time": null,
         "publication_time": null,
-        "availability_time": "2026-12-01T21:01:00Z",
-        "ingestion_time": "2026-12-01T21:02:00Z",
-        "first_known_time": "2026-12-01T21:02:00Z",
+        "availability_time": "2026-12-05T21:01:00Z",
+        "ingestion_time": "2026-12-05T21:02:00Z",
+        "first_known_time": "2026-12-05T21:02:00Z",
         "market_close_time": null,
-        "revision_time": "2026-12-01T21:00:00Z"
+        "revision_time": "2026-12-05T21:01:00Z"
       }
     },
     {
@@ -313,11 +313,11 @@
         "revision": "fixture-r1",
         "observation_time": null,
         "publication_time": null,
-        "availability_time": "2026-12-01T21:01:00Z",
-        "ingestion_time": "2026-12-01T21:02:00Z",
-        "first_known_time": "2026-12-01T21:02:00Z",
+        "availability_time": "2026-12-05T21:01:00Z",
+        "ingestion_time": "2026-12-05T21:02:00Z",
+        "first_known_time": "2026-12-05T21:02:00Z",
         "market_close_time": null,
-        "revision_time": "2026-12-01T21:00:00Z"
+        "revision_time": "2026-12-05T21:01:00Z"
       }
     }
   ],

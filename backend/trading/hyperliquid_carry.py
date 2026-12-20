@@ -203,7 +203,8 @@ def fetch_hyperliquid_funding(coin: str, start: pd.Timestamp, end: pd.Timestamp)
 def align_carry_tapes(spot: pd.DataFrame, perp: pd.DataFrame, funding: pd.Series) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
     if not spot.index.equals(perp.index) or not spot.index.equals(funding.index):
         raise CarryValidationError("spot, perp and funding tapes are not on one hourly grid")
-    if not isinstance(spot.index, pd.DatetimeIndex) or spot.index.tz is None:
+    if (not isinstance(spot.index, pd.DatetimeIndex) or str(spot.index.tz) != "UTC"
+            or spot.index.empty or spot.index.hasnans or spot.index[0] != spot.index[0].floor("h")):
         raise CarryValidationError("carry tapes need a timezone-aware UTC hourly index")
     if (spot.index.to_series().diff().dropna() != pd.Timedelta("1h")).any():
         raise CarryValidationError("carry tape grid is not consecutive hourly")

@@ -161,7 +161,8 @@ def align_hourly_tapes(
     if set(frames) != set(ASSETS) or set(funding) != set(ASSETS):
         raise LeadLagValidationError("lead-lag tapes need exactly BTC, ETH and SOL")
     first = frames[ASSETS[0]]
-    if not isinstance(first.index, pd.DatetimeIndex) or first.index.tz is None:
+    if (not isinstance(first.index, pd.DatetimeIndex) or str(first.index.tz) != "UTC"
+            or first.index.empty or first.index.hasnans or first.index[0] != first.index[0].floor("h")):
         raise LeadLagValidationError("lead-lag tapes need timezone-aware UTC hourly indexes")
     if (first.index.to_series().diff().dropna() != pd.Timedelta("1h")).any():
         raise LeadLagValidationError("lead-lag hourly tape is not consecutive")

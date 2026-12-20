@@ -11,6 +11,15 @@ Bars are never dropped within a run: the harness contract hands the strategy
 shift positions and silently misalign signal bars. Memory is bounded in
 practice by worker restarts; the numbers (a 1m bar row ≈ 200 B, ~1 MB per
 instrument-day-year) make this a non-issue at desk cadences.
+
+What a closed bar may NOT do is be invalid. A row that is not a price series
+(non-finite, non-positive, inverted, negative volume) is refused before its
+key is committed, on every entry path — seeded history, REST backfill, live
+stream. NaN is not a degraded input here: it flows through every EMA, rvol
+and vol_z built on it, and the strategy reads those as decision inputs. A
+refused live bar leaves its slot unowned, so the next bar's gap check
+recovers it from REST; an unrecoverable one counts as missed, exactly like a
+bar the stream never delivered.
 """
 
 import logging
@@ -75,15 +84,33 @@ class IncrementalFrame:
             index=pd.DatetimeIndex([], tz="UTC"),
         )
 
-    def _base_row(self, r) -> dict:
+    def _base_row(self, r) -> dict | None:
+        """OHLCV of one bar, or None when it is not a valid price series.
+
+        The one conversion point every bar passes — seeded history, REST
+        backfill, live stream — so validation lives here once instead of
+        three times. The callers account for a refusal; this only refuses.
+        """
         getter = r.get if isinstance(r, dict) else lambda key, default=None: getattr(r, key, default)
-        return {
-            "open": float(getter("open")),
-            "high": float(getter("high")),
-            "low": float(getter("low")),
-            "close": float(getter("close")),
-            "volume": float(getter("volume", 0.0) or 0.0),
-        }
+        try:
+            row = {
+                "open": float(getter("open")),
+                "high": float(getter("high")),
+                "low": float(getter("low")),
+                "close": float(getter("close")),
+                "volume": float(getter("volume", 0.0) or 0.0),
+            }
+        except (TypeError, ValueError):  # field absent or not a number
+            return None
+        if not all(isfinite(value) for value in row.values()):
+            return None
+        if min(row["open"], row["high"], row["low"], row["close"]) <= 0 or row["volume"] < 0:
+            return None
+        # OHLC envelope: range_pos = (close - low) / (high - low) is only
+        # meaningful while the body sits inside the wick range
+        if row["low"] > min(row["open"], row["close"]) or row["high"] < max(row["open"], row["close"]):
+            return None
+        return row
 
     def _extra_row(self, ts: pd.Timestamp, seed_row: dict | None = None) -> dict:
         extra = {k: v for k, v in (seed_row or {}).items() if k not in {"open_time", "open", "high", "low", "close", "volume"}}
@@ -197,18 +224,24 @@ class IncrementalFrame:
     def seed(self, rows: list[dict]) -> None:
         """Bulk-load history before the node starts. Rows carry open_time,
         open, high, low, close, volume — the candle shape `build_features`
-        already eats. Duplicates of bars already present are dropped."""
+        already eats. Duplicates of bars already present are dropped, and the
+        rows are ordered by open time first: the positional contract
+        (`frame.iloc[:i+1]` is global bar i) holds only while the key array
+        ascends, so a history source handing bars out of order is reordered
+        here instead of silently misaligning every later signal. Keys at or
+        below the last committed one are refused for the same reason."""
         existing = set(self._index)
-        for r in rows:
-            ts = pd.Timestamp(r["open_time"])
-            if ts.tzinfo is None:
-                ts = ts.tz_localize("UTC")
-            key = int(ts.value)
-            if key in existing:
+        for r in sorted(rows, key=lambda row: self._key_ns(row["open_time"])):
+            key = self._key_ns(r["open_time"])
+            if key in existing or (self._last_open_ns is not None and key <= self._last_open_ns):
+                continue
+            row = self._base_row(r)
+            if row is None:
+                log.error("seed bar refused — not a valid price series at %s",
+                          pd.Timestamp(key, unit="ns", tz="UTC"))
                 continue
             self._index.append(key)
-            row = self._base_row(r)
-            row.update(self._extra_row(ts, r))
+            row.update(self._extra_row(pd.Timestamp(key, unit="ns", tz="UTC"), r))
             self._pending_rows.append(row)
             existing.add(key)
         if self._index:
@@ -256,15 +289,17 @@ class IncrementalFrame:
         existing = set(self._index)
         n = 0
         for r in rows:
-            ts = pd.Timestamp(r["open_time"])
-            if ts.tzinfo is None:
-                ts = ts.tz_localize("UTC")
-            key = int(ts.value)
+            key = self._key_ns(r["open_time"])
             if key in existing:
                 continue
-            self._index.append(key)
             row = self._base_row(r)
-            row.update(self._extra_row(ts, r))
+            if row is None:
+                # not recovered: _recover_gap counts it as missed, loud
+                log.error("backfilled bar refused — not a valid price series at %s",
+                          pd.Timestamp(key, unit="ns", tz="UTC"))
+                continue
+            self._index.append(key)
+            row.update(self._extra_row(pd.Timestamp(key, unit="ns", tz="UTC"), r))
             self._pending_rows.append(row)
             existing.add(key)
             n += 1
@@ -320,6 +355,16 @@ class IncrementalFrame:
         open_ns = int(bar.ts_event)
         if self._interval_ns is not None:
             open_ns = (open_ns // self._interval_ns) * self._interval_ns
+        row = self._base_row(bar)
+        if row is None:
+            # Refused BEFORE the key is committed. An invalid print must not
+            # own its slot: a later valid delivery of the same bar is then
+            # accepted rather than dropped as a duplicate, and the next bar's
+            # gap check can recover the slot from REST. Committing first
+            # would freeze the corruption as frame truth for that key.
+            log.error("bar refused — not a valid price series at %s",
+                      pd.Timestamp(open_ns, unit="ns", tz="UTC"))
+            return
         if self._last_open_ns is not None:
             if open_ns <= self._last_open_ns:
                 return  # duplicate or out-of-order delivery — never append twice
@@ -327,7 +372,6 @@ class IncrementalFrame:
         self._last_open_ns = open_ns
         ts = pd.Timestamp(open_ns, unit="ns", tz="UTC")
         self._index.append(open_ns)
-        row = self._base_row(bar)
         flow = self._flow_extra(open_ns)
         if flow.get("signed_volume") is not None and row["volume"]:
             flow["signed_coverage"] = ((flow.get("buy_volume") or 0.0) + (flow.get("sell_volume") or 0.0)) / row["volume"]
@@ -340,7 +384,11 @@ class IncrementalFrame:
                 try:
                     baseline = self._flow_writer(ts, {**row, **flow, "open_time": ts})
                     if baseline is not None:
-                        row["trade_count"], row["volume"] = baseline
+                        trade_count, venue_volume = baseline
+                        # the venue baseline overwrites the wire volume, so it
+                        # passes the same gate the wire bar just passed
+                        if isfinite(venue_volume) and venue_volume >= 0:
+                            row["trade_count"], row["volume"] = trade_count, venue_volume
                 except Exception:
                     log.exception("order-flow persistence failed at %s", ts)
         flush_events = getattr(self._flow_event_writer, "flush", None)

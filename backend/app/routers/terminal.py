@@ -290,11 +290,8 @@ def bars_by_time(series: TerminalBarSeries) -> dict[dt.datetime, ComparisonBar]:
 
 
 def consecutive_returns(points: list[AlignedComparisonPoint]) -> list[float]:
-    returns: list[float] = []
-    for previous, current in zip(points, points[1:]):
-        if previous.close is not None and current.close is not None:
-            returns.append(current.close / previous.close - 1.0)
-    return returns
+    valid = [point for point in points if point.close is not None]
+    return [current.close / previous.close - 1.0 for previous, current in zip(valid, valid[1:])]
 
 
 def comparison_metrics(points: list[AlignedComparisonPoint]) -> ComparisonMetrics:
@@ -346,9 +343,9 @@ def align_series(series: TerminalBarSeries, times: Iterable[dt.datetime]) -> Ali
                 volume=bar.volume,
             )
         )
-    for previous, current in zip(points, points[1:]):
-        if previous.close is not None and current.close is not None:
-            current.period_return = current.close / previous.close - 1.0
+    valid_points = [point for point in points if point.close is not None]
+    for previous, current in zip(valid_points, valid_points[1:]):
+        current.period_return = current.close / previous.close - 1.0
     return AlignedComparisonSeries(
         schema_version=TERMINAL_CONTRACT_VERSION,
         instrument_id=series.instrument_id,

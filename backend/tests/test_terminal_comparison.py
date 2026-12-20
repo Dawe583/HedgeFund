@@ -128,6 +128,22 @@ def test_comparison_rejects_duplicate_unknown_and_nonmember_base(client):
     assert no_base["comparison_set"]["comparison_set_id"] != with_base["comparison_set"]["comparison_set_id"]
 
 
+def test_mixed_calendar_comparison_keeps_each_series_session_returns(client, tmp_path, monkeypatch):
+    from terminal_owner_replay import write_owner_replays
+
+    market_path, _ = write_owner_replays(tmp_path)
+    monkeypatch.setenv("TERMINAL_MARKET_REPLAY_PATH", str(market_path))
+
+    response = client.get("/api/terminal/comparison", params={"symbols": "SYNTH:INDEX,OWNER:INDEX"})
+
+    assert response.status_code == 200
+    series = {item["instrument_id"]: item for item in response.json()["series"]}
+    for instrument_id in ("instrument:synthetic-index", "instrument:owner-index"):
+        returns = [point["period_return"] for point in series[instrument_id]["points"] if point["period_return"] is not None]
+        assert len(returns) == 4
+        assert series[instrument_id]["metrics"]["annualized_volatility"] is not None
+
+
 def test_fixture_pack_carries_sorted_complete_input_bars(client):
     response = client.get("/api/terminal/contracts/t0-fixture")
     assert response.status_code == 200

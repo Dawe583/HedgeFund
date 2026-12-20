@@ -733,13 +733,16 @@ def link_scene_to_market(
         detail = catalogue.unavailable_reason or "The selected scene is absent from the public catalog read for this place and date range."
         raise HTTPException(status_code=404, detail=detail)
 
-    universe_instruments, universe_bar_series, market_error = load_universe()
-    resolution = resolve_instrument(universe_instruments, symbol)
+    replay_errors: list[ReplayBuildError] = []
+    replay = load_real_replay(error_sink=replay_errors)
+    if replay is None:
+        error = replay_errors[0] if replay_errors else ReplayBuildError("real market replay is absent")
+        raise HTTPException(status_code=503, detail=f"Hyperliquid public replay is unavailable: {error}")
+    resolution = resolve_instrument(replay.instruments, symbol)
     if resolution.status != "resolved" or resolution.instrument is None:
-        raise_market_replay_unavailable(market_error, [symbol])
-        raise HTTPException(status_code=422, detail=f"Unresolved instrument spelling: {symbol}")
+        raise HTTPException(status_code=422, detail=f"Unresolved real-market instrument spelling: {symbol}")
     instrument_id = resolution.instrument.instrument_id
-    series = next((item for item in universe_bar_series if item.instrument_id == instrument_id), None)
+    series = next((item for item in replay.bar_series if item.instrument_id == instrument_id), None)
     if series is None:
         raise HTTPException(status_code=422, detail=f"No sourced bar series for {symbol}")
 

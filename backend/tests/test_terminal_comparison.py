@@ -263,11 +263,13 @@ def test_public_market_replay_outage_is_not_an_invalid_selection(client, tmp_pat
     monkeypatch.setattr(terminal, "build_market_replay_cache", fail)
 
     resolution = client.get("/api/terminal/instruments/resolve", params={"q": "xyz:SP500"})
+    venue_resolution = client.get("/api/terminal/instruments/resolve", params={"q": "xyz:xyz:SP500"})
     comparison = client.get("/api/terminal/comparison", params={"symbols": "xyz:SP500,xyz:GOLD"})
     synthetic = client.get("/api/terminal/comparison", params={"symbols": "SYNTH:INDEX,SYNTH:GOLD"})
 
     assert resolution.status_code == 503
     assert "hyperliquid offline" in resolution.json()["detail"]
+    assert venue_resolution.status_code == 503
     assert comparison.status_code == 503
     assert "hyperliquid offline" in comparison.json()["detail"]
     assert synthetic.status_code == 200

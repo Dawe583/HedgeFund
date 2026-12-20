@@ -197,6 +197,7 @@ def is_public_market_replay_spelling(query: str) -> bool:
         leaf = symbol.split(":", 1)[1]
         spellings = {
             symbol,
+            f"xyz:{symbol}",
             f"instrument:hyperliquid:{leaf.lower().replace('_', '-')}",
             f"Hyperliquid {leaf} perpetual",
         }

@@ -27,6 +27,7 @@ import {
   getScaleDownBrief,
   getScaleDownBriefs,
   getScaleDownExperiments,
+  getScaleDownQuality,
   getScaleDownScenarios,
   historyBehind,
   latestEvalRun,
@@ -45,6 +46,7 @@ import {
   type ScaleDownEval,
   type ScaleDownEvalRun,
   type ScaleDownNote,
+  type ScaleDownQuality,
   type ScaleDownResearchRun,
   type ScaleDownResearchRuns,
   type ScaleDownScenario,
@@ -527,6 +529,7 @@ function viewProps(over: Record<string, unknown> = {}) {
     riskBriefs: noFeed,
     scenarios: noFeed,
     experiments: noFeed,
+    quality: noFeed,
     busy: false,
     onReload: () => {},
     ...over,
@@ -1963,3 +1966,211 @@ test("the feed strip draws nothing when the desk has written no bot state", asyn
     release();
   }
 });
+
+/* ------------------------------------------ cost beside quality, per model
+|
+|   The one read that joins the call log to the eval rows. Its whole contract is
+|   the difference between "not measured" and "measured zero": a model the log
+|   never saw has no calls and no spend, one nobody scored has no score, and all
+|   of them are null upstream — while a score of 0 and a spend of $0.00 are
+|   figures the report really took, and print as such. */
+
+/** One row as GET /api/scaledown/quality sends it, with the field under test
+    replaced: `scaledown.metrics.quality_by_model` writes every one of them. */
+function modelRow(over: Record<string, unknown> = {}) {
+  return {
+    model: "classify",
+    calls: 3,
+    errors: 1,
+    cache_hits: 1,
+    tokens: 50,
+    estimated_usd: 0.001,
+    latency_ms: { p50: 30, p95: 50 },
+    quality: { score: 0.75, cases: 2, schema_ok: 2, exact_ok: 1 },
+    experiments: null,
+    ...over,
+  };
+}
+
+test("a model the call log never saw has no cost, and a measured zero stays zero", async () => {
+  const urls: string[] = [];
+  const quality = await withGet(
+    urls,
+    () => ({
+      models: [
+        modelRow(),
+        modelRow({
+          model: "summarize",
+          calls: null,
+          errors: null,
+          cache_hits: null,
+          tokens: null,
+          estimated_usd: null,
+          latency_ms: { p50: null, p95: null },
+          quality: { score: 0, cases: 1, schema_ok: 0, exact_ok: 0 },
+          experiments: { runs: 1, score: 0.75 },
+        }),
+      ],
+    }),
+    () => getScaleDownQuality(),
+  );
+
+  assert.deepEqual(urls, ["/api/scaledown/quality"], "the route takes no parameters to build");
+  const [measured, scored] = quality.models;
+  assert.equal(measured.calls, 3);
+  assert.equal(measured.estimated_usd, 0.001);
+  assert.deepEqual(measured.latency_ms, { p50: 30, p95: 50 });
+  assert.deepEqual(measured.quality, { score: 0.75, cases: 2, schema_ok: 2, exact_ok: 1 });
+  assert.equal(measured.experiments, null, "nobody experimented on it — that is not a score of 0");
+
+  assert.equal(scored.calls, null, "scored but never called is not 0 calls");
+  assert.equal(scored.estimated_usd, null, "and it is not free");
+  assert.equal(scored.latency_ms.p50, null, "no calls is not 0 ms");
+  assert.equal(scored.quality?.score, 0, "a measured 0 IS a score");
+  assert.equal(scored.experiments?.score, 0.75);
+});
+
+test("a figure the quality route did not send is null, never zero", async () => {
+  const quality = await withGet(
+    [],
+    () => ({
+      models: [
+        modelRow({
+          calls: "3",
+          estimated_usd: null,
+          latency_ms: { p50: Number.NaN },
+          quality: {},
+          experiments: undefined,
+        }),
+      ],
+    }),
+    () => getScaleDownQuality(),
+  );
+
+  const row = quality.models[0];
+  assert.equal(row.calls, null, "a string is not a call count");
+  assert.equal(row.estimated_usd, null);
+  assert.equal(row.latency_ms.p50, null);
+  assert.equal(row.quality?.score, null, "a score block with no score in it is not a score of 0");
+  assert.equal(row.experiments, null);
+});
+
+test("an empty quality report is an empty list, and a row that is not one is dropped", async () => {
+  assert.deepEqual(
+    await withGet([], () => ({ models: [] }), () => getScaleDownQuality()),
+    { models: [] },
+  );
+  assert.deepEqual(
+    await withGet([], () => ({}), () => getScaleDownQuality()),
+    { models: [] },
+    "no report yet is nothing measured, not a failure",
+  );
+  assert.deepEqual(
+    await withGet([], () => ({ models: [null, 7, "x", []] }), () => getScaleDownQuality()),
+    { models: [] },
+    "a row that is not an object is not a model",
+  );
+});
+
+test("the quality block prints each model's cost, p50 and both scores", async () => {
+  const quality: ScaleDownQuality = {
+    models: [
+      {
+        model: "classify",
+        calls: 3,
+        errors: 1,
+        cache_hits: 1,
+        tokens: 50,
+        estimated_usd: 0.001,
+        latency_ms: { p50: 30, p95: 50 },
+        quality: { score: 0.75, cases: 2, schema_ok: 2, exact_ok: 1 },
+        experiments: null,
+      },
+      {
+        model: "summarize",
+        calls: null,
+        errors: null,
+        cache_hits: null,
+        tokens: null,
+        estimated_usd: null,
+        latency_ms: { p50: null, p95: null },
+        quality: null,
+        experiments: { runs: 1, score: 0.75 },
+      },
+      {
+        model: "extract",
+        calls: 1,
+        errors: 0,
+        cache_hits: 0,
+        tokens: 5,
+        estimated_usd: 0,
+        latency_ms: { p50: 2, p95: 2 },
+        quality: { score: 0, cases: 1, schema_ok: 0, exact_ok: 0 },
+        experiments: { runs: 2, score: 0 },
+      },
+    ],
+  };
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      // The failed metrics read is exactly the case this block must survive:
+      // its route joins the two stores itself rather than riding on /metrics.
+      viewProps({ quality: { data: quality, error: null }, metricsError: "Metrics are down." }),
+    ),
+  );
+
+  const list = host.querySelector('ul[aria-label="ScaleDown quality vs cost"]');
+  assert.ok(list, "the block answers while the metrics read does not");
+  const rows = [...list.querySelectorAll("li")].map((row) => row.textContent ?? "");
+  assert.equal(rows.length, 3);
+
+  assert.match(rows[0], /classify/);
+  assert.match(rows[0], /3 calls/);
+  assert.match(rows[0], /0[.,]001/, "the spend is printed as the report measured it");
+  assert.match(rows[0], /30 ms/);
+  assert.match(rows[0], /75\s?%/, "the eval score is the share of the cases it is");
+  assert.match(rows[0], /experiment —/, "a model nobody experimented on says so with a dash");
+
+  assert.match(rows[1], /summarize/);
+  assert.doesNotMatch(rows[1], /0 calls/, "never called is a dash, not 0 calls");
+  assert.match(rows[1], /eval —/, "never scored is a dash, not a score of nothing");
+  assert.match(rows[1], /experiment 75\s?%/);
+
+  assert.match(rows[2], /0\s?%/, "a measured score of zero prints as 0%, not a dash");
+  assert.match(rows[2], /0[.,]00/, "and a measured spend of zero prints as money");
+  assert.equal(
+    list.querySelectorAll("table, button, input, select").length,
+    0,
+    "a compact stacked list, read-only and with no wide table",
+  );
+});
+
+test("no model measured yet is a quiet sentence, not an empty list", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({ quality: { data: { models: [] }, error: null } }),
+    ),
+  );
+  assert.match(host.textContent ?? "", /No model has been called or scored yet\./);
+  assert.equal(host.querySelector('ul[aria-label="ScaleDown quality vs cost"]'), null);
+  assert.equal(host.querySelector('[role="alert"]'), null, "nothing measured is not a failure");
+});
+
+test("a failed quality read is announced, and cannot read as no models", async () => {
+  const [host] = await render(
+    React.createElement(
+      ScaledownView,
+      viewProps({ quality: { data: null, error: "The quality report is down." } }),
+    ),
+  );
+  const alerts = [...host.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent);
+  assert.ok(alerts.includes("The quality report is down."), "the failure is announced in the block");
+  assert.doesNotMatch(
+    host.textContent ?? "",
+    /No model has been called or scored yet/,
+    "a read that failed cannot claim nothing was measured",
+  );
+  assert.equal(host.querySelector('ul[aria-label="ScaleDown quality vs cost"]'), null);
+});
+

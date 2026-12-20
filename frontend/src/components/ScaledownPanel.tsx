@@ -15,6 +15,7 @@ import {
   getScaleDownFilings,
   getScaleDownMetrics,
   getScaleDownPostmortems,
+  getScaleDownQuality,
   getScaleDownResearch,
   getScaleDownResearchRuns,
   getScaleDownScenarios,
@@ -48,6 +49,7 @@ import {
   type ScaleDownMemory,
   type ScaleDownMetrics,
   type ScaleDownPostmortems,
+  type ScaleDownQuality,
   type ScaleDownResearch,
   type ScaleDownResearchRuns,
   type ScaleDownScenario,
@@ -63,7 +65,9 @@ import { linkOf } from "./webSources";
 
 /* ScaleDown's paper research, on its own page: whether its task models are
    configured, what the calls cost in time and errors, what the cache saved,
-   the tail of what it called, and the notes its loop has written. Above those
+   the tail of what it called, and the notes its loop has written. Beside the
+   per-model call split sits the one read that joins cost to quality: what each
+   model cost and how fast it answered, next to how well it scored. Above those
    rails sit the desk's own record — the day's digest, the events it logged,
    the post-mortems it wrote and the eval it scored — and one question box that
    asks it to explain itself. Under the digest sit the four things it watches:
@@ -405,6 +409,44 @@ function BudgetRows({ budget }: { budget: ScaleDownBudget }) {
         </p>
       )}
     </>
+  );
+}
+
+/** Each model's cost and speed beside its two scores, stacked like "By model":
+    a row here needs six facts, and a table is the one shape that cannot fold —
+    at 480px it either scrolls sideways or clips, and the reader cannot tell
+    which.
+
+    Every figure is printed as the report sent it. A model the call log never
+    saw has no calls and no spend, and one nobody scored has no score; all
+    three print "—", because a 0 there would be a measurement the report never
+    made. A score of 0 that it DID measure prints 0%, and a spend of 0 prints
+    $0.00 — the two answers are different, and only one of them is quiet. */
+function QualityRows({ quality }: { quality: ScaleDownQuality }) {
+  if (quality.models.length === 0) {
+    return <p className="text-sm text-ink-soft">No model has been called or scored yet.</p>;
+  }
+  return (
+    <ul aria-label="ScaleDown quality vs cost" className="divide-y divide-hair">
+      {quality.models.map((row, i) => (
+        <li key={`${row.model}-${i}`} className="py-1.5 first:pt-0 last:pb-0">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <p className="break-words text-sm font-medium text-ink">{row.model || "—"}</p>
+            <p className="tnum text-xs text-ink-soft">p50 {millis(row.latency_ms?.p50)}</p>
+          </div>
+          <p className="tnum text-xs text-ink-soft">
+            {row.calls == null ? "—" : plural(row.calls, "call")}
+            <span aria-hidden="true"> · </span>
+            {row.estimated_usd == null ? "—" : usd.format(row.estimated_usd)}
+          </p>
+          <p className="tnum text-xs text-ink-soft">
+            eval {scoreWords(row.quality?.score)}
+            <span aria-hidden="true"> · </span>
+            experiment {scoreWords(row.experiments?.score)}
+          </p>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -1539,6 +1581,7 @@ export function ScaledownView({
   riskBriefs,
   scenarios,
   experiments,
+  quality,
   busy,
   onReload,
 }: {
@@ -1581,6 +1624,9 @@ export function ScaledownView({
      this reader just priced; this is everything else it has priced before. */
   scenarios: Feed<ScaleDownScenarios>;
   experiments: Feed<ScaleDownExperiments>;
+  /* Cost beside quality: its own route, joined on the backend from the call log
+     and the eval rows, so a failed metrics read leaves it answering. */
+  quality: Feed<ScaleDownQuality>;
   busy: boolean;
   onReload: () => void;
 }) {
@@ -1952,6 +1998,23 @@ export function ScaledownView({
           </Block>
         )}
 
+        {/* Cost beside quality, right under the split it qualifies: the same
+            models, now with what each cost and how well it scored. It is NOT
+            behind `metricsError` — this route joins the call log to the eval
+            rows itself, so a metrics read that failed leaves it answering. */}
+        <Block
+          title="Quality vs cost"
+          aside={
+            quality.data?.models.length ? (
+              <span className="tnum text-xs text-ink-faint">{quality.data.models.length}</span>
+            ) : undefined
+          }
+        >
+          {feedBody(quality, (data) => (
+            <QualityRows quality={data} />
+          ))}
+        </Block>
+
         {budget && (
           <Block title="Budget">
             <BudgetRows budget={budget} />
@@ -2060,9 +2123,8 @@ function feed<T>(result: PromiseSettledResult<T>, fallback: string): Feed<T> {
    says what failed instead of drawing the last answer it saw as if it were
    this minute's, which is the difference between a stale page and a wrong one.
 
-   The reads are made in one round rather than fourteen, so a kiosk left on all
-   day asks the backend fourteen times a minute and not fourteen times per
-   section.
+   The reads are made in one round rather than one per section, so a kiosk left
+   on all day asks the backend once a minute and not once a minute per block.
 
    The memory search and the scenario are deliberately NOT in this round: both
    are the reader's question, and re-running them every minute would answer a
@@ -2089,6 +2151,7 @@ export function ScaledownPanel() {
   const [riskBriefs, setRiskBriefs] = useState<Feed<ScaleDownBriefs>>({ data: null, error: null });
   const [scenarios, setScenarios] = useState<Feed<ScaleDownScenarios>>({ data: null, error: null });
   const [experiments, setExperiments] = useState<Feed<ScaleDownExperiments>>({ data: null, error: null });
+  const [quality, setQuality] = useState<Feed<ScaleDownQuality>>({ data: null, error: null });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [at, setAt] = useState<Date | null>(null);
@@ -2100,7 +2163,7 @@ export function ScaledownPanel() {
     let alive = true;
 
     async function read(first: boolean) {
-      const [s, m, t, r, d, e, p, v, a, f, u, pb, rb, pbs, rbs, sc, x] =
+      const [s, m, t, r, d, e, p, v, a, f, u, pb, rb, pbs, rbs, sc, x, q] =
         await Promise.allSettled([
           getScaleDownStatus(),
           getScaleDownMetrics(),
@@ -2119,6 +2182,7 @@ export function ScaledownPanel() {
           getScaleDownBriefs("risk", BRIEF_HISTORY_LIMIT),
           getScaleDownScenarios(SCENARIO_HISTORY_LIMIT),
           getScaleDownExperiments(EXPERIMENT_LIMIT),
+          getScaleDownQuality(),
         ]);
       if (!alive) return;
       if (s.status === "fulfilled") {
@@ -2158,6 +2222,7 @@ export function ScaledownPanel() {
       setRiskBriefs(feed(rbs, "Could not load the kept risk briefs."));
       setScenarios(feed(sc, "Could not load the kept scenarios."));
       setExperiments(feed(x, "Could not load the ScaleDown experiments."));
+      setQuality(feed(q, "Could not load the ScaleDown quality report."));
       setAt(new Date());
       if (first) setLoading(false);
       setBusy(false);
@@ -2196,6 +2261,7 @@ export function ScaledownPanel() {
       riskBriefs={riskBriefs}
       scenarios={scenarios}
       experiments={experiments}
+      quality={quality}
       busy={busy}
       onReload={() => {
         setBusy(true);

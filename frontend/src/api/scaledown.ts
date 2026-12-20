@@ -949,3 +949,113 @@ export function historyBehind<T extends { at: string }>(
   const match = rows.find((row) => row.at === at) ?? null;
   return withoutHeadline(rows, match, (row) => row.at === at);
 }
+
+/* -------------------------------------- what each model cost, and how it scored
+|
+|   One read that puts the call log beside the eval rows: what a model cost and
+|   how fast it answered, beside how well it scored. `scaledown.metrics.
+|   quality_by_model` reads both stores `mode=ro` and is emphatic about the
+|   difference this file has to keep — a model the call log never saw has
+|   `calls: null`, not 0, and one nobody scored has `quality: null`, not a
+|   score of nothing. A measured `0` is a real answer and stays 0; only a
+|   figure that was never sent is null, and the panel prints "—" for it.
+|
+|   `models` is the union of the three sources — called, scored, experimented
+|   on — so a row may carry any one of them and nothing else. */
+
+/** What a model scored over the eval cases it was run on. A measured `0` is a
+    score; `quality: null` on the row is "never scored". */
+export interface ScaleDownQualityScore {
+  score: number | null;
+  cases: number | null;
+  schema_ok: number | null;
+  exact_ok: number | null;
+}
+
+/** What a prompt variant came to when this model was asked to answer it. The
+    lab names every model a run scored, so one run counts for each of them. */
+export interface ScaleDownQualityExperiment {
+  runs: number | null;
+  score: number | null;
+}
+
+/** One model, as the quality report joins it: its calls and spend (from the
+    gateway's log), its latency, its eval score, its experiment score. Every
+    figure is nullable, and null means "not measured" — never zero. */
+export interface ScaleDownQualityRow {
+  model: string;
+  calls: number | null;
+  errors: number | null;
+  cache_hits: number | null;
+  tokens: number | null;
+  estimated_usd: number | null;
+  latency_ms: { p50: number | null; p95: number | null };
+  quality: ScaleDownQualityScore | null;
+  experiments: ScaleDownQualityExperiment | null;
+}
+
+/** GET /api/scaledown/quality — one row per model, sorted by name. An empty
+    list is "nothing measured or scored yet", never a failure. */
+export interface ScaleDownQuality {
+  models: ScaleDownQualityRow[];
+}
+
+/** A score block as the wire sent it, or null when it sent none. The object is
+    kept even when a figure inside it is missing: `cases` absent says nothing
+    about `score`, and nulling the whole block would hide the score it did
+    send. */
+function qualityScore(raw: unknown): ScaleDownQualityScore | null {
+  if (!raw || typeof raw !== "object") return null;
+  const score = raw as Record<string, unknown>;
+  return {
+    score: numberOrNull(score.score),
+    cases: numberOrNull(score.cases),
+    schema_ok: numberOrNull(score.schema_ok),
+    exact_ok: numberOrNull(score.exact_ok),
+  };
+}
+
+/** An experiment block as the wire sent it, or null when the prompt lab never
+    scored this model — which is not the same answer as a score of nothing. */
+function qualityExperiment(raw: unknown): ScaleDownQualityExperiment | null {
+  if (!raw || typeof raw !== "object") return null;
+  const experiment = raw as Record<string, unknown>;
+  return {
+    runs: numberOrNull(experiment.runs),
+    score: numberOrNull(experiment.score),
+  };
+}
+
+/** One row as the wire sent it, or null when it is not a row. A row that
+    cannot be named is kept and printed as "—": it still carries calls and a
+    score, and dropping it would shrink the report's evidence. An array is not
+    a row, though — it would print as a line of blanks. */
+function qualityRow(raw: unknown): ScaleDownQualityRow | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  const latency = (
+    row.latency_ms && typeof row.latency_ms === "object" ? row.latency_ms : {}
+  ) as Record<string, unknown>;
+  return {
+    model: typeof row.model === "string" ? row.model : "",
+    calls: numberOrNull(row.calls),
+    errors: numberOrNull(row.errors),
+    cache_hits: numberOrNull(row.cache_hits),
+    tokens: numberOrNull(row.tokens),
+    estimated_usd: numberOrNull(row.estimated_usd),
+    latency_ms: { p50: numberOrNull(latency.p50), p95: numberOrNull(latency.p95) },
+    quality: qualityScore(row.quality),
+    experiments: qualityExperiment(row.experiments),
+  };
+}
+
+// GET /api/scaledown/quality — cost and latency beside the eval scores. The
+// route takes no parameters and answers while ScaleDown is disabled, so there
+// is nothing to bound and nothing to guard here.
+export async function getScaleDownQuality(): Promise<ScaleDownQuality> {
+  const body = (await api.get<{ models?: unknown }>("/api/scaledown/quality")).data ?? {};
+  const models = Array.isArray(body.models) ? body.models : [];
+  return {
+    models: models.map(qualityRow).filter((row): row is ScaleDownQualityRow => row !== null),
+  };
+}

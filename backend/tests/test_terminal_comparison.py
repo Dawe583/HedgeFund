@@ -249,3 +249,25 @@ def test_market_replay_bootstrap_failure_is_visible_and_briefly_cached(client, t
     assert second.status_code == 503
     assert "public provider offline" in first.json()["detail"]
     assert len(calls) == 1
+
+
+def test_public_market_replay_outage_is_not_an_invalid_selection(client, tmp_path, monkeypatch):
+    from app.routers import terminal
+
+    monkeypatch.setenv("TERMINAL_MARKET_REPLAY_PATH", str(tmp_path / "offline-market-replay.json"))
+    monkeypatch.setenv("TERMINAL_REPLAY_AUTOBUILD", "1")
+
+    def fail(path):
+        raise ValueError("hyperliquid offline")
+
+    monkeypatch.setattr(terminal, "build_market_replay_cache", fail)
+
+    resolution = client.get("/api/terminal/instruments/resolve", params={"q": "xyz:SP500"})
+    comparison = client.get("/api/terminal/comparison", params={"symbols": "xyz:SP500,xyz:GOLD"})
+    synthetic = client.get("/api/terminal/comparison", params={"symbols": "SYNTH:INDEX,SYNTH:GOLD"})
+
+    assert resolution.status_code == 503
+    assert "hyperliquid offline" in resolution.json()["detail"]
+    assert comparison.status_code == 503
+    assert "hyperliquid offline" in comparison.json()["detail"]
+    assert synthetic.status_code == 200

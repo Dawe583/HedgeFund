@@ -179,3 +179,28 @@ def test_missing_macro_replay_autobuilds_public_cache(client, tmp_path, monkeypa
     history = client.get("/api/terminal/macro/history", params={"series": "OWNERPOLICY"})
     assert history.status_code == 200
     assert history.json()[0]["provenance"]["query"]["parameters"]["macro_replay"] == "owner-macro-test"
+
+
+def test_public_macro_replay_outage_is_not_an_invalid_selection(client, tmp_path, monkeypatch):
+    from app.routers import terminal
+
+    monkeypatch.setenv("TERMINAL_MACRO_REPLAY_PATH", str(tmp_path / "offline-macro-replay.json"))
+    monkeypatch.setenv("TERMINAL_REPLAY_AUTOBUILD", "1")
+
+    def fail(path):
+        raise ValueError("fred offline")
+
+    monkeypatch.setattr(terminal, "build_macro_replay_cache", fail)
+
+    history = client.get("/api/terminal/macro/history", params={"series": "DGS10"})
+    comparison = client.get(
+        "/api/terminal/comparison",
+        params={"symbols": "SYNTH:INDEX,SYNTH:GOLD", "macro": "DGS10"},
+    )
+    synthetic = client.get("/api/terminal/macro/history", params={"series": "SYNTHPOLICY"})
+
+    assert history.status_code == 503
+    assert "fred offline" in history.json()["detail"]
+    assert comparison.status_code == 503
+    assert "fred offline" in comparison.json()["detail"]
+    assert synthetic.status_code == 200

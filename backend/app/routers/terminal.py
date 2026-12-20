@@ -125,41 +125,47 @@ def _build_replay_cache(path: Path, builder) -> None:
         _REPLAY_BUILD_RETRY_AFTER.pop(key, None)
 
 
-def _load_replay_pack(path: Path, model, builder, *, strict: bool):
+def _load_replay_pack(path: Path, model, builder, *, strict: bool, error_sink: list[ReplayBuildError] | None = None):
     if not path.exists():
         try:
             _build_replay_cache(path, builder)
-        except ReplayBuildError:
+        except ReplayBuildError as exc:
+            if error_sink is not None:
+                error_sink.append(exc)
             if strict:
                 raise
             return None
     return model.model_validate(json.loads(path.read_text(encoding="utf-8")))
 
 
-def load_real_replay(*, strict: bool = False) -> TerminalMarketReplayPack | None:
+def load_real_replay(*, strict: bool = False, error_sink: list[ReplayBuildError] | None = None) -> TerminalMarketReplayPack | None:
     path = _owner_replay_path("TERMINAL_MARKET_REPLAY_PATH", REAL_REPLAY_PATH)
-    return _load_replay_pack(path, TerminalMarketReplayPack, build_market_replay_cache, strict=strict)
+    return _load_replay_pack(path, TerminalMarketReplayPack, build_market_replay_cache, strict=strict, error_sink=error_sink)
 
 
-def load_macro_replay(*, strict: bool = False) -> TerminalMacroReplayPack | None:
+def load_macro_replay(*, strict: bool = False, error_sink: list[ReplayBuildError] | None = None) -> TerminalMacroReplayPack | None:
     path = _owner_replay_path("TERMINAL_MACRO_REPLAY_PATH", MACRO_REPLAY_PATH)
-    return _load_replay_pack(path, TerminalMacroReplayPack, build_macro_replay_cache, strict=strict)
+    return _load_replay_pack(path, TerminalMacroReplayPack, build_macro_replay_cache, strict=strict, error_sink=error_sink)
 
 
-def load_universe() -> tuple[list[Instrument], list[TerminalBarSeries]]:
+def load_universe() -> tuple[list[Instrument], list[TerminalBarSeries], ReplayBuildError | None]:
     pack = load_fixture_pack()
-    replay = load_real_replay()
+    errors: list[ReplayBuildError] = []
+    replay = load_real_replay(error_sink=errors)
+    error = errors[0] if errors else None
     if replay is None:
-        return pack.instruments, pack.bar_series
-    return [*pack.instruments, *replay.instruments], [*pack.bar_series, *replay.bar_series]
+        return pack.instruments, pack.bar_series, error
+    return [*pack.instruments, *replay.instruments], [*pack.bar_series, *replay.bar_series], error
 
 
-def load_macro_universe() -> tuple[list[MacroSeries], list[MacroObservation]]:
+def load_macro_universe() -> tuple[list[MacroSeries], list[MacroObservation], ReplayBuildError | None]:
     pack = load_fixture_pack()
-    replay = load_macro_replay()
+    errors: list[ReplayBuildError] = []
+    replay = load_macro_replay(error_sink=errors)
+    error = errors[0] if errors else None
     if replay is None:
-        return pack.macro_series, pack.macro_observations
-    return [*pack.macro_series, *replay.macro_series], [*pack.macro_observations, *replay.macro_observations]
+        return pack.macro_series, pack.macro_observations, error
+    return [*pack.macro_series, *replay.macro_series], [*pack.macro_observations, *replay.macro_observations], error
 
 
 
@@ -181,6 +187,48 @@ def resolver_read_provenance(endpoint: str, parameters: dict) -> TerminalProvena
 
 def normalize_spelling(value: str) -> str:
     return "".join(value.upper().split())
+
+
+def is_public_market_replay_spelling(query: str) -> bool:
+    from scripts.build_hyperliquid_replay import DEFAULT_SYMBOLS
+
+    wanted = normalize_spelling(query)
+    for symbol in DEFAULT_SYMBOLS:
+        leaf = symbol.split(":", 1)[1]
+        spellings = {
+            symbol,
+            f"instrument:hyperliquid:{leaf.lower().replace('_', '-')}",
+            f"Hyperliquid {leaf} perpetual",
+        }
+        if wanted in {normalize_spelling(item) for item in spellings}:
+            return True
+    return False
+
+
+def is_public_macro_replay_spelling(query: str) -> bool:
+    from scripts.build_macro_replay import SERIES
+
+    wanted = normalize_spelling(query)
+    for provider_series_id, (title, _units) in SERIES.items():
+        spellings = {
+            provider_series_id,
+            f"macro:fred:{provider_series_id.lower()}",
+            f"fred:{provider_series_id}",
+            title,
+        }
+        if wanted in {normalize_spelling(item) for item in spellings}:
+            return True
+    return False
+
+
+def raise_market_replay_unavailable(error: ReplayBuildError | None, spellings: Iterable[str]) -> None:
+    if error is not None and any(is_public_market_replay_spelling(spelling) for spelling in spellings):
+        raise HTTPException(status_code=503, detail=f"Hyperliquid public replay is unavailable: {error}")
+
+
+def raise_macro_replay_unavailable(error: ReplayBuildError | None, spellings: Iterable[str]) -> None:
+    if error is not None and any(is_public_macro_replay_spelling(spelling) for spelling in spellings):
+        raise HTTPException(status_code=503, detail=f"FRED public macro replay is unavailable: {error}")
 
 
 def exact_matches(instruments: list[Instrument], query: str) -> list[tuple[Instrument, ProviderSymbol | None, float]]:
@@ -696,7 +744,8 @@ def read_macro_history(
     spellings = split_spellings(series)
     if not 1 <= len(spellings) <= 2:
         raise HTTPException(status_code=422, detail="Macro history reads one or two unique series.")
-    series_list, observations = load_macro_universe()
+    series_list, observations, macro_error = load_macro_universe()
+    raise_macro_replay_unavailable(macro_error, spellings)
     resolved: list[MacroSeries] = []
     for spelling in spellings:
         item = resolve_macro_series_or_422(series_list, spelling)
@@ -719,8 +768,11 @@ def read_macro_history(
 @router.get("/api/terminal/instruments/resolve", response_model=InstrumentResolution)
 def read_instrument_resolution(q: str = Query(min_length=1)) -> InstrumentResolution:
     """Resolve one canonical, display or provider spelling without inventing matches."""
-    instruments, _bar_series = load_universe()
-    return resolve_instrument(instruments, q)
+    instruments, _bar_series, market_error = load_universe()
+    resolution = resolve_instrument(instruments, q)
+    if resolution.status == "unknown":
+        raise_market_replay_unavailable(market_error, [q])
+    return resolution
 
 
 @router.get("/api/terminal/comparison", response_model=TerminalComparison)
@@ -730,11 +782,12 @@ def read_terminal_comparison(
     macro: str | None = Query(default=None, description="Comma-separated macro series IDs or provider spellings"),
 ) -> TerminalComparison:
     """Align instruments and optional macro history without claiming causality."""
-    universe_instruments, universe_bar_series = load_universe()
+    universe_instruments, universe_bar_series, market_error = load_universe()
     spellings = split_spellings(symbols)
     all_resolutions = [resolve_instrument(universe_instruments, spelling) for spelling in spellings]
     unresolved = [resolution.query for resolution in all_resolutions if resolution.status != "resolved"]
     if unresolved:
+        raise_market_replay_unavailable(market_error, unresolved)
         raise HTTPException(status_code=422, detail=f"Unresolved instrument spelling(s): {', '.join(unresolved)}")
 
     resolutions: list[InstrumentResolution] = []
@@ -753,6 +806,7 @@ def read_terminal_comparison(
     if base:
         base_resolution = resolve_instrument(universe_instruments, base)
         if base_resolution.status != "resolved" or base_resolution.instrument is None:
+            raise_market_replay_unavailable(market_error, [base])
             raise HTTPException(status_code=422, detail="The base instrument spelling is unresolved.")
         base_id = base_resolution.instrument.instrument_id
         if base_id not in resolved_ids:
@@ -774,7 +828,8 @@ def read_terminal_comparison(
         macro_spellings = split_spellings(macro)
         if len(macro_spellings) > 2:
             raise HTTPException(status_code=422, detail="A comparison accepts at most two macro series.")
-        all_macro_series, macro_observations = load_macro_universe()
+        all_macro_series, macro_observations, macro_error = load_macro_universe()
+        raise_macro_replay_unavailable(macro_error, macro_spellings)
         resolved_macro: list[MacroSeries] = []
         for spelling in macro_spellings:
             item = resolve_macro_series_or_422(all_macro_series, spelling)

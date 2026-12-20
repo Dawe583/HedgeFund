@@ -391,12 +391,21 @@ def write_rail_snapshots(desk) -> None:
                 evaluation = getattr(
                     getattr(strategy, "_strategy", strategy), "last_evaluation", None
                 )
+                instrument = getattr(desk, "instrument_ids", {}).get(spec.bot)
+                beat = (getattr(desk, "quote_beats", None) or {}).get(instrument)
+                # Export an expiry, not a frozen age: a stalled snapshot must
+                # never look like a live wire to the external watchdog.
+                quote_alive_until = None
+                if beat is not None:
+                    ttl = QUOTE_ALIVE_S - (_time.monotonic() - beat)
+                    quote_alive_until = (_dt.datetime.now(_dt.UTC) + _dt.timedelta(seconds=ttl)).isoformat()
                 set_state(session, f"feed/{spec.bot}", {
                     "bot": spec.bot,
                     "symbol": spec.symbol,
                     "timeframe": spec.timeframe,
                     "feed_stale": health.stale(),
                     "bars_silent_s": None if never_delivered else round(silent, 1),
+                    "quote_alive_until": quote_alive_until,
                     "never_delivered": never_delivered,
                     "timeout_s": health.timeout_s,
                     "missed_bars": missed_bars,

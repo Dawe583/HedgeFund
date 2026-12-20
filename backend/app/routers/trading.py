@@ -701,6 +701,7 @@ def trading_status(
                     "timeframe": feed.get("timeframe"),
                     "feed_stale": feed.get("feed_stale"),
                     "bars_silent_s": feed.get("bars_silent_s"),
+                    "quote_alive_until": feed.get("quote_alive_until"),
                     "never_delivered": feed.get("never_delivered"),
                     "timeout_s": feed.get("timeout_s"),
                     "missed_bars": feed.get("missed_bars"),

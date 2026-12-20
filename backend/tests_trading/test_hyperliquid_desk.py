@@ -214,6 +214,8 @@ def test_operational_snapshot_writes_feed_health_for_the_status_surface(tmp_path
         _instrument_id_strs={spec.bot: hl.instrument_id(spec.symbol)},
         states={spec.bot: SimpleNamespace(rails=Mock(snapshot=lambda _: {}), exposure_book=book, vetoes=[])},
         frames={spec.bot: SimpleNamespace(missed_bars=2, backfilled_bars=1)},
+        instrument_ids={spec.bot: "GOLD"},
+        quote_beats={"GOLD": runner.time.monotonic()},
         feed_health={spec.bot: health},
         _strategy_for=lambda bot: strategy,
     )
@@ -227,6 +229,7 @@ def test_operational_snapshot_writes_feed_health_for_the_status_surface(tmp_path
     assert feed["timeframe"] == "1h"
     assert feed["feed_stale"] is True
     assert feed["bars_silent_s"] == 60.0
+    assert feed["quote_alive_until"] > feed["written_at"]
     assert feed["never_delivered"] is False
     assert feed["timeout_s"] == 50.0
     assert feed["missed_bars"] == 2

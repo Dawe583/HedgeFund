@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 
 import pandas as pd
 import pytest
@@ -459,8 +460,48 @@ def test_desk_persists_official_candle_and_count_for_tape_reconciliation(tmp_pat
     engine.dispose()
 
 
+def test_repair_only_fills_closed_fully_signed_certified_gaps(tmp_path, capsys):
+    from trading.research import main
+
+    meta = dict(venue="hyperliquid", instrument_type="perp")
+    opened = dt.datetime(2024, 1, 1)
+    with session_for(tmp_path) as session:
+        for hour, scenario in enumerate(("good", "missing_side", "bad_count", "bad_volume", "partial", "future")):
+            at = opened + dt.timedelta(hours=hour)
+            if scenario == "future":
+                at = at.replace(year=2099)
+            candle = dict(open_time=at, open=100., high=101., low=99., close=100., volume=3.)
+            upsert_candles(session, "xyz:GOLD", "1h", [candle], **meta)
+            bar = dict(open_time=at, volume=4. if scenario == "bad_volume" else 3.,
+                       trade_count=3 if scenario == "bad_count" else 2)
+            if scenario == "partial":
+                bar["buy_volume"] = 0.5
+            upsert_orderflow_bars(session, "xyz:GOLD", "1h", [bar], **meta)
+            ns = pd.Timestamp(at).value
+            upsert_orderflow_events(session, "xyz:GOLD", [
+                dict(ts_event=ns, price=100., size=2., side="buyer", event_key=f"{hour}-a"),
+                dict(ts_event=ns + 1, price=100., size=1., event_key=f"{hour}-b",
+                     side=None if scenario == "missing_side" else "seller"),
+            ], **meta)
+        session.commit()
+
+    args = ["repair-orderflow-signed", "--symbol", "xyz:GOLD", "--db", str(tmp_path / "research.db")]
+    assert main([*args, "--dry-run"]) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert (preview["candidates"], preview["would_repair"], preview["repaired"]) == (4, 1, 0)
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["repaired"] == 1
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["repaired"] == 0
+    with session_for(tmp_path) as session:
+        good, *others = session.scalars(select(OrderFlowBar).order_by(OrderFlowBar.open_time))
+        assert (good.buy_volume, good.sell_volume, good.signed_volume, good.signed_coverage) == (2., 1., 1., 1.)
+        assert good.source == "hyperliquid_certified:trades"
+        assert all(row.signed_volume is None for row in others)
+        assert others[3].buy_volume == 0.5
+
+
 def test_execution_tape_is_idempotent_and_certifies_exact_bars(tmp_path, capsys):
-    import json
 
     from trading.research import main
 

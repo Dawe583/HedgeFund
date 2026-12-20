@@ -9788,6 +9788,8 @@ export interface components {
             missed_bars?: number | null;
             /** Never Delivered */
             never_delivered?: boolean | null;
+            /** Quote Alive Until */
+            quote_alive_until?: string | null;
             /** Running */
             running: boolean;
             /** Symbol */

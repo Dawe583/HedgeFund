@@ -1,9 +1,53 @@
 """Static install contracts for research automation and feed remediation."""
 
+import subprocess
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_watchdog_requires_consecutive_polls_of_the_same_process(tmp_path):
+    script = ROOT / "scripts/pi-feed-watchdog.sh"
+    harness = r"""
+    systemctl() {
+        case "$*" in
+          *ActiveEnterTimestamp*) echo boot ;;
+          *MainPID*) cat "$HOME/pid" ;;
+        esac
+    }
+    date() {
+        if [ "$1" = -d ]; then echo 100; else echo 1000; fi
+    }
+    curl() {
+        echo "$NEXT" > "$HOME/pid"
+        echo "$STATUS"
+    }
+    kill() { echo "signal $book $1"; }
+    source "$1"
+    """
+    stale = '{"bots":[{"timeout_s":10,"bars_silent_s":90,"quote_alive_until":"2099-01-01T00:00:00+00:00"}]}'
+
+    def poll(pid, status=stale, next_pid=None):
+        (tmp_path / "pid").write_text(str(pid))
+        return subprocess.run(
+            ["bash", "-c", harness, "watchdog", str(script)],
+            env={"HOME": str(tmp_path), "NEXT": str(next_pid or pid), "STATUS": status},
+            capture_output=True, text=True, check=True,
+        ).stdout.splitlines()
+
+    assert not poll(100)
+    assert not poll(101)
+    assert not poll(101, stale.replace("2099", "2000"))
+    assert not poll(101)
+    assert not poll(101, '{"bots":[{"timeout_s":10,"bars_silent_s":90}]}')
+    assert not poll(101)
+    assert not poll(101, "offline")
+    assert not poll(101)
+    assert not poll(101, next_pid=102)
+    assert not poll(102, "offline")
+    assert not poll(102)
+    assert poll(102) == [f"signal {book} 102" for book in ("main", "crypto", "tradflow")]
 
 
 def test_release_installer_wires_nightly_validation_grid():

@@ -17,20 +17,27 @@ STATE="$STATE_DIR/feed-watchdog.state"
 LOG="$STATE_DIR/feed-watchdog.log"
 API=http://localhost:5830
 touch "$STATE"
+main_pid() {
+  if [ "$scope" = user ]; then
+    systemctl --user show -p MainPID --value "$unit" 2>/dev/null
+  else
+    systemctl show -p MainPID --value "$unit" 2>/dev/null
+  fi
+}
+
 for book in main crypto tradflow; do
   case "$book" in
     main) unit=hedgefund-engine; scope=system ;;
     crypto) unit=hedgefund-engine-crypto; scope=system ;;
     tradflow) unit=hedgefund-engine-tradflow; scope=user ;;
   esac
+  pid=$(main_pid)
   if [ "$scope" = user ]; then
-    pid=$(systemctl --user show -p MainPID --value "$unit" 2>/dev/null)
     active_at=$(systemctl --user show -p ActiveEnterTimestamp --value "$unit" 2>/dev/null)
   else
-    pid=$(systemctl show -p MainPID --value "$unit" 2>/dev/null)
     active_at=$(systemctl show -p ActiveEnterTimestamp --value "$unit" 2>/dev/null)
   fi
-  [ "$pid" = "0" ] && pid=
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || pid=
   uptime_s=0
   if [ -n "$pid" ] && [ -n "$active_at" ]; then
     active_s=$(date -d "$active_at" +%s 2>/dev/null || echo 0)
@@ -38,7 +45,7 @@ for book in main crypto tradflow; do
     [ "$active_s" -gt 0 ] && uptime_s=$((now_s - active_s))
   fi
   stale=$(curl -fsS -m 8 "$API/api/trading/status?book=$book" 2>/dev/null | python3 -c "
-import json, sys
+import datetime as dt, json, math, sys
 try:
     uptime_s = float(sys.argv[1])
     bots = json.load(sys.stdin).get('bots', [])
@@ -46,9 +53,12 @@ try:
     def overdue(bot):
         try:
             timeout_s = float(bot.get('timeout_s') or 0)
+            expiry = dt.datetime.fromisoformat(bot.get('quote_alive_until'))
+            if expiry < dt.datetime.now(dt.timezone.utc):
+                return False
         except (TypeError, ValueError):
             return False
-        if timeout_s <= 0:
+        if not math.isfinite(timeout_s) or timeout_s <= 0 or uptime_s < timeout_s:
             return False
         threshold_s = 2 * timeout_s
         if bot.get('never_delivered'):
@@ -57,7 +67,8 @@ try:
             # killed minutes after it starts.
             return uptime_s > threshold_s
         try:
-            return float(bot.get('bars_silent_s')) > threshold_s
+            silent = float(bot.get('bars_silent_s'))
+            return math.isfinite(silent) and silent > threshold_s
         except (TypeError, ValueError):
             return False
 
@@ -67,34 +78,20 @@ except Exception:
 " "$uptime_s" 2>/dev/null)
   # A stopped engine is systemd's restart problem, not evidence of a dead
   # tape. Never carry a stale count across a process restart.
-  [ -z "$pid" ] && stale=0
   key="stale_$book"
-  count=$(grep "^$key=" "$STATE" 2>/dev/null | cut -d= -f2)
-  count=${count:-0}
-  case "$count" in ''|*[!0-9]*) count=0 ;; esac
-  if [ "$stale" = "1" ]; then
-    count=$((count + 1))
-    sed -i "/^$key=/d" "$STATE"; echo "$key=$count" >> "$STATE"
-    if [ "$count" -ge 2 ]; then
-      case "$book" in
-        main) unit=hedgefund-engine; scope=system ;;
-        crypto) unit=hedgefund-engine-crypto; scope=system ;;
-        tradflow) unit=hedgefund-engine-tradflow; scope=user ;;
-      esac
-      if [ "$scope" = user ]; then
-        pid=$(systemctl --user show -p MainPID --value "$unit" 2>/dev/null)
-      else
-        pid=$(systemctl show -p MainPID --value "$unit" 2>/dev/null)
-      fi
-      [ "$pid" = "0" ] && pid=
-      if [ -n "$pid" ]; then
-        echo "$(date -u +%FT%TZ) watchdog: $book feed stale across $count checks — killing pid $pid for systemd revival" >> "$LOG"
+  # A failed poll breaks the streak. Never signal a replacement process
+  # that started between the status request and the final systemd lookup.
+  pending=0
+  if [ "$stale" = "1" ] && [ -n "$pid" ] && [ "$uptime_s" -gt 0 ]; then
+    if grep -Fxq "$key=$pid:$active_s" "$STATE"; then
+      if [ "$(main_pid)" = "$pid" ]; then
+        echo "$(date -u +%FT%TZ) watchdog: $book feed stale across 2 checks — killing pid $pid for systemd revival" >> "$LOG"
         kill "$pid"
-        sed -i "/^$key=/d" "$STATE"; echo "$key=0" >> "$STATE"
       fi
+    else
+      pending="$pid:$active_s"
     fi
-  elif [ "$stale" = "0" ]; then
-    sed -i "/^$key=/d" "$STATE"; echo "$key=0" >> "$STATE"
   fi
-  # 'err' (API unreachable) never increments — a web outage is not tape staleness
+  sed "/^$key=/d" "$STATE" > "$STATE.$$" &&
+    echo "$key=$pending" >> "$STATE.$$" && mv "$STATE.$$" "$STATE"
 done

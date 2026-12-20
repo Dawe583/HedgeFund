@@ -54,6 +54,7 @@ from trading.risk_policy import PROFILE_ORDER, resolve_risk_config, version_risk
 from trading.models import (
     BacktestRun,
     BacktestValidation,
+    OrderFlowBar,
     init_schema,
     make_engine,
     make_session_factory,
@@ -1641,8 +1642,6 @@ def cmd_repair_orderflow_signed(args) -> int:
     same standard certify-tradflow-tape applies. Partial or absent tapes stay
     NULL, honestly.
     """
-    from trading.models import OrderFlowBar
-
     path = Path(args.db).expanduser().resolve()
     if not path.is_file():
         raise SystemExit(f"research database not found: {path}")
@@ -1650,7 +1649,12 @@ def cmd_repair_orderflow_signed(args) -> int:
     if interval_ns is None:
         raise SystemExit(f"unsupported timeframe {args.timeframe}")
 
-    engine = create_engine(f"sqlite:///{path}")
+    if args.days < 0:
+        raise SystemExit("--days must be non-negative")
+    mode = "ro" if args.dry_run else "rw"
+    engine = create_engine(f"sqlite:///{path.as_uri()}?mode={mode}&uri=true")
+    now = dt.datetime.now(dt.UTC).replace(tzinfo=None)
+    cutoff = now - dt.timedelta(microseconds=interval_ns // 1000)
     repaired, skipped, candidates = 0, 0, 0
     try:
         with make_session_factory(engine)() as session:
@@ -1660,49 +1664,76 @@ def cmd_repair_orderflow_signed(args) -> int:
                     OrderFlowBar.symbol == canonical_symbol(args.symbol),
                     OrderFlowBar.timeframe == args.timeframe,
                     OrderFlowBar.venue == "hyperliquid",
+                    OrderFlowBar.instrument_type == "perp",
+                    OrderFlowBar.open_time <= cutoff,
                     OrderFlowBar.signed_volume.is_(None),
-                    OrderFlowBar.trade_count.isnot(None),
+                    OrderFlowBar.buy_volume.is_(None),
+                    OrderFlowBar.sell_volume.is_(None),
+                    OrderFlowBar.signed_coverage.is_(None),
+                    OrderFlowBar.trade_count > 0,
+                    OrderFlowBar.volume > 0,
                 )
                 .order_by(OrderFlowBar.open_time)
             )
             if args.days:
-                since = dt.datetime.now(dt.UTC).replace(tzinfo=None) - dt.timedelta(days=args.days)
+                since = now - dt.timedelta(days=args.days)
                 q = q.where(OrderFlowBar.open_time >= since)
-            bars = session.execute(q).scalars().all()
-            candidates = len(bars)
-            for bar in bars:
-                open_ns = int(pd.Timestamp(bar.open_time).tz_localize("UTC").value)
+            ids = session.scalars(q.with_only_columns(OrderFlowBar.id)).all()
+            candidates = len(ids)
+            session.rollback()
+            for bar_id in ids:
+                # SQLite legacy mode does not start a snapshot for SELECT.
+                # Certify and aggregate the same snapshot, then release it
+                # before the next bar. A concurrent writer wins on conflict.
+                session.execute(text("BEGIN"))
+                bar = session.scalar(q.where(OrderFlowBar.id == bar_id))
+                if bar is None:
+                    session.rollback()
+                    skipped += 1
+                    continue
+                open_ns = int(pd.Timestamp(bar.open_time).value)
                 report = certify_orderflow_event_tape(
                     session, bar.symbol, args.timeframe, venue="hyperliquid",
                     start_ns=open_ns, end_ns=open_ns + interval_ns,
                 )
                 if not report["certified"]:
+                    session.rollback()
                     skipped += 1
                     continue
                 events = load_orderflow_events_df(
                     session, bar.symbol, venue="hyperliquid",
                     start_ns=open_ns, end_ns=open_ns + interval_ns, event_type="trade",
                 )
-                buy = float(events.loc[events["side"] == "buyer", "size"].sum())
-                sell = float(events.loc[events["side"] == "seller", "size"].sum())
-                if buy + sell <= 0:
+                if (events.empty or not events["side"].isin(["buyer", "seller"]).all()
+                        or not np.isfinite(events[["price", "size"]]).all().all()
+                        or (events[["price", "size"]] <= 0).any().any()):
+                    session.rollback()
                     skipped += 1
                     continue
-                if not args.dry_run:
+                buy = float(events.loc[events["side"] == "buyer", "size"].sum())
+                sell = float(events.loc[events["side"] == "seller", "size"].sum())
+                coverage = (buy + sell) / bar.volume
+                if not 0.999999 <= coverage <= 1.000001:
+                    session.rollback()
+                    skipped += 1
+                    continue
+                if args.dry_run:
+                    session.rollback()
+                else:
                     bar.buy_volume = buy
                     bar.sell_volume = sell
                     bar.signed_volume = buy - sell
-                    if bar.volume and float(bar.volume) > 0:
-                        bar.signed_coverage = (buy + sell) / float(bar.volume)
+                    bar.signed_coverage = coverage
+                    bar.source = "hyperliquid_certified:trades"
+                    session.commit()
                 repaired += 1
-            if not args.dry_run:
-                session.commit()
     finally:
         engine.dispose()
 
     print(json.dumps({
         "symbol": canonical_symbol(args.symbol), "timeframe": args.timeframe,
-        "candidates": candidates, "repaired": repaired, "skipped_uncertified": skipped,
+        "candidates": candidates, "repaired": 0 if args.dry_run else repaired,
+        "would_repair": repaired, "skipped_uncertified": skipped,
         "dry_run": bool(args.dry_run),
     }))
     return 0

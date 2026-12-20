@@ -152,6 +152,7 @@ class TradingStatusBot(BaseModel):
     timeframe: str | None = None
     feed_stale: bool | None = None
     bars_silent_s: float | None = None
+    quote_alive_until: dt.datetime | None = None
     never_delivered: bool | None = None
     timeout_s: float | None = None
     missed_bars: int | None = None

@@ -171,6 +171,7 @@ def test_status_exposes_runner_feed_health_without_confusing_kv_rows_for_bots(cl
             "timeframe": "1h",
             "feed_stale": True,
             "bars_silent_s": 5400.0,
+            "quote_alive_until": now.isoformat(),
             "never_delivered": False,
             "timeout_s": 5400.0,
             "missed_bars": 2,
@@ -191,6 +192,7 @@ def test_status_exposes_runner_feed_health_without_confusing_kv_rows_for_bots(cl
     assert bot["timeframe"] == "1h"
     assert bot["feed_stale"] is True
     assert bot["bars_silent_s"] == 5400.0
+    assert dt.datetime.fromisoformat(bot["quote_alive_until"]) == now
     assert bot["never_delivered"] is False
     assert bot["timeout_s"] == 5400.0
     assert bot["missed_bars"] == 2

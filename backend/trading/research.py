@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, select, text
 
 
 from trading.symbols import canonical_symbol
@@ -1628,6 +1628,86 @@ def cmd_reconcile_candles(args) -> int:
     return 0 if all_ok else 1
 
 
+def cmd_repair_orderflow_signed(args) -> int:
+    """Re-aggregate signed flow from the certified event tape for bars that lack it.
+
+    Bars written while the live tick capture was interrupted carry NULL signed
+    fields — the design forbids inferring flow from candles, so they stay holes
+    forever unless the stored event tape can re-derive them. Re-aggregation
+    from measured events is not inference: it is the same evidence the live
+    path would have written, recomputed. The gate is strict — a bar is
+    repaired only when its one-hour tape certifies complete (exact trade-count
+    match, volume tolerance, price range) against the official candle, the
+    same standard certify-tradflow-tape applies. Partial or absent tapes stay
+    NULL, honestly.
+    """
+    from trading.models import OrderFlowBar
+
+    path = Path(args.db).expanduser().resolve()
+    if not path.is_file():
+        raise SystemExit(f"research database not found: {path}")
+    interval_ns = TIMEFRAME_NS.get(args.timeframe)
+    if interval_ns is None:
+        raise SystemExit(f"unsupported timeframe {args.timeframe}")
+
+    engine = create_engine(f"sqlite:///{path}")
+    repaired, skipped, candidates = 0, 0, 0
+    try:
+        with make_session_factory(engine)() as session:
+            q = (
+                select(OrderFlowBar)
+                .where(
+                    OrderFlowBar.symbol == canonical_symbol(args.symbol),
+                    OrderFlowBar.timeframe == args.timeframe,
+                    OrderFlowBar.venue == "hyperliquid",
+                    OrderFlowBar.signed_volume.is_(None),
+                    OrderFlowBar.trade_count.isnot(None),
+                )
+                .order_by(OrderFlowBar.open_time)
+            )
+            if args.days:
+                since = dt.datetime.now(dt.UTC).replace(tzinfo=None) - dt.timedelta(days=args.days)
+                q = q.where(OrderFlowBar.open_time >= since)
+            bars = session.execute(q).scalars().all()
+            candidates = len(bars)
+            for bar in bars:
+                open_ns = int(pd.Timestamp(bar.open_time).tz_localize("UTC").value)
+                report = certify_orderflow_event_tape(
+                    session, bar.symbol, args.timeframe, venue="hyperliquid",
+                    start_ns=open_ns, end_ns=open_ns + interval_ns,
+                )
+                if not report["certified"]:
+                    skipped += 1
+                    continue
+                events = load_orderflow_events_df(
+                    session, bar.symbol, venue="hyperliquid",
+                    start_ns=open_ns, end_ns=open_ns + interval_ns, event_type="trade",
+                )
+                buy = float(events.loc[events["side"] == "buyer", "size"].sum())
+                sell = float(events.loc[events["side"] == "seller", "size"].sum())
+                if buy + sell <= 0:
+                    skipped += 1
+                    continue
+                if not args.dry_run:
+                    bar.buy_volume = buy
+                    bar.sell_volume = sell
+                    bar.signed_volume = buy - sell
+                    if bar.volume and float(bar.volume) > 0:
+                        bar.signed_coverage = (buy + sell) / float(bar.volume)
+                repaired += 1
+            if not args.dry_run:
+                session.commit()
+    finally:
+        engine.dispose()
+
+    print(json.dumps({
+        "symbol": canonical_symbol(args.symbol), "timeframe": args.timeframe,
+        "candidates": candidates, "repaired": repaired, "skipped_uncertified": skipped,
+        "dry_run": bool(args.dry_run),
+    }))
+    return 0
+
+
 def cmd_migrate(args: argparse.Namespace) -> int:
     """Apply the research store's idempotent schema migration."""
     engine = make_engine(args.db)
@@ -1726,6 +1806,17 @@ def main(argv: list[str] | None = None) -> int:
     p_rec.add_argument("--days", type=int, default=4, help="trailing window length in days, ending at the current hour")
     p_rec.add_argument("--db", required=True, help="path to the research SQLite database")
     p_rec.set_defaults(fn=cmd_reconcile_candles)
+
+    p_rep = sub.add_parser(
+        "repair-orderflow-signed",
+        help="re-aggregate signed flow from the certified event tape for bars that lack it",
+    )
+    p_rep.add_argument("--symbol", required=True)
+    p_rep.add_argument("--timeframe", default="1h")
+    p_rep.add_argument("--days", type=int, default=0, help="limit to bars newer than N days; 0 means all")
+    p_rep.add_argument("--dry-run", action="store_true", help="report what would change without writing")
+    p_rep.add_argument("--db", required=True, help="path to the research SQLite database")
+    p_rep.set_defaults(fn=cmd_repair_orderflow_signed)
 
     p_reg = sub.add_parser(
         "register",

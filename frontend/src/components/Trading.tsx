@@ -59,6 +59,7 @@ import { choiceClass } from "./choice";
 import { WorkspaceHeading, WorkspaceIndex } from "./Workspace";
 import { TerminalTape } from "./TerminalTape";
 import { MarketWatch } from "./MarketWatch";
+import { MarkedRiskStrip } from "./MarkedRiskStrip";
 import { btnClass, cardClass, inputClass, Section, statLabelClass } from "./ui";
 import { apiError } from "./apiError";
 import { fmtAge } from "./tradingAge";
@@ -2811,6 +2812,7 @@ export default function Trading() {
       >
         {rails !== null && <RailsStrip rails={rails} />}
         <FeedHealthStrip bots={status?.bots ?? []} />
+        <MarkedRiskStrip />
         {riskPolicy !== null && <RiskPolicyStrip policy={riskPolicy} />}
         {divergence !== null && <DivergenceStrip divergence={divergence} />}
         <PositionsSection

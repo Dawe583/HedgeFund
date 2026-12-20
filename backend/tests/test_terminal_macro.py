@@ -61,7 +61,7 @@ def test_macro_history_rejects_naive_time_filters(client):
 
 
 def test_owner_macro_replay_is_optional_and_loads_local_data(client, tmp_path, monkeypatch):
-    monkeypatch.delenv("TERMINAL_MACRO_REPLAY_PATH", raising=False)
+    monkeypatch.setenv("TERMINAL_MACRO_REPLAY_PATH", str(tmp_path / "absent-macro-replay.json"))
     missing = client.get("/api/terminal/replay/macro/fred")
     assert missing.status_code == 503
     assert "automatic public replay builds are disabled" in missing.json()["detail"]

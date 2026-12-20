@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   comparisonChartRows,
+  comparisonEvidenceNote,
   comparisonSelectionFromSearch,
   comparisonUrl,
   defaultComparisonSelection,
@@ -16,8 +17,8 @@ test("comparison symbols dedupe case-insensitively without rewriting provider sp
   );
 });
 
-test("the default comparison uses only the public synthetic fixture", () => {
-  assert.deepEqual(defaultComparisonSelection(), { symbols: ["SYNTH:INDEX", "SYNTH:GOLD"], base: "SYNTH:INDEX", macros: ["SYNTHPOLICY"] });
+test("the default comparison uses the keyless real replay spellings", () => {
+  assert.deepEqual(defaultComparisonSelection(), { symbols: ["xyz:SP500", "xyz:GOLD"], base: "xyz:SP500", macros: ["DGS10", "DGS2"] });
 });
 
 test("comparison deep links carry membership and case-sensitive base instrument", () => {
@@ -106,4 +107,18 @@ test("macro chart rows normalize each series without filling missing observation
     { time: "2026-12-02T00:00:00Z", "instrument:a": 1.02, "macro:fred:dgs10": null },
     { time: "2026-12-03T00:00:00Z", "instrument:a": 1.01, "macro:fred:dgs10": 0.5 },
   ]);
+});
+
+test("comparison evidence notes distinguish real replay evidence from synthetic examples", () => {
+  assert.equal(
+    comparisonEvidenceNote({
+      instruments: [{ provider_symbols: [{ provider: "hyperliquid" }] }],
+      macro_histories: [{ series: { provenance: { provider: "fred" } } }],
+    }),
+    "Hyperliquid market history · FRED macro history; no synthetic series in this comparison.",
+  );
+  assert.equal(
+    comparisonEvidenceNote({ instruments: [{ provider_symbols: [{ provider: "synthetic-market" }] }] }),
+    "Includes synthetic fixture examples; illustrative only, not market evidence.",
+  );
 });

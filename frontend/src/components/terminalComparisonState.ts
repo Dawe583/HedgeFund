@@ -1,5 +1,5 @@
 export const TERMINAL_COMPARE_KEY = "aurelio-terminal-compare-v1";
-export const DEFAULT_COMPARISON_SYMBOLS = ["SYNTH:INDEX", "SYNTH:GOLD"];
+export const DEFAULT_COMPARISON_SYMBOLS = ["xyz:SP500", "xyz:GOLD"];
 
 export interface ComparisonSelection {
   symbols: string[];
@@ -25,7 +25,7 @@ export function uniqueMacroSeries(series: string[]): string[] {
 }
 
 export function defaultComparisonSelection(): ComparisonSelection {
-  return { symbols: DEFAULT_COMPARISON_SYMBOLS, base: "SYNTH:INDEX", macros: ["SYNTHPOLICY"] };
+  return { symbols: DEFAULT_COMPARISON_SYMBOLS, base: "xyz:SP500", macros: ["DGS10", "DGS2"] };
 }
 
 function normalizeMacros(value: unknown): string[] {
@@ -99,4 +99,23 @@ export function comparisonChartRows(comparison: {
     }
     return row;
   });
+}
+
+export function comparisonEvidenceNote(comparison: {
+  instruments: { provider_symbols: { provider: string }[] }[];
+  macro_histories?: { series: { provenance: { provider: string } } }[];
+}): string {
+  const providers = new Set<string>();
+  for (const instrument of comparison.instruments) {
+    for (const symbol of instrument.provider_symbols) providers.add(symbol.provider);
+  }
+  for (const history of comparison.macro_histories ?? []) providers.add(history.series.provenance.provider);
+  if ([...providers].some((provider) => provider.startsWith("synthetic"))) {
+    return "Includes synthetic fixture examples; illustrative only, not market evidence.";
+  }
+  const real: string[] = [];
+  if (providers.has("hyperliquid")) real.push("Hyperliquid market history");
+  if (providers.has("fred")) real.push("FRED macro history");
+  if (!real.length) return "No synthetic series in this comparison; provider provenance is shown per row.";
+  return `${real.join(" · ")}; no synthetic series in this comparison.`;
 }

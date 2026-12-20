@@ -22,6 +22,7 @@ import {
   normalizeComparisonSelection,
   uniqueComparisonSymbols,
   uniqueMacroSeries,
+  comparisonEvidenceNote,
   type ComparisonSelection,
 } from "./terminalComparisonState";
 
@@ -301,6 +302,7 @@ export default function TerminalComparisonPanel() {
                     <thead>
                       <tr className="border-b border-hair">
                         <th className={thCls}>Macro series</th>
+                        <th className={thCls}>Provider</th>
                         <th className={thCls}>Units</th>
                         <th className={thCls + " text-right"}>Points</th>
                         <th className={thCls}>Observation</th>
@@ -318,6 +320,7 @@ export default function TerminalComparisonPanel() {
                               <div className="font-medium">{history.series.provider_series_id}</div>
                               <div className="max-w-52 truncate text-[0.65rem] text-ink-faint" title={history.series.title}>{history.series.title}</div>
                             </td>
+                            <td className={tdCls}>{history.series.provenance.provider}</td>
                             <td className={tdCls}>{history.series.units}</td>
                             <td className={tdCls + " text-right"}>{history.observations.length}</td>
                             <td className={tdCls}>{first && last ? `${day(first.observation_time)}–${day(last.observation_time)}` : "—"}</td>
@@ -339,7 +342,7 @@ export default function TerminalComparisonPanel() {
                   ingested {day(data.provenance.ingestion_time)} · first known {day(data.provenance.first_known_time)}
                 </p>
                 <p className="sm:col-span-2">
-                  Missing bars stay null on the union calendar; they are not interpolated or forward-filled. Macro lines are normalized to their first in-range observation and juxtaposed with price history only; this comparison does not claim causality. Alignment {data.comparison_set.alignment.timeframe}, {data.comparison_set.alignment.price_basis}, {data.comparison_set.alignment.normalization}.
+                  {comparisonEvidenceNote(data)} Missing bars stay null on the union calendar; they are not interpolated or forward-filled. Macro lines are normalized to their first in-range observation and juxtaposed with price history only; this comparison does not claim causality. Alignment {data.comparison_set.alignment.timeframe}, {data.comparison_set.alignment.price_basis}, {data.comparison_set.alignment.normalization}.
                 </p>
               </div>
             </>

@@ -2,9 +2,10 @@
 
 T0 exposes the frozen synthetic fixture pack. T1 adds canonical identity
 resolution and an honestly aligned comparison read model over that pack plus a
-frozen real Hyperliquid replay slice; T2 adds read-only geospatial scene
-catalogue/render endpoints. No provider network read happens in the comparison
-path; absent bars stay unknown instead of becoming invented intersections.
+real Hyperliquid replay slice; T2 adds read-only geospatial scene
+catalogue/render endpoints. A missing replay cache is built once on demand from
+keyless public history, then replayed locally; absent bars stay unknown instead
+of becoming invented intersections.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ import math
 import os
 import re
 import statistics
+import threading
+import time
 from pathlib import Path
 from typing import Iterable
 
@@ -74,18 +77,70 @@ def _owner_replay_path(env_var: str, default: Path) -> Path:
     return Path(os.getenv(env_var, str(default))).expanduser()
 
 
-def load_real_replay() -> TerminalMarketReplayPack | None:
+class ReplayBuildError(RuntimeError):
+    """The keyless public replay cache could not be built locally."""
+
+
+_REPLAY_BUILD_LOCK = threading.Lock()
+_REPLAY_BUILD_RETRY_AFTER: dict[str, tuple[float, str]] = {}
+REPLAY_BUILD_RETRY_SECONDS = 300
+
+
+def build_market_replay_cache(path: Path) -> None:
+    from scripts.build_hyperliquid_replay import DEFAULT_SYMBOLS, write_pack
+
+    write_pack(path, list(DEFAULT_SYMBOLS), 30)
+
+
+def build_macro_replay_cache(path: Path) -> None:
+    from scripts.build_macro_replay import write_pack
+
+    write_pack(path)
+
+
+def _replay_autobuild_enabled() -> bool:
+    return os.getenv("TERMINAL_REPLAY_AUTOBUILD", "1").strip().lower() not in {"0", "false", "no"}
+
+
+def _build_replay_cache(path: Path, builder) -> None:
+    key = str(path)
+    now = time.monotonic()
+    retry_after, cached_error = _REPLAY_BUILD_RETRY_AFTER.get(key, (0.0, ""))
+    if now < retry_after:
+        raise ReplayBuildError(cached_error)
+    if not _replay_autobuild_enabled():
+        raise ReplayBuildError("automatic public replay builds are disabled")
+    with _REPLAY_BUILD_LOCK:
+        if path.exists():
+            return
+        try:
+            builder(path)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            _REPLAY_BUILD_RETRY_AFTER[key] = (now + REPLAY_BUILD_RETRY_SECONDS, error)
+            raise ReplayBuildError(error) from exc
+        _REPLAY_BUILD_RETRY_AFTER.pop(key, None)
+
+
+def _load_replay_pack(path: Path, model, builder, *, strict: bool):
+    if not path.exists():
+        try:
+            _build_replay_cache(path, builder)
+        except ReplayBuildError:
+            if strict:
+                raise
+            return None
+    return model.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+def load_real_replay(*, strict: bool = False) -> TerminalMarketReplayPack | None:
     path = _owner_replay_path("TERMINAL_MARKET_REPLAY_PATH", REAL_REPLAY_PATH)
-    if not path.exists():
-        return None
-    return TerminalMarketReplayPack.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    return _load_replay_pack(path, TerminalMarketReplayPack, build_market_replay_cache, strict=strict)
 
 
-def load_macro_replay() -> TerminalMacroReplayPack | None:
+def load_macro_replay(*, strict: bool = False) -> TerminalMacroReplayPack | None:
     path = _owner_replay_path("TERMINAL_MACRO_REPLAY_PATH", MACRO_REPLAY_PATH)
-    if not path.exists():
-        return None
-    return TerminalMacroReplayPack.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    return _load_replay_pack(path, TerminalMacroReplayPack, build_macro_replay_cache, strict=strict)
 
 
 def load_universe() -> tuple[list[Instrument], list[TerminalBarSeries]]:
@@ -595,31 +650,35 @@ def render_scene_window(
     return Response(content=payload, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=300"})
 
 @router.get("/api/terminal/replay/hyperliquid", response_model=TerminalMarketReplayPack)
-async def read_real_replay() -> TerminalMarketReplayPack:
-    """The owner-supplied frozen Hyperliquid replay slice used by comparison reads."""
-    replay = load_real_replay()
-    if replay is None:
+def read_real_replay() -> TerminalMarketReplayPack:
+    """The locally cached public Hyperliquid replay slice used by comparison reads."""
+    try:
+        replay = load_real_replay(strict=True)
+    except ReplayBuildError as exc:
         raise HTTPException(
             status_code=503,
-            detail="Hyperliquid replay is not configured; set TERMINAL_MARKET_REPLAY_PATH to owner-supplied local data",
-        )
+            detail=f"Hyperliquid public replay is unavailable: {exc}",
+        ) from exc
+    assert replay is not None
     return replay
 
 
 @router.get("/api/terminal/replay/macro/fred", response_model=TerminalMacroReplayPack)
-async def read_macro_replay() -> TerminalMacroReplayPack:
-    """The owner-supplied frozen FRED replay slice used by macro history reads."""
-    replay = load_macro_replay()
-    if replay is None:
+def read_macro_replay() -> TerminalMacroReplayPack:
+    """The locally cached keyless FRED replay slice used by macro history reads."""
+    try:
+        replay = load_macro_replay(strict=True)
+    except ReplayBuildError as exc:
         raise HTTPException(
             status_code=503,
-            detail="FRED macro replay is not configured; set TERMINAL_MACRO_REPLAY_PATH to owner-supplied local data",
-        )
+            detail=f"FRED public macro replay is unavailable: {exc}",
+        ) from exc
+    assert replay is not None
     return replay
 
 
 @router.get("/api/terminal/macro/history", response_model=list[MacroHistory])
-async def read_macro_history(
+def read_macro_history(
     series: str = Query(min_length=1, description="Comma-separated macro series IDs or provider spellings"),
     start_time: dt.datetime | None = Query(default=None),
     end_time: dt.datetime | None = Query(default=None),
@@ -655,14 +714,14 @@ async def read_macro_history(
 
 
 @router.get("/api/terminal/instruments/resolve", response_model=InstrumentResolution)
-async def read_instrument_resolution(q: str = Query(min_length=1)) -> InstrumentResolution:
+def read_instrument_resolution(q: str = Query(min_length=1)) -> InstrumentResolution:
     """Resolve one canonical, display or provider spelling without inventing matches."""
     instruments, _bar_series = load_universe()
     return resolve_instrument(instruments, q)
 
 
 @router.get("/api/terminal/comparison", response_model=TerminalComparison)
-async def read_terminal_comparison(
+def read_terminal_comparison(
     symbols: str = Query(min_length=1, description="Comma-separated canonical or provider spellings"),
     base: str | None = Query(default=None),
     macro: str | None = Query(default=None, description="Comma-separated macro series IDs or provider spellings"),

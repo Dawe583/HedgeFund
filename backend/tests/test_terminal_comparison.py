@@ -178,7 +178,7 @@ def test_owner_market_replay_is_optional_and_loads_local_data(client, tmp_path, 
     monkeypatch.setenv("TERMINAL_MARKET_REPLAY_PATH", str(tmp_path / "absent-replay.json"))
     missing = client.get("/api/terminal/replay/hyperliquid")
     assert missing.status_code == 503
-    assert "owner-supplied local data" in missing.json()["detail"]
+    assert "automatic public replay builds are disabled" in missing.json()["detail"]
     assert client.get("/api/terminal/instruments/resolve", params={"q": "OWNER:INDEX"}).json()["status"] == "unknown"
 
     from terminal_owner_replay import write_owner_replays
@@ -207,3 +207,45 @@ def test_owner_market_replay_is_optional_and_loads_local_data(client, tmp_path, 
     assert len(body["series"]) == 2
     assert all(item["points"] for item in body["series"])
     assert all(item["metrics"]["total_return"] is not None for item in body["series"])
+
+
+def test_missing_market_replay_autobuilds_public_cache(client, tmp_path, monkeypatch):
+    from app.routers import terminal
+    from terminal_owner_replay import owner_market_payload
+
+    market_path = tmp_path / "auto-market-replay.json"
+    monkeypatch.setenv("TERMINAL_MARKET_REPLAY_PATH", str(market_path))
+    monkeypatch.setenv("TERMINAL_REPLAY_AUTOBUILD", "1")
+
+    def build(path):
+        path.write_text(json.dumps(owner_market_payload()), encoding="utf-8")
+
+    monkeypatch.setattr(terminal, "build_market_replay_cache", build)
+    response = client.get("/api/terminal/replay/hyperliquid")
+
+    assert response.status_code == 200
+    assert response.json()["synthetic"] is False
+    assert response.json()["replay_pack"] == "owner-market-test"
+    assert client.get("/api/terminal/instruments/resolve", params={"q": "OWNER:INDEX"}).json()["status"] == "resolved"
+
+
+def test_market_replay_bootstrap_failure_is_visible_and_briefly_cached(client, tmp_path, monkeypatch):
+    from app.routers import terminal
+
+    market_path = tmp_path / "failing-market-replay.json"
+    monkeypatch.setenv("TERMINAL_MARKET_REPLAY_PATH", str(market_path))
+    monkeypatch.setenv("TERMINAL_REPLAY_AUTOBUILD", "1")
+    calls = []
+
+    def fail(path):
+        calls.append(path)
+        raise ValueError("public provider offline")
+
+    monkeypatch.setattr(terminal, "build_market_replay_cache", fail)
+    first = client.get("/api/terminal/replay/hyperliquid")
+    second = client.get("/api/terminal/replay/hyperliquid")
+
+    assert first.status_code == 503
+    assert second.status_code == 503
+    assert "public provider offline" in first.json()["detail"]
+    assert len(calls) == 1

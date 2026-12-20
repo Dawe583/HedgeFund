@@ -242,6 +242,12 @@ def offline(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _terminal_replay_autobuild_is_off(monkeypatch):
+    """Tests opt into public replay bootstraps explicitly; the default is offline."""
+    monkeypatch.setenv("TERMINAL_REPLAY_AUTOBUILD", "0")
+
+
+@pytest.fixture(autouse=True)
 def _no_key_from_backend_env(monkeypatch):
     """Every test starts with no OpenRouter key, whatever backend/.env holds.
 

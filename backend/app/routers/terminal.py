@@ -285,16 +285,30 @@ def build_macro_history(
     )
 
 
-def bars_by_time(series: TerminalBarSeries) -> dict[dt.datetime, ComparisonBar]:
-    return {bar.time: bar for bar in series.bars}
+def comparison_day(value: dt.datetime) -> dt.datetime:
+    return dt.datetime.combine(value.astimezone(dt.UTC).date(), dt.time.min, tzinfo=dt.UTC)
+
+
+def bars_by_day(series: TerminalBarSeries) -> dict[dt.datetime, ComparisonBar]:
+    return {comparison_day(bar.time): bar for bar in series.bars}
 
 
 def consecutive_returns(points: list[AlignedComparisonPoint]) -> list[float]:
+    returns: list[float] = []
+    for previous, current in zip(points, points[1:]):
+        if previous.close is not None and current.close is not None:
+            returns.append(current.close / previous.close - 1.0)
+    return returns
+
+
+def annualization_sessions(calendar: str | None, points: list[AlignedComparisonPoint]) -> int:
+    if calendar is not None:
+        return 365 if "24x7" in calendar.lower() else 252
     valid = [point for point in points if point.close is not None]
-    return [current.close / previous.close - 1.0 for previous, current in zip(valid, valid[1:])]
+    return 365 if any(point.time.weekday() >= 5 for point in valid) else 252
 
 
-def comparison_metrics(points: list[AlignedComparisonPoint]) -> ComparisonMetrics:
+def comparison_metrics(points: list[AlignedComparisonPoint], calendar: str | None = None) -> ComparisonMetrics:
     valid = [point for point in points if point.close is not None]
     if len(valid) < 2:
         return ComparisonMetrics(
@@ -305,7 +319,7 @@ def comparison_metrics(points: list[AlignedComparisonPoint]) -> ComparisonMetric
 
     total_return = valid[-1].close / valid[0].close - 1.0 if valid[0].close else None
     returns = consecutive_returns(points)
-    sessions_per_year = 365 if any(point.time.weekday() >= 5 for point in valid) else 252
+    sessions_per_year = annualization_sessions(calendar, points)
     volatility = statistics.stdev(returns) * math.sqrt(sessions_per_year) if len(returns) >= 2 else None
 
     peak = valid[0].close
@@ -323,8 +337,8 @@ def comparison_metrics(points: list[AlignedComparisonPoint]) -> ComparisonMetric
     )
 
 
-def align_series(series: TerminalBarSeries, times: Iterable[dt.datetime]) -> AlignedComparisonSeries:
-    by_time = bars_by_time(series)
+def align_series(series: TerminalBarSeries, times: Iterable[dt.datetime], calendar: str | None = None) -> AlignedComparisonSeries:
+    by_time = bars_by_day(series)
     ordered_times = list(times)
     first_close = next((by_time[time].close for time in ordered_times if time in by_time), None)
     points: list[AlignedComparisonPoint] = []
@@ -344,14 +358,14 @@ def align_series(series: TerminalBarSeries, times: Iterable[dt.datetime]) -> Ali
                 volume=bar.volume,
             )
         )
-    valid_points = [point for point in points if point.close is not None]
-    for previous, current in zip(valid_points, valid_points[1:]):
-        current.period_return = current.close / previous.close - 1.0
+    for previous, current in zip(points, points[1:]):
+        if previous.close is not None and current.close is not None:
+            current.period_return = current.close / previous.close - 1.0
     return AlignedComparisonSeries(
         schema_version=TERMINAL_CONTRACT_VERSION,
         instrument_id=series.instrument_id,
         points=points,
-        metrics=comparison_metrics(points),
+        metrics=comparison_metrics(points, calendar),
         unknown_times=unknown_times,
     )
 
@@ -687,8 +701,9 @@ async def read_terminal_comparison(
     if missing_series:
         raise HTTPException(status_code=422, detail=f"No bar series for: {', '.join(missing_series)}")
 
-    times = sorted({bar.time for instrument_id in resolved_ids for bar in bar_series[instrument_id].bars})
-    aligned = [align_series(bar_series[instrument_id], times) for instrument_id in resolved_ids]
+    times = sorted({comparison_day(bar.time) for instrument_id in resolved_ids for bar in bar_series[instrument_id].bars})
+    calendars = {instrument.instrument_id: instrument.calendar for instrument in instruments}
+    aligned = [align_series(bar_series[instrument_id], times, calendars[instrument_id]) for instrument_id in resolved_ids]
 
     macro_histories: list[MacroHistory] = []
     macro_series_inputs: list[MacroSeries] = []

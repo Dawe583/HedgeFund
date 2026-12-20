@@ -80,11 +80,12 @@ def test_comparison_aligns_union_calendar_and_keeps_missing_bars_unknown(client)
     assert len(gold["points"]) == 5
     missing = [point for point in gold["points"] if point["close"] is None]
     assert len(missing) == 1
-    assert missing[0]["time"] == "2026-12-03T21:00:00Z"
+    assert missing[0]["time"] == "2026-12-03T00:00:00Z"
     assert missing[0]["normalized_close"] is None
     assert missing[0]["period_return"] is None
     assert missing[0]["volume"] is None
-    assert gold["unknown_times"] == ["2026-12-03T21:00:00Z"]
+    assert gold["unknown_times"] == ["2026-12-03T00:00:00Z"]
+    assert gold["points"][3]["period_return"] is None
 
     industrial = series["instrument:synthetic-industrial"]
     assert industrial["points"][0]["normalized_close"] == 1.0

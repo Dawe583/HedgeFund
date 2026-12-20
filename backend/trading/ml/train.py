@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 
 import numpy as np
 import pandas as pd
@@ -58,11 +59,13 @@ class LogitModel:
         self.calib_map = np.linspace(0, 1, 11)
 
     def _prep(self, X: np.ndarray, fit: bool) -> np.ndarray:
-        Xf = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
+        Xf = np.where(np.isfinite(X), X, np.nan)
         if fit:
-            self.mean = Xf.mean(axis=0)
-            self.std = Xf.std(axis=0) + 1e-9
-        return (Xf - self.mean) / self.std
+            mean = np.nanmean(Xf, axis=0)
+            std = np.nanstd(Xf, axis=0)
+            self.mean = np.where(np.isfinite(mean), mean, 0.0)
+            self.std = np.where(np.isfinite(std), std, 1.0) + 1e-9
+        return (np.where(np.isnan(Xf), self.mean, Xf) - self.mean) / self.std
 
     def fit(self, X: np.ndarray, y: np.ndarray):
         Xs = self._prep(X, fit=True)
@@ -158,7 +161,15 @@ def psi(expected: np.ndarray, actual: np.ndarray, bins: int = 10) -> float:
 # ------------------------------------------------------------------ registry
 
 
-def promote(session_factory, name: str, wf: dict, train_window_days: int, notes: str = "") -> bool:
+def promote(
+    session_factory,
+    name: str,
+    wf: dict,
+    train_window_days: int,
+    notes: str = "",
+    *,
+    psi_val: float | None = None,
+) -> bool:
     """Champion/challenger gate: challenger must beat champion accuracy.
 
     The final fold's model weights are serialized into the ModelVersion row so
@@ -167,6 +178,7 @@ def promote(session_factory, name: str, wf: dict, train_window_days: int, notes:
     acc = float(np.mean([f["accuracy"] for f in wf["folds"]]))
     prec = float(np.mean([f["precision_long"] for f in wf["folds"]]))
     weights_blob = serialize(wf["models"][-1]) if wf.get("models") else None
+    drifted = psi_val is not None and math.isfinite(psi_val) and psi_val > 0.25
 
     session = session_factory()
     try:
@@ -180,23 +192,27 @@ def promote(session_factory, name: str, wf: dict, train_window_days: int, notes:
             .first()
         )
 
-        if champ is not None and acc <= champ.oos_accuracy:
+        if drifted or (champ is not None and acc <= champ.oos_accuracy):
+            version = (champ.version + 1) if champ is not None else 1
+            reason = (
+                f"drift PSI {psi_val:.4f} > 0.25"
+                if drifted
+                else f"below champion {champ.oos_accuracy:.4f}"
+            )
             session.add(
                 ModelVersion(
-                    name=champ.name,
-                    version=champ.version + 1,
+                    name=champ.name if champ is not None else name,
+                    version=version,
                     train_window_days=train_window_days,
                     oos_accuracy=acc,
                     oos_precision_long=prec,
                     is_champion=False,
-                    notes=f"rejected {notes} — below champion {champ.oos_accuracy:.4f}",
+                    notes=f"rejected {notes} — {reason}",
                     weights_blob=weights_blob,
                 )
             )
             session.commit()
-            log.info(
-                "challenger v%d rejected (%.4f <= %.4f)", champ.version + 1, acc, champ.oos_accuracy
-            )
+            log.info("challenger v%d rejected (%s)", version, reason)
             return False
 
         version = (champ.version + 1) if champ else 1

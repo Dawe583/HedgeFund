@@ -197,10 +197,11 @@ def run_backtest(
             and sig.side in ("long", "short")
             and pos_side is None
             and sig.confidence >= cfg.confidence_min
-            and not math.isnan(atr_arr[i])
-            and atr_arr[i] > 0
+            and i >= 1
+            and not math.isnan(atr_arr[i - 1])
+            and atr_arr[i - 1] > 0
         ):
-            stop_dist = sig.stop_atr * atr_arr[i]
+            stop_dist = sig.stop_atr * atr_arr[i - 1]
             # same three sizing stages as the kernel harness: risk budget,
             # approved leverage as a constant multiplier, hard exposure caps.
             # Confidence stays a GATE, never a size multiplier.
@@ -211,7 +212,8 @@ def run_backtest(
                 pass  # exposure-cap veto — caps are hard, never a resize
             else:
                 from trading.costs import bar_slippage_bps
-                slip_e = bar_slippage_bps(h[i], l[i], c[i], cfg.slippage_bps) / 10_000
+                # Use the prior closed bar's range so entry fill never sees bar i's high/low.
+                slip_e = bar_slippage_bps(h[i - 1], l[i - 1], c[i - 1], cfg.slippage_bps) / 10_000
                 fill = o[i] * (1 + slip_e) if sig.side == "long" else o[i] * (1 - slip_e)
                 pos_side = sig.side
                 entry_px = fill
@@ -220,8 +222,14 @@ def run_backtest(
                 conf = sig.confidence
                 if sig.side == "long":
                     stop, tp = fill - stop_dist, fill + stop_dist * sig.tp_rr
+                    hit_sl, hit_tp = l[i] <= stop, h[i] >= tp
                 else:
                     stop, tp = fill + stop_dist, fill - stop_dist * sig.tp_rr
+                    hit_sl, hit_tp = h[i] >= stop, l[i] <= tp
+                if hit_sl:
+                    _close(stop, i, "stop")
+                elif hit_tp:
+                    _close(tp, i, "take_profit")
 
         eq_curve.append(equity)
 

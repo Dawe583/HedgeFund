@@ -34,7 +34,9 @@ def rsi(close: pd.Series, n: int = 14) -> pd.Series:
     gain = delta.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
     rs = gain / loss.replace(0, np.nan)
-    return (100 - 100 / (1 + rs)).fillna(50.0)
+    out = 100 - 100 / (1 + rs)
+    out = out.where(~((loss == 0) & (gain > 0)), 100.0)
+    return out.fillna(50.0)
 
 
 def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:

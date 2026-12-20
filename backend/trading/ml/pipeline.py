@@ -82,7 +82,7 @@ async def retrain_with_supervision(
 
     name = f"gate-{symbol}-{timeframe}"
     days = max(1, int(n_bars * TF_DAYS_PER_BAR.get(timeframe, 1 / 24)))
-    promoted = promote(session_factory, name, wf, train_window_days=days)
+    promoted = promote(session_factory, name, wf, train_window_days=days, psi_val=psi_val)
 
     # champion history for context
     session = session_factory()

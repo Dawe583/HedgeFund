@@ -27,6 +27,13 @@ def test_rsi_bounds(ohlcv):
     assert ((r >= 0) & (r <= 100)).all()
 
 
+def test_rsi_monotone_rising_is_hundred():
+    rising = pd.Series(np.arange(100.0, 140.0, 1.0))
+    assert rsi(rising, 14).iloc[-1] == pytest.approx(100.0)
+    flat = pd.Series([100.0] * 40)
+    assert rsi(flat, 14).iloc[-1] == pytest.approx(50.0)
+
+
 def test_atr_positive(ohlcv):
     assert (atr(ohlcv, 14).dropna() > 0).all()
 

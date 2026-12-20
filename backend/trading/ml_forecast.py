@@ -33,10 +33,11 @@ def train_forecaster(
     from sklearn.ensemble import HistGradientBoostingRegressor
     from sklearn.model_selection import TimeSeriesSplit
 
-    d = df.dropna(subset=FEATURES).copy()
-    fwd = d["close"].shift(-horizon) / d["close"] - 1.0
-    d["_fwd"] = fwd
-    d = d.dropna(subset=["_fwd"])
+    # Compute forward return on raw bars BEFORE dropping NaN feature rows so
+    # both the label horizon and TimeSeriesSplit embargo count real bars.
+    d = df.copy()
+    d["_fwd"] = d["close"].shift(-horizon) / d["close"] - 1.0
+    d = d.dropna(subset=[*FEATURES, "_fwd"])
     if len(d) < 1000:
         raise SystemExit(f"need >= 1000 rows after warm-up, got {len(d)}")
 

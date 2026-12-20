@@ -123,6 +123,26 @@ def test_ml_gate_veto_path(session_factory):
     assert p < 0.55  # below threshold -> worker must veto
 
 
+def test_logit_prep_imputes_nan_with_training_mean():
+    import numpy as np
+
+    from trading.ml.train import LogitModel
+
+    X = np.array([[10.0, 1.0], [12.0, np.nan], [14.0, 3.0], [np.nan, 5.0]])
+    m = LogitModel()
+    Xs = m._prep(X, fit=True)
+    assert np.allclose(m.mean, [12.0, 3.0])
+    assert Xs[3, 0] == pytest.approx(0.0)
+    assert Xs[1, 1] == pytest.approx(0.0)
+
+
+def test_promote_rejects_material_drift(session_factory):
+    from trading.ml.train import promote
+
+    wf = {"folds": [{"accuracy": 0.9, "precision_long": 0.9}], "models": []}
+    assert promote(session_factory, "gate-BTCUSDT-4h", wf, 30, psi_val=0.30) is False
+
+
 # ------------------------------------------------------------------ worker bits
 def test_stale_signal_guard_constant():
     from trading import paper
